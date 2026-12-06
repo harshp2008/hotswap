@@ -80,6 +80,22 @@ class OffloadEngine:
         ctx = self.ctx
         cid, root = c["id"], c["path"]
         is_dir = c["kind"] == "dir"
+        if is_dir and c["state"] == "LOCAL" and not c["locked"]:
+            # B19: a locked container is never scanned or synced, so everything in it must be known and synced
+            # BEFORE it is locked: pick up what changed since the last scan, then refuse while anything is unsynced
+            from .scan import scan_container
+            try:
+                scan_container(ctx.db, ctx.journal, ctx.cfg, ctx.clock, c)
+            except OSError:
+                pass
+            c = ctx.row(cid)
+            if c["attention"]:
+                raise Refused(f"{c['name']} needs attention ({c['attention']})", code="attention")
+            if not ctx.dry_run:
+                n = ctx.db.scalar("SELECT COUNT(*) FROM files WHERE container_id=? AND state IN ('NEW','DIRTY')", (cid,), 0)
+                if n:
+                    raise Refused(f"{c['name']} has {n} file(s) that are not on Drive yet; they are synced before any "
+                                  "offload", code="unsynced", data={"files": n})
         rows = self._plan_rows(c, files)
         if not rows:
             return {"container": c["name"], "files": 0, "bytes": 0, "skipped": "nothing_evictable"}
@@ -116,6 +132,12 @@ class OffloadEngine:
                 self._cancel_all(tid, rows, f"open handle (pid {hits[0].pid}, {hits[0].kind}) after locking")
                 self._finish_lock_state(c, saved, tid, "cancelled: container in use")
                 return {"container": c["name"], "refused": "active", "txn": tid, "handles": [h.__dict__ for h in hits[:5]]}
+            unknown = self._unknown_entries(c) if is_dir else []
+            if unknown:                          # B19: files the database does not know would be hidden inside the lock
+                self._cancel_all(tid, rows, "files appeared or changed that are not synced yet")
+                ctx.db.update("containers", "id", cid, generation=c["generation"] + 1)
+                self._finish_lock_state(c, saved, tid, "cancelled: new or changed files; they are synced first")
+                return {"container": c["name"], "refused": "new_files", "txn": tid, "files": unknown[:10]}
             with ctx.db.tx():
                 for r in rows:
                     ctx.journal.set_file_state(r["id"], "EVICTING")
@@ -251,6 +273,23 @@ class OffloadEngine:
                 if cur and cur["state"] == "EVICTING":
                     self.ctx.journal.set_file_state(r["id"], "SYNCED")
             self.ctx.journal.cancel_rows(tid, [r["rel"] for r in rows], note)
+
+    def _unknown_entries(self, c) -> list[str]:
+        """B19: entries in the (now locked) container that are not known and synced: no database row (created after
+        the last scan, or while the sync before this offload ran), a NEW/DIRTY row, or a stat that differs from the
+        record. Walked inside the daemon's window, with the scan's own filters."""
+        from .scan import read_local_cfg, walk_container
+        rows = {r["rel"]: r for r in self.ctx.db.q("SELECT * FROM files WHERE container_id=?", (c["id"],))}
+        with window(c["path"]):
+            lc = read_local_cfg(c["path"], self.ctx.cfg.eviction.idle_days)
+            w = walk_container(c["path"], lc, count_problems=False)
+        bad = []
+        for e in w.files:
+            r = rows.get(e.rel)
+            if r is None or r["state"] not in ("SYNCED", "EVICTING") or r["type"] != e.type or \
+                    (e.type == "file" and (r["size"], r["mtime_ns"], r["inode"]) != (e.size, e.mtime_ns, e.inode)):
+                bad.append(e.rel)
+        return sorted(bad)
 
     def _cancel_all(self, tid, rows, note) -> None:
         self.ctx.journal.cancel_rows(tid, [r["rel"] for r in rows], note)

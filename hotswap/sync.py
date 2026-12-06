@@ -289,6 +289,11 @@ class SyncEngine:
                                    f"{len(done)} Drive object(s) moved to history")
             ctx.oplog.record("user", "user_delete", f"{len(done)} file(s) you deleted were removed from Drive "
                              "(moved to history)", container_id=c["id"], txn_id=tid)
+            if done:                                     # B20: a locked container is never synced, so its manifest
+                try:                                     # would keep listing the removed files until a restore
+                    self.write_manifest(ctx.row(c["id"]))
+                except (RemoteError, Refused):
+                    pass                                 # the generation stays ahead; restore skips dropped rows
             out.append((c["id"], len(done)))
         return out
 

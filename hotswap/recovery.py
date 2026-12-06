@@ -119,7 +119,13 @@ class Recovery:
                             rep["evict_cancelled"] += 1
                             rep["notes"].append(f"{p['rel']}: absent and Drive does not match; the scan decides")
                         continue
-                    same = (st.st_size, st.st_mtime_ns, st.st_ino) == (f["size"], f["mtime_ns"], f["inode"])
+                    if f["type"] == "symlink":                       # B21: a link is compared by its target
+                        try:
+                            same = stat.S_ISLNK(st.st_mode) and os.readlink(path) == f["link_target"]
+                        except OSError:
+                            same = False
+                    else:
+                        same = (st.st_size, st.st_mtime_ns, st.st_ino) == (f["size"], f["mtime_ns"], f["inode"])
                     if not same:                                     # row 3: your edit wins
                         with ctx.db.tx():
                             if f["state"] == "EVICTING":
@@ -242,6 +248,13 @@ class Recovery:
                     unlock_dir(root, c["saved_mode"] or 0o755)
                     ctx.db.update("containers", "id", c["id"], locked=0)
                     rep["unlocked"].append(c["name"])
+            elif c["state"] == "LOCAL" and c["locked"] and not locked_now and not running:
+                # B22: a crash inside the daemon's window (0700) of a transaction that recovery then cancelled: the
+                # container is LOCAL and open, but the database still says locked. Put the saved mode back.
+                if stat.S_IMODE(os.lstat(root).st_mode) == 0o700 and c["saved_mode"]:
+                    unlock_dir(root, c["saved_mode"])
+                ctx.db.update("containers", "id", c["id"], locked=0)
+                rep["unlocked"].append(c["name"])
 
     def _verify_local(self, c) -> bool:
         """A LOCAL container found closed: every file the DB expects locally must be there with the same stat."""

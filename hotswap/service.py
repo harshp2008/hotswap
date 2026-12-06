@@ -594,6 +594,10 @@ class Service:
         who = job.who if job.who in ("user", "app", "auto") else "user"
         kind = "undo" if a.get("undo_of") else ("auto_offload" if who == "auto" else "offload")
         if a.get("manual") or a.get("files") is None:
+            try:                                           # B19: files added since the last scan are synced first
+                scan_container(ctx.db, ctx.journal, ctx.cfg, ctx.clock, c)
+            except OSError:
+                pass
             unsynced = ctx.journal.file_counts(cid)
             if unsynced.get("NEW", 0) or unsynced.get("DIRTY", 0):     # the same transaction as auto offload: sync first
                 self.sync.sync_container(cid, force=True)

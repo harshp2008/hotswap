@@ -81,6 +81,8 @@ class RestoreEngine:
         for m in man["files"]:
             rel = m["path"]
             r = rows.get(rel)
+            if r is None and c["generation"] > (man.get("generation") or 0):
+                continue      # B20: the catalog is newer than this manifest and dropped the row (a propagated deletion)
             if r is None:                                          # rebuilt catalog: the row comes from the manifest
                 ctx.db.exec("INSERT INTO files(container_id,rel,state,type,size,mtime_ns,inode,mode,drive_md5,link_target)"
                             " VALUES(?,?,'EVICTED',?,?,?,0,?,?,?)",
@@ -108,9 +110,17 @@ class RestoreEngine:
                 with window(c["path"]) if is_dir else _Nullcm():
                     try:
                         ok = md5_file(path) == m["md5"]
+                        st1 = os.lstat(path)
+                        edited = (st1.st_size, st1.st_mtime_ns, st1.st_ino) != (r["size"], r["mtime_ns"], r["inode"])
                     except OSError:
-                        ok = False
-                if not ok:
+                        ok, edited = False, False
+                if not ok and edited and st == "SYNCED":
+                    # B22: the file changed since it was recorded: that is an edit, not corruption. It is never
+                    # replaced with the older Drive copy; it becomes DIRTY and is synced once the container is local.
+                    ctx.journal.set_file_state(r["id"], "DIRTY", size=st1.st_size, mtime_ns=st1.st_mtime_ns,
+                                               inode=st1.st_ino, error="changed while the container was locked")
+                    p.kept_dirty.append(rel)
+                elif not ok:
                     if st == "SYNCED":
                         e = live.get(rel)
                         if e is not None and e.md5 == m["md5"]:

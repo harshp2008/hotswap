@@ -291,3 +291,146 @@ def test_rebuild_ignores_a_marker_that_is_not_a_container_id(e):
     e.svc.handle("rebuild", {})
     for r in e.svc.db.q("SELECT id, drive_path FROM containers"):
         assert ".." not in r["drive_path"] and "/" not in r["id"], dict(r)
+
+
+# ---- B19: a file added or edited after the last scan must never be hidden inside a locked container -------------------
+def _settle(e):
+    e.svc.db.exec("UPDATE containers SET last_change_seen = last_change_seen - 7200 WHERE last_change_seen IS NOT NULL")
+    e.clock.advance(minutes=11)
+
+
+def test_b19_file_added_after_scan_is_synced_before_offload():
+    e = Env(name="b19a")
+    e.add_collection("Games")
+    c = e.make("Games", "G", {"a.bin": 3000, "b.bin": 2000})
+    write(os.path.join(c["path"], "late.bin"), b"added after the last scan")
+    _settle(e)
+    r = e.offload(c["id"])
+    assert r["state"] == "done", r
+    assert e.files(c["id"]).get("late.bin") == "EVICTED"
+    assert e.fd.peek(drive_obj(e, c["id"], "late.bin")) == b"added after the last scan"
+    e.restore(c["id"])
+    assert read(os.path.join(c["path"], "late.bin")) == b"added after the last scan"
+    e.svc.close()
+
+
+def test_b19_file_created_between_sync_and_lock_cancels_the_offload():
+    e = Env(name="b19b")
+    e.add_collection("Games")
+    c = e.make("Games", "G", {"a.bin": 3000, "b.bin": 2000})
+    _settle(e)
+
+    def hook(name):
+        if name == "evict.plan_committed":
+            write(os.path.join(c["path"], "race.bin"), b"created while the offload was being planned")
+
+    faults.set_hook(hook)
+    try:
+        r = e.offload(c["id"])
+    finally:
+        faults.set_hook(None)
+    assert r["result"]["refused"] == "new_files", r
+    d = e.container(c["id"])
+    assert d["state"] == "LOCAL" and os.lstat(c["path"]).st_mode & 0o777 != 0
+    assert read(os.path.join(c["path"], "a.bin")) and read(os.path.join(c["path"], "race.bin"))
+    _settle(e)
+    r = e.offload(c["id"])                                    # next time it is scanned, synced, then offloaded
+    assert r["state"] == "done", r
+    assert e.fd.peek(drive_obj(e, c["id"], "race.bin")) == b"created while the offload was being planned"
+    e.svc.close()
+
+
+def test_b19_cleaner_never_locks_a_container_with_an_unscanned_edit():
+    e = Env(name="b19c")
+    e.add_collection("Games")
+    c = e.make("Games", "G", {"a.bin": 3000, "b.bin": 2000})
+    write(os.path.join(c["path"], "b.bin"), b"edited, not scanned yet")
+    assert code(e.svc.offload_engine.offload, c["id"], ["a.bin"], who="auto", reason="test", rules="rule3") == "unsynced"
+    assert e.container(c["id"])["state"] == "LOCAL" and e.files(c["id"])["b.bin"] == "DIRTY"
+    assert os.lstat(c["path"]).st_mode & 0o777 != 0
+    e.sync(c["id"])
+    e.svc.offload_engine.offload(c["id"], ["a.bin"], who="auto", reason="test", rules="rule3")
+    assert e.container(c["id"])["state"] == "PARTIAL"
+    assert e.fd.peek(drive_obj(e, c["id"], "b.bin")) == b"edited, not scanned yet"
+    e.svc.close()
+
+
+# ---- B20: a propagated user deletion on a locked container must not come back as LOST ---------------------------------
+@pytest.mark.parametrize("manifest_write_fails", [False, True])
+def test_b20_user_delete_on_offloaded_container_is_not_lost_on_restore(manifest_write_fails):
+    e = Env(name="b20")
+    e.add_collection("Games")
+    files = {f"f{i}.bin": 500 + i for i in range(9)}       # one deletion out of ten stays under the mass-delete guard
+    c = e.make("Games", "G", {"a.bin": 3000, **files, "gone.bin": 1000})
+    os.unlink(os.path.join(c["path"], "gone.bin"))
+    _settle(e)
+    r = e.offload(c["id"])
+    assert r["state"] == "done", r
+    assert e.container(c["id"])["state"] in ("PARTIAL", "OFFLOADED")   # PARTIAL while the deletion is pending
+    e.clock.advance(seconds=25 * 3600)                      # past delete_grace_hours
+    if manifest_write_fails:
+        e.fd.fail_next("write", count=10, match="*.hotswap-manifest.json*")
+    e.svc.tick(force_scan=True)
+    e.fd._fail.clear()
+    assert not e.fd.exists(drive_obj(e, c["id"], "gone.bin")), "the deletion was not propagated"
+    r = e.restore(c["id"])
+    d = e.container(c["id"])
+    states = e.files(c["id"])
+    assert "LOST" not in states.values() and "gone.bin" not in states, (r, states)
+    assert d["state"] == "LOCAL" and not d.get("attention"), d
+    assert os.lstat(c["path"]).st_mode & 0o777 != 0, "restored container left locked"
+    assert read(os.path.join(c["path"], "a.bin")) and not os.path.exists(os.path.join(c["path"], "gone.bin"))
+    e.svc.close()
+
+
+# ---- B21: recovery must not mark a symlink of an interrupted offload DIRTY --------------------------------------------
+def test_b21_recovery_keeps_a_present_symlink_synced():
+    e = Env(name="b21")
+    e.start()
+    e.add_collection("Games")
+    outside = os.path.join(e.root, "elsewhere")
+    os.makedirs(outside)
+    c = e.make("Games", "g1", {"a.bin": 3000, "b.bin": 2000, "link": ("link", outside)})
+    e.save_meta()
+    r = child(e, "offload", "g1", {}, crash="evict.after_evicting_marks#1")
+    assert r.returncode == -9, r.stderr[-800:]
+    e.restart()
+    e.svc.start()
+    e.svc.run_jobs()
+    st = e.files("g1")
+    assert st["link"] in ("SYNCED", "EVICTED"), st
+    assert "DIRTY" not in st.values(), st
+    e.svc.close()
+
+
+# ---- B22: a crash inside the window must not leave a LOCAL container marked locked; restore never overwrites an edit ----
+def test_b22_crash_inside_the_window_is_reopened_by_recovery():
+    e = Env(name="b22a")
+    e.start()
+    e.add_collection("Games")
+    c = e.make("Games", "g1", {"a.bin": 3000, "b.bin": 2000})
+    mode0 = os.lstat(c["path"]).st_mode & 0o777
+    e.save_meta()
+    r = child(e, "offload", "g1", {}, crash="evict.before_unlink#1")      # killed while the window (0700) is open
+    assert r.returncode == -9, r.stderr[-800:]
+    e.restart()
+    e.svc.start()
+    e.svc.run_jobs()
+    row = e.svc.ctx.row(c["id"])
+    if row["state"] == "LOCAL":
+        assert row["locked"] == 0, dict(row)
+        assert os.lstat(c["path"]).st_mode & 0o777 == mode0
+    e.svc.close()
+
+
+def test_b22_restore_never_replaces_an_edited_file_with_the_old_drive_copy():
+    e = Env(name="b22b")
+    e.add_collection("Games")
+    c = e.make("Games", "G", {"a.bin": 3000, "b.bin": 2000})
+    e.svc.db.update("containers", "id", c["id"], locked=1, saved_mode=0o755)   # the state B22 left behind
+    write(os.path.join(c["path"], "a.bin"), b"the user's newer edit")
+    e.svc.handle("restore", {"container": c["id"], "wait": 60})
+    e.svc.run_jobs()
+    assert read(os.path.join(c["path"], "a.bin")) == b"the user's newer edit"
+    assert e.files(c["id"])["a.bin"] == "DIRTY"
+    e.svc.close()
