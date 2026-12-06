@@ -342,7 +342,7 @@ def test_synced_file_replaced_by_directory_or_symlink_is_not_lost(e):
 
 def test_odd_file_names_roundtrip(e):
     names = {"with space.bin": 5000, "ünï©ode-名前.txt": 3000, "-leading-dash": 2000, "semi;colon&amp$dollar": 1000,
-             "new\nline": 1500, "a" * 200: 1200, "sub dir/ x /y z": 800, "quote'\"s": 700, ".hidden": 600}
+             "a" * 200: 1200, "sub dir/ x /y z": 800, "quote'\"s": 700, ".hidden": 600}
     c = e.make("Games", "odd", names)
     before = e.snapshot_tree(c["path"])
     assert e.offload("odd")["state"] == "done"
@@ -374,3 +374,18 @@ def test_same_container_twice_is_refused(e):
     j1 = e.svc.handle("offload", {"container": "g1", "force": True})
     assert code(e.svc.handle, "offload", {"container": "g1", "force": True}) in ("already_queued", "already_offloaded", "bad_state")
     e.svc.run_jobs()
+
+
+def test_b24_names_with_control_characters_are_refused_at_registration_and_never_synced(e):
+    """Measured on real Drive (phase 6): a newline or tab in a name comes back as a picture character, so the upload
+    could never be verified under the name it was uploaded with and the file stayed DIRTY for ever."""
+    root = os.path.join(e.area, "Games", "ctl")
+    os.makedirs(root)
+    open(os.path.join(root, "fine.bin"), "wb").write(b"x" * 100)
+    open(os.path.join(root, "new\nline.txt"), "wb").write(b"y" * 100)
+    open(os.path.join(root, "tab\there"), "wb").write(b"z" * 100)
+    pf = e.svc.handle("preflight", {"path": root})
+    assert pf["errors"] and any("UTF-8" in x or "control" in x for x in pf["errors"]), pf
+    with pytest.raises(HotswapError) as ei:
+        e.svc.handle("register", {"path": root})
+    assert ei.value.code == "preflight_failed"

@@ -129,11 +129,13 @@ def _dir_bytes(path: str) -> int:
 
 
 def has_bad_name(name: str) -> bool:
+    """Names rclone/Drive cannot store under the same name: invalid UTF-8 and control characters (measured on real
+    Drive, phase 6: a newline or tab comes back as a picture character, so the upload can never be verified)."""
     try:
         name.encode("utf-8")
-        return False
     except UnicodeEncodeError:
         return True
+    return any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in name)
 
 
 def walk_container(root: str, lc: LocalCfg | None = None, *, count_problems: bool = True) -> Walk:
@@ -320,7 +322,7 @@ PROBLEM_TEXT = {
     "mountpoint": "a mount point inside the container",
     "hardlink": "hardlinked files (Drive stores no hardlinks; v1 refuses them)",
     "case": "file names that differ only by case",
-    "bad_name": "file names that are not valid UTF-8 (rclone cannot encode them)",
+    "bad_name": "file names that are not valid UTF-8 or contain control characters (Drive cannot keep them as they are)",
     "depth": f"paths deeper than {MAX_DEPTH} levels (Drive limit)",
     "unreadable": "files or folders the daemon cannot read (root-owned?)",
     "nested_marker": "a nested .hotswap-id marker (another container inside this one)",

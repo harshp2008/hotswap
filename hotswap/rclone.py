@@ -138,13 +138,19 @@ class RcloneRemote(Remote):
         return [self._entry(j) for j in json.loads(r.stdout or b"[]")]
 
     def stat(self, path: str) -> RemoteEntry | None:
-        r = self._run(["lsjson", self.full(path), "--hash", "--stat"], ok_codes=(0, 3, 4))
+        """One object, or None. Real Drive allows two objects with the same name in one folder (measured, phase 6):
+        `lsjson --stat` silently returns one of them, so the PARENT is listed and a duplicate raises DuplicateName
+        before anything is overwritten or moved."""
+        path = path.strip("/")
+        parent, _, name = path.rpartition("/")
+        r = self._run(["lsjson", self.full(parent), "--hash"], ok_codes=(0, 3, 4))
         if r.returncode in (3, 4):
             return None
-        j = json.loads(r.stdout)
-        if not j or j.get("IsDir"):
-            return None
-        return self._entry(j)
+        hits = [j for j in json.loads(r.stdout or b"[]") if j.get("Name") == name]
+        files = [j for j in hits if not j.get("IsDir")]
+        if len(files) > 1:
+            raise DuplicateName(f"duplicate object names on Drive: {path}")
+        return self._entry(files[0]) if files else None
 
     def upload(self, local: str, path: str) -> None:
         a = ["copyto", local, self.full(path), "--checksum", "--transfers", "1", "--drive-chunk-size", "64M",
