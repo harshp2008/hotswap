@@ -13,6 +13,7 @@ import socket
 import sys
 import threading
 
+from . import golive
 from .api import ApiServer
 from .config import default_config_path, load_config, resolve_paths
 from .errors import HotswapError
@@ -68,11 +69,13 @@ class Daemon:
             os.makedirs(os.path.dirname(self.paths.db), exist_ok=True)
             os.makedirs(self.paths.state_dir, exist_ok=True)
             self.svc = Service(self.cfg, self.paths, self.remote, config_path=self.config_path, **self.service_kwargs)
-            if self.cfg.mode.mode == "live" and not self.svc.live_allowed():
-                # D11: refuse live without the go_live flag; fall back to the safe default and say so
-                log.error("mode = live requested but go_live is not set: running in dry-run")
-                self.svc.ctx.notice("live_refused", "urgent", "mode=live refused: go_live is not set in the database. Running dry-run.")
-                self.svc.ctx.set_config(self.cfg.with_changes(mode={"mode": "dry-run"}))
+            if self.cfg.mode.mode == "live":
+                ok, why = golive.record_allows(self.svc.db.get_meta(golive.RECORD_KEY), self.cfg, self.remote)
+                if not ok:
+                    # D11/D33: live without a matching go-live record falls back to the safe default, and says so
+                    log.error("mode = live requested but %s: running in dry-run", why)
+                    self.svc.ctx.notice("live_refused", "urgent", f"mode=live refused: {why}. Running dry-run.")
+                    self.svc.ctx.set_config(self.cfg.with_changes(mode={"mode": "dry-run"}))
             self.svc.start()
             self.api = ApiServer(self.svc, self.paths.socket)
             self.api.start()

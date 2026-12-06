@@ -11,6 +11,7 @@ import tempfile
 import time
 from types import SimpleNamespace
 
+from hotswap import golive
 from hotswap.area import init_area
 from hotswap.config import build, resolve_paths
 from hotswap.lock import Handle
@@ -137,7 +138,7 @@ class Env:
         svc = Service(cfg or self.cfg, self.paths, self.fd, clock=self.clock, space_fn=self.space,
                       handles_fn=self.handles, ismount_fn=lambda p: self.mounted, config_path=None)
         if self.cfg.mode.mode == "live":
-            svc.db.set_meta("go_live", "test")
+            svc.db.set_json(golive.RECORD_KEY, golive.make_record(cfg or self.cfg, self.clock.now()))
         self.space.db = svc.db
         return svc
 

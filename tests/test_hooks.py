@@ -27,7 +27,7 @@ FORM = {"desktop_entries": [{"name": "Metro", "exec": "bin/metro.sh", "icon": "a
         "bin_links": [{"name": "metro", "target": "bin/metro.sh"}]}
 
 
-def make_world(*, live=True, hooks_cfg=None, name="hook"):
+def make_world(*, live=True, hooks_cfg=None, name="hook", extra=None, before_start=None):
     d = tempfile.mkdtemp(prefix="hk-", dir=sandbox_root())
     shim = os.path.join(d, "shim")
     os.makedirs(shim)
@@ -39,7 +39,11 @@ def make_world(*, live=True, hooks_cfg=None, name="hook"):
                         parked=os.path.join(d, "parked"))
     cfg = {"paths": {"hooks_dir": w.hooks, "parked_dir": w.parked, "applications_dir": w.apps, "bin_dir": w.bin},
            "hooks": {"extra_path": shim, "timeout_s": 20, **(hooks_cfg or {})}}
+    for sec, vals in (extra or {}).items():
+        cfg.setdefault(sec, {}).update(vals)
     w.e = Env(name=name, live=live, cfg=cfg)
+    if before_start:
+        before_start(w.e)
     w.e.start()
     w.e.add_collection("Games")
     w.srv = ApiServer(w.e.svc, w.e.paths.socket)

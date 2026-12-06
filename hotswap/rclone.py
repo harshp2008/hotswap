@@ -121,6 +121,10 @@ class RcloneRemote(Remote):
         path = path.strip("/")
         return self.base if not path else f"{self.base}/{path}"
 
+    def version(self) -> str:
+        r = subprocess.run([self.binary, "version"], capture_output=True, text=True, timeout=15)
+        return (r.stdout.splitlines() or ["unknown"])[0].strip()
+
     def _common(self, own: list[str] = ()) -> list[str]:
         """Flags for every call. One that the call sets itself is left out: rclone would take the later value (B29)."""
         flags = {"--retries": str(self.retries), "--low-level-retries": str(self.low_level_retries),

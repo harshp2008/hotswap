@@ -50,6 +50,7 @@ SCHEMA: dict[str, dict[str, tuple]] = {
         "drive_remote": (STR, "gdrive:HotSwap", lambda v: v != "", "must not be empty"),
         "area_id": (STR, "", None, ""),
         "uuid": (STR, "", None, ""),
+        "label": (STR, "", None, ""),          # filesystem label, checked like the UUID when set
         "require_mountpoint": (BOOL, True, None, ""),
     },
     "mode": {"mode": (STR, "dry-run", _enum("observe", "dry-run", "live"), 'must be "observe", "dry-run" or "live"')},

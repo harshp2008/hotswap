@@ -77,6 +77,9 @@ def _parser() -> argparse.ArgumentParser:
     add("jobs", "queued and running jobs")
     add("doctor", "self-checks")
     add("reload", "reload the config file")
+    gl = add("go-live", "leave dry-run: offloads delete local files for real (runs a pre-flight first)").add_mutually_exclusive_group()
+    gl.add_argument("--revoke", action="store_true", help="return to dry-run at once")
+    gl.add_argument("--check", action="store_true", help="run the pre-flight only and change nothing")
     add("watch", "print the event stream")
     hp = add("hook", "onboarding/offboarding scripts, launchers and links of a container (phase 5b)")
     hs = hp.add_subparsers(dest="hook_op", required=True)
@@ -164,6 +167,8 @@ def setup_area(cfg, *, ismount_fn=os.path.ismount, uuid_fn=None, input_fn=input,
 
 def _args_for(a) -> dict:
     c = a.cmd
+    if c == "go-live":
+        return {"revoke": a.revoke, "check": a.check}
     if c == "list":
         return {k: v for k, v in (("state", a.state), ("collection", a.collection)) if v}
     if c == "hook":
@@ -255,9 +260,34 @@ def _human(cmd: str, r: dict) -> str:
         rows = r.get("containers", [])
         return "\n".join(f"{c['state']:<10} {human(c.get('local_bytes', 0)):>10}  {c['collection']}/{c['name']}"
                          f"{'  [pinned]' if c.get('pinned') else ''}" for c in rows) or "(none)"
+    if cmd == "go-live":
+        return _human_go_live(r)
     if cmd == "log":
         return "\n".join(f"{e['id']:>5} {e['who']:<4} {e['kind']:<12} {e.get('summary', '')}" for e in r["entries"]) or "(empty)"
     return json.dumps(r, indent=2, default=str)
+
+
+def _human_go_live(r: dict) -> str:
+    if "revoked" in r:
+        lines = [f"mode is now {r['mode']}" if r["revoked"] else f"hotswap was not live (mode {r['mode']})"]
+        if r["stopped_jobs"]:
+            lines.append(f"stopped job(s) {', '.join(map(str, r['stopped_jobs']))}: nothing more is deleted. If an offload "
+                         "was interrupted, check that container's launcher: hooks do not run in dry-run.")
+        if r["config_changed"]:
+            lines.append('config: [mode] mode = "dry-run"')
+        if r["problem"]:
+            lines.append("WARNING: " + r["problem"])
+        return "\n".join(lines)
+    if r.get("already"):
+        return "hotswap is already live (`hotswap go-live --revoke` returns to dry-run)"
+    if "ready" in r:
+        lines = [f"  {'ok  ' if c['ok'] else 'FAIL'} {c['name']}: {c['detail']}" for c in r["checks"]]
+        lines.append("ready: `hotswap go-live` would switch to live" if r["ready"] else "not ready; nothing was changed")
+        return "\n".join(lines)
+    lines = ["hotswap is now LIVE.", "What changes:"] + [f"  - {x}" for x in r["changes"]]
+    lines += ["Not checked by this command:"] + [f"  - {x}" for x in r["not_checked"]]
+    lines.append("To go back at once: hotswap go-live --revoke")
+    return "\n".join(lines)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -275,6 +305,8 @@ def main(argv: list[str] | None = None) -> int:
         cl = Client(path, timeout=7200)
     except (FileNotFoundError, ConnectionRefusedError):
         print(f"hotswap: the daemon is not running (no socket at {path}). Start it with `hotswapd`.", file=sys.stderr)
+        if a.cmd == "go-live" and a.revoke:
+            print('hotswap: to make sure it starts in dry-run, set mode = "dry-run" under [mode] in the config.', file=sys.stderr)
         return 3
     with cl:
         if a.cmd == "run":

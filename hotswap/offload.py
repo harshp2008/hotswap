@@ -149,7 +149,7 @@ class OffloadEngine:
             pending = self._verify_all(c, tid, rows, cancel, cancelled)
             crashpoint("evict.after_verify_all")
             while pending:
-                if cancel.cancelled:
+                if cancel.cancelled or ctx.dry_run:              # revoked or reloaded out of live: delete nothing more
                     break
                 batch, pending = pending[:self.batch_files], pending[self.batch_files:]
                 if is_dir and ctx.handles_fn(root):
@@ -160,7 +160,7 @@ class OffloadEngine:
                 live = self._live_listing(c)
                 outcomes = []
                 for r in batch:
-                    outcomes.append((r, self._one(c, r, live)))
+                    outcomes.append((r, ("to_synced", "no longer in live mode") if ctx.dry_run else self._one(c, r, live)))
                 with ctx.db.tx():
                     ok = [r["rel"] for r, o in outcomes if o[0] == "done"]
                     for r, o in outcomes:
@@ -369,7 +369,7 @@ class OffloadEngine:
             dirs = [d[0] for d in json.loads(c["dirs_json"] or "[]")]
             with window(root):
                 remove_empty_dirs(root, dirs)
-                if st == "OFFLOADED" and not ctx.handles_fn(root):
+                if st == "OFFLOADED" and not ctx.dry_run and not ctx.handles_fn(root):
                     self._delete_disposables(c)
         freed = sum(r["size"] for r in rows if r["rel"] in set(done_rels))
         summary = f"{len(done_rels)} of {len(rows)} file(s) removed locally, {freed} bytes freed"

@@ -12,6 +12,7 @@ import threading
 import time
 from dataclasses import dataclass, field
 
+from . import golive
 from .catalog import Catalog
 from .config import load_config, resolve_paths
 from .context import Ctx
@@ -91,6 +92,7 @@ class Service:
         self._last_daily = 0.0
         self._area_notified = False
         self._drive_ok_cache: tuple[float, bool] = (0.0, True)
+        self.unit_file = golive.UNIT_FILE
 
     # ---- shortcuts ---------------------------------------------------------------------------------------------------
     @property
@@ -101,8 +103,8 @@ class Service:
     def events(self):
         return self.ctx.events
 
-    def live_allowed(self) -> bool:
-        return self.db.get_meta("go_live") is not None
+    def live_allowed(self, cfg=None) -> bool:
+        return golive.record_allows(self.db.get_meta(golive.RECORD_KEY), cfg or self.cfg, self.ctx.remote)[0]
 
     # ---- start ---------------------------------------------------------------------------------------------------------
     def start(self) -> dict:
@@ -641,12 +643,33 @@ class Service:
             job.state, job.error = "failed", {"code": "internal_error", "message": repr(e), "data": {}}
             ctx.notice("internal_error", "urgent", f"job {job.id} ({job.kind}) failed: {e!r}", container_id=job.container_id)
         job.finished = self.clock.now()
+        self._note_dry_run(job)
         if job.args.get("undo_of") and job.state == "done":
             self._link_undo(job)
         self.events.emit("job", op=job.kind, container=job.container_id, state=job.state, job=job.id,
                          error=job.error)
         with self._cv:
             self._cv.notify_all()
+
+    def _note_dry_run(self, job: Job) -> None:
+        """D33: remember how the last dry-run plan went; go-live asks for one that had no errors."""
+        if job.kind not in ("offload", "cleaner", "quota") or self.cfg.mode.mode != "dry-run" or job.state == "cancelled":
+            return
+        r = job.result or {}
+        parts = [r] if job.kind == "offload" else r.get("actions", [])
+        planned = [p for p in parts if p.get("dry_run")]
+        if job.state == "failed":
+            errors = [(job.error or {}).get("message", "failed")]
+        else:
+            errors = [f"{p.get('container')}: {p['skipped']}" for p in parts
+                      if p.get("skipped") not in (None, "nothing_evictable")]
+            errors += [x for p in parts for x in p.get("errors", [])]
+        if not planned and not errors:
+            return                                       # nothing was planned: says nothing either way
+        self.db.set_json(golive.DRY_RUN_KEY, {
+            "at": self.clock.now(), "ok": not errors, "errors": errors[:10], "job": job.id, "kind": job.kind,
+            "files": sum(p.get("files", 0) for p in planned), "bytes": sum(p.get("bytes", 0) for p in planned),
+            "config_hash": golive.config_hash(self.cfg)})
 
     # ---- job bodies --------------------------------------------------------------------------------------------------------------
     def _job_offload(self, job: Job) -> dict:
@@ -656,6 +679,7 @@ class Service:
         a = job.args
         who = job.who if job.who in ("user", "app", "auto") else "user"
         kind = "undo" if a.get("undo_of") else ("auto_offload" if who == "auto" else "offload")
+        sync_errors: list = []
         if a.get("manual") or a.get("files") is None:
             try:                                           # B19: files added since the last scan are synced first
                 scan_container(ctx.db, ctx.journal, ctx.cfg, ctx.clock, c)
@@ -670,6 +694,9 @@ class Service:
                 if (unsynced.get("NEW", 0) or unsynced.get("DIRTY", 0)) and not ctx.dry_run:
                     raise Refused("some files could not be uploaded and verified; nothing was offloaded", code="unsynced",
                                   data={"files": unsynced})
+                sync_errors = list(synced.errors)
+                if unsynced.get("NEW", 0) and ctx.dry_run:       # dry-run uploads new files, so none should be left
+                    sync_errors.append(f"{unsynced['NEW']} new file(s) could not be uploaded")
             c = ctx.row(cid)
             if c["generation"] > c["manifest_gen"]:
                 try:
@@ -682,6 +709,8 @@ class Service:
         rules = a.get("rules") or ("manual" + ("+force" if a.get("force") else ""))
         res = self.offload_engine.offload(cid, a.get("files"), who=who, reason=reason, rules=rules,
                                           cancel=job.cancel, oplog_kind=kind)
+        if ctx.dry_run and sync_errors:              # even with nothing left to plan: go-live must not see a clean run
+            res["errors"] = [f"{res['container']}: {x}" for x in sync_errors]
         if not res.get("dry_run"):
             self.backup_state(quiet=True)
         return res
@@ -1249,7 +1278,11 @@ class Service:
     def cmd_reload(self, args, who) -> dict:
         """A bad value stops the reload and keeps the old settings, with a notice naming the line."""
         try:
-            new = load_config(self.config_path, live_allowed=self.live_allowed())
+            new = load_config(self.config_path, live_allowed=True)
+            if new.mode.mode == "live":
+                ok, why = golive.record_allows(self.db.get_meta(golive.RECORD_KEY), new, self.ctx.remote)
+                if not ok:
+                    raise ConfigError(f'mode = "live" is not allowed: {why} (see `hotswap go-live`)', key="mode")
         except ConfigError as e:
             self.ctx.notice("bad_config", "urgent", f"config not reloaded: {e.message}", data={"line": e.line})
             raise Refused(f"config not reloaded, old settings kept: {e.message}", code="bad_config",
@@ -1257,6 +1290,99 @@ class Service:
         self.ctx.set_config(new)
         self.ctx.clear_notice("bad_config")
         return {"reloaded": True, "mode": new.mode.mode}
+
+    # ---- go-live (D33) ---------------------------------------------------------------------------------------------------
+    def cmd_go_live(self, args, who) -> dict:
+        if args.get("revoke"):
+            return self._revoke_live(who)
+        if self.cfg.mode.mode == "live":
+            return {"live": True, "already": True, "record": self.db.get_json(golive.RECORD_KEY)}
+        drive_up = self._drive_up()                            # the probe and `rclone version` run outside the job lock
+        vers = golive.versions(self.db, self.ctx.remote)
+        with self._jl:                                         # no job can start between the checks and the switch
+            checks = golive.preflight(self, drive_up=drive_up, unit_file=self.unit_file)
+            listed = [c.to_dict() for c in checks]
+            failed = [c for c in checks if not c.ok]
+            if args.get("check"):
+                return {"live": False, "ready": not failed, "checks": listed}
+            if failed:
+                raise Refused("go-live refused, nothing was changed:\n" +
+                              "\n".join(f"  - {c.name}: {c.detail}" for c in failed),
+                              code="preflight_failed", data={"checks": listed})
+            record = golive.make_record(self.cfg, self.clock.now(), vers, by=who,
+                                        dry_run=self.db.get_json(golive.DRY_RUN_KEY))
+            changes = self._live_changes()
+            self.db.set_json(golive.RECORD_KEY, record)        # record first: alone it changes nothing
+            try:
+                golive.rewrite_mode(self.config_path, "live")
+                self.ctx.set_config(load_config(self.config_path, live_allowed=True))
+            except (OSError, ValueError, ConfigError) as e:
+                self.db.set_meta(golive.RECORD_KEY, None)
+                raise Refused(f"go-live stopped, still in dry-run: {e}", code="go_live_failed")
+        self.ctx.oplog.record(who, "go_live", "hotswap is live: offloads delete verified local files; hooks run",
+                              after={"config_hash": record["config_hash"], "versions": vers})
+        return {"live": True, "record": record, "checks": listed, "changes": changes,
+                "not_checked": list(golive.NOT_CHECKED), "config": self.config_path}
+
+    def _live_changes(self) -> list:
+        """What is different from now on, with today's numbers. Reads only."""
+        ctx, cfg, db = self.ctx, self.cfg, self.db
+        low, target = gb(cfg.eviction.low_free_gb), gb(cfg.eviction.target_free_gb)
+        out = [f'{self.config_path}: [mode] mode = "live"',
+               "evictions are real: once every file of a transaction is verified on Drive by MD5, the local copies are "
+               "deleted and the folder is locked (offload, make-room, quotas and the automatic cleaner)",
+               "restores are real: files are downloaded, verified and put back"]
+        free = ctx.free_bytes()
+        need = cleaner_need(free, low, target)
+        if need > 0:
+            names = [ctx.row(a.container_id)["name"] for a in plan_eviction(self.views(), need, self.params()).actions]
+            out.append(f"free space is {human(free)}, below {human(low)}: the cleaner will offload now: "
+                       f"{', '.join(names) or 'nothing is eligible'}")
+        else:
+            out.append(f"free space is {human(free)}; the cleaner starts below {human(low)} and frees up to {human(target)}")
+        dirty = db.scalar("SELECT COUNT(*) FROM files WHERE state='DIRTY'", (), 0)
+        gone = db.scalar("SELECT COUNT(*) FROM files WHERE state='USER_DELETED'", (), 0)
+        whole = len(ctx.journal.unfinished("REMOTE_DELETE"))
+        out.append(f"Drive copies are overwritten and removed, the old version moved into history first: {dirty} changed "
+                   f"file(s) to upload, {gone} file(s) you deleted (removed {cfg.sync.delete_grace_hours:g} h after the "
+                   f"deletion), {whole} scheduled container removal(s)")
+        out.append("history is purged by its settings and the state database is backed up to Drive")
+        hooked = [r["name"] for r in db.q("SELECT id,name FROM containers WHERE managed=1 ORDER BY name")
+                  if ctx.hooks._has_anything(r["id"])]
+        out.append("hooks now run automatically (they write launchers and links outside the area)"
+                   + (f": {', '.join(hooked)}" if hooked else "; no container has hooks yet"))
+        return out
+
+    def _revoke_live(self, who) -> dict:
+        """Back to dry-run at once: stop what deletes, switch the running mode, then drop the record and the line."""
+        stopped = []
+        with self._jl:
+            for j in self.jobs:
+                if j.kind not in ("offload", "cleaner", "quota"):
+                    continue
+                if j.state == "running":
+                    j.cancel.cancel()
+                    stopped.append(j.id)
+                elif j.state in ("queued", "waiting_network"):
+                    j.state, j.finished = "cancelled", self.clock.now()
+                    stopped.append(j.id)
+            was = self.cfg.mode.mode
+            if was == "live":
+                self.ctx.set_config(self.cfg.with_changes(mode={"mode": "dry-run"}))
+            had_record = self.db.get_meta(golive.RECORD_KEY) is not None
+            self.db.set_meta(golive.RECORD_KEY, None)
+            self._cv.notify_all()
+        changed, problem = False, None
+        if self.config_path and os.path.isfile(self.config_path):
+            try:
+                if load_config(self.config_path, live_allowed=True).mode.mode == "live":
+                    changed = golive.rewrite_mode(self.config_path, "dry-run")
+            except (OSError, ValueError, ConfigError) as e:
+                problem = f'could not edit {self.config_path}: {e}. Set mode = "dry-run" there by hand.'
+        if had_record or was == "live":
+            self.ctx.oplog.record(who, "go_live", "go-live revoked: back to dry-run", after={"stopped_jobs": stopped})
+        return {"live": False, "revoked": had_record or was == "live", "mode": self.cfg.mode.mode, "stopped_jobs": stopped,
+                "config_changed": changed, "problem": problem}
 
     def cmd_doctor(self, args, who) -> dict:
         ctx = self.ctx

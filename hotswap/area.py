@@ -22,7 +22,7 @@ STAGE_DIR = ".hotswap-stage"
 @dataclass
 class AreaStatus:
     ok: bool
-    reason: str = ""          # not_mounted | missing | no_marker | id_mismatch | uuid_mismatch | ""
+    reason: str = ""          # not_mounted | missing | no_marker | id_mismatch | uuid_mismatch | label_mismatch | ""
     detail: str = ""
     area_id: str = ""
 
@@ -30,20 +30,29 @@ class AreaStatus:
         return {"ok": self.ok, "reason": self.reason, "detail": self.detail, "area_id": self.area_id}
 
 
-def fs_uuid(path: str) -> str:
+def _findmnt(column: str, path: str) -> str:
     try:
-        r = subprocess.run(["findmnt", "-n", "-o", "UUID", "-T", path], capture_output=True, text=True, timeout=5)
+        r = subprocess.run(["findmnt", "-n", "-o", column, "-T", path], capture_output=True, text=True, timeout=5)
         return r.stdout.strip()
     except (OSError, subprocess.TimeoutExpired):
         return ""
 
 
+def fs_uuid(path: str) -> str:
+    return _findmnt("UUID", path)
+
+
+def fs_label(path: str) -> str:
+    return _findmnt("LABEL", path)
+
+
 class AreaGuard:
-    def __init__(self, cfg, db, *, ismount_fn=os.path.ismount, uuid_fn=fs_uuid):
+    def __init__(self, cfg, db, *, ismount_fn=os.path.ismount, uuid_fn=fs_uuid, label_fn=fs_label):
         self.cfg = cfg
         self.db = db
         self.ismount = ismount_fn
         self.uuid_fn = uuid_fn
+        self.label_fn = label_fn
 
     @property
     def mount(self) -> str:
@@ -59,6 +68,10 @@ class AreaGuard:
             got = self.uuid_fn(m)
             if got and got != self.cfg.area.uuid:
                 return AreaStatus(False, "uuid_mismatch", f"filesystem UUID {got} != expected {self.cfg.area.uuid}")
+        if self.cfg.area.require_mountpoint and self.cfg.area.label:
+            got = self.label_fn(m)
+            if got and got != self.cfg.area.label:
+                return AreaStatus(False, "label_mismatch", f"filesystem label {got!r} != expected {self.cfg.area.label!r}")
         mk = os.path.join(m, MARKER)
         try:
             with open(mk, "r", encoding="utf-8") as fh:
