@@ -1,0 +1,115 @@
+"""hotswapd: the single writer. Loads config, takes the daemon lock, runs recovery, serves the socket, runs the worker.
+
+Default mode is dry-run (config `mode.mode`); live needs the `go_live` flag in the database (D11).
+`HOTSWAP_REMOTE_BASE` overrides `area.drive_remote` (used to point the rclone adapter at a local folder in tests).
+"""
+from __future__ import annotations
+
+import argparse
+import logging
+import os
+import signal
+import socket
+import sys
+import threading
+
+from .api import ApiServer
+from .config import default_config_path, load_config, resolve_paths
+from .errors import HotswapError
+from .lock import DaemonLock
+from .rclone import RcloneRemote
+from .service import Service
+
+log = logging.getLogger("hotswapd")
+
+
+def build_remote(cfg, paths):
+    base = os.environ.get("HOTSWAP_REMOTE_BASE") or cfg.area.drive_remote
+    return RcloneRemote(base, binary=paths.rclone_binary, config=paths.rclone_config, tpslimit=cfg.sync.tpslimit,
+                        transfers=cfg.sync.transfers, bwlimit=cfg.sync.bwlimit_while_active)
+
+
+def sd_notify(msg: str) -> None:
+    addr = os.environ.get("NOTIFY_SOCKET")
+    if not addr:
+        return
+    if addr.startswith("@"):
+        addr = "\0" + addr[1:]
+    try:
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM)
+        s.connect(addr)
+        s.send(msg.encode())
+        s.close()
+    except OSError:
+        pass
+
+
+class Daemon:
+    def __init__(self, config_path: str | None = None, *, remote=None, service_kwargs: dict | None = None):
+        self.config_path = config_path or default_config_path()
+        # live mode is only honoured when the DB carries go_live; the first load is permissive and Service re-checks
+        cfg = load_config(self.config_path, live_allowed=True)
+        self.paths = resolve_paths(cfg)
+        self.lock = DaemonLock(self.paths.lock_file)
+        self.stop_ev = threading.Event()
+        self.remote = remote if remote is not None else build_remote(cfg, self.paths)
+        self.cfg = cfg
+        self.svc: Service | None = None
+        self.api: ApiServer | None = None
+        self.worker: threading.Thread | None = None
+        self.service_kwargs = service_kwargs or {}
+
+    def start(self) -> None:
+        self.lock.acquire()
+        try:
+            os.makedirs(os.path.dirname(self.paths.db), exist_ok=True)
+            os.makedirs(self.paths.state_dir, exist_ok=True)
+            self.svc = Service(self.cfg, self.paths, self.remote, config_path=self.config_path, **self.service_kwargs)
+            if self.cfg.mode.mode == "live" and not self.svc.live_allowed():
+                # D11: refuse live without the go_live flag; fall back to the safe default and say so
+                log.error("mode = live requested but go_live is not set: running in dry-run")
+                self.svc.ctx.notice("live_refused", "urgent", "mode=live refused: go_live is not set in the database. Running dry-run.")
+                self.svc.ctx.set_config(self.cfg.with_changes(mode={"mode": "dry-run"}))
+            self.svc.start()
+            self.api = ApiServer(self.svc, self.paths.socket)
+            self.api.start()
+            self.worker = threading.Thread(target=self.svc.serve_jobs, args=(self.stop_ev,), name="worker", daemon=True)
+            self.worker.start()
+        except Exception:
+            self.lock.release()
+            raise
+        sd_notify("READY=1")
+
+    def run(self) -> int:
+        self.start()
+        signal.signal(signal.SIGTERM, lambda *a: self.stop_ev.set())
+        signal.signal(signal.SIGINT, lambda *a: self.stop_ev.set())
+        self.stop_ev.wait()
+        self.stop()
+        return 0
+
+    def stop(self) -> None:
+        self.stop_ev.set()
+        if self.api:
+            self.api.stop()
+        if self.worker:
+            self.worker.join(10)
+        if self.svc:
+            self.svc.close()
+        self.lock.release()
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="hotswapd", description="hotswap daemon (default mode: dry-run)")
+    ap.add_argument("--config", help="config.toml path (default: $HOTSWAP_CONFIG or ~/.config/hotswap/config.toml)")
+    a = ap.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    try:
+        return Daemon(a.config).run()
+    except HotswapError as e:
+        print(f"hotswapd: {e}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

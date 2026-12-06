@@ -1,0 +1,177 @@
+"""hotswap: the command line client. It only talks to the daemon over the socket; it never writes the database,
+touches Drive or changes locks. `--json` prints the raw reply; otherwise a short human summary."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+
+from .api import Client
+from .config import default_config, default_config_path, load_config, resolve_paths
+from .errors import ConfigError
+from .util import human
+
+
+def socket_path(args) -> str:
+    if args.socket:
+        return args.socket
+    env = os.environ.get("HOTSWAP_SOCKET")
+    if env:
+        return env
+    try:
+        cfg = load_config(default_config_path(), live_allowed=True)
+    except ConfigError:
+        cfg = default_config()
+    return resolve_paths(cfg).socket
+
+
+def _parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="hotswap", description="Control the hotswap daemon (default mode: dry-run).")
+    ap.add_argument("--socket", help="daemon socket (default: $HOTSWAP_SOCKET or from config)")
+    ap.add_argument("--json", action="store_true", help="print the raw JSON reply")
+    ap.add_argument("--who", default="user", choices=["user", "app"], help=argparse.SUPPRESS)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def add(name, help_, *opts):
+        p = sub.add_parser(name, help=help_)
+        for o in opts:
+            o(p)
+        return p
+
+    def pos(name, **kw):
+        return lambda p: p.add_argument(name, **kw)
+
+    def flag(name, **kw):
+        return lambda p: p.add_argument(name, **kw)
+
+    add("status", "daemon, area and notices")
+    add("list", "managed containers", flag("--state"), flag("--collection"))
+    add("tree", "collections / the files of a container", pos("container", nargs="?"), flag("--prefix", default=""))
+    add("preflight", "check a path before registering", pos("path"), flag("--kind", default="container"), flag("--mode", default="dir"))
+    add("register", "register a container (or --collection)", pos("path"), flag("--collection", action="store_true"),
+        flag("--mode", default="dir"))
+    add("unregister", "stop managing a container (local data stays)", pos("container"))
+    add("keep", "pin a container local", pos("container"))
+    add("unkeep", "unpin a container", pos("container"))
+    add("offload", "free local space for a container", pos("container"), flag("--force", action="store_true"),
+        flag("--confirm-large", action="store_true"), flag("--no-wait", action="store_true"))
+    add("restore", "bring a container back", pos("container"), flag("--queue-if-offline", action="store_true"),
+        flag("--no-wait", action="store_true"))
+    add("cancel", "cancel a running or queued job", pos("job", nargs="?", type=int), flag("--container"))
+    add("log", "operation log", flag("--since"), flag("--container"), flag("--kind"), flag("--limit", type=int, default=50),
+        flag("--txns", action="store_true"))
+    add("undo", "undo a log entry", pos("id", type=int))
+    add("history-list", "old versions kept on Drive", pos("container", nargs="?"), flag("--path"))
+    add("history-restore", "restore an older version", pos("container", nargs="?"), flag("--path", required=True),
+        flag("--at"), flag("--version"), flag("--replace-local", action="store_true"))
+    add("rebuild", "rebuild the database from markers and Drive manifests", flag("--dry", action="store_true"))
+    add("touch", "mark a container as used now", pos("container"))
+    add("resolve", "resolve an Attention state", pos("container"), flag("--action", required=True))
+    add("make-room", "free at least N GB now", flag("--gb", type=float, required=True))
+    add("sync", "sync now", pos("container", nargs="?"))
+    add("scan", "rescan the area")
+    add("jobs", "queued and running jobs")
+    add("doctor", "self-checks")
+    add("reload", "reload the config file")
+    add("watch", "print the event stream")
+    return ap
+
+
+def _args_for(a) -> dict:
+    c = a.cmd
+    if c == "list":
+        return {k: v for k, v in (("state", a.state), ("collection", a.collection)) if v}
+    if c == "tree":
+        return {"container": a.container, "prefix": a.prefix} if a.container else {}
+    if c == "preflight":
+        return {"path": os.path.abspath(a.path), "kind": a.kind, "mode": a.mode}
+    if c == "register":
+        d = {"path": os.path.abspath(a.path), "mode": a.mode}
+        if a.collection:
+            d["kind"] = "collection"
+        return d
+    if c in ("unregister", "keep", "unkeep", "touch"):
+        return {"container": a.container}
+    if c == "offload":
+        return {"container": a.container, "force": a.force, "confirm_large": a.confirm_large, "wait": 0 if a.no_wait else 3600}
+    if c == "restore":
+        return {"container": a.container, "queue_if_offline": a.queue_if_offline, "wait": 0 if a.no_wait else 3600}
+    if c == "cancel":
+        return {"job": a.job, "container": a.container}
+    if c == "log":
+        return {"since": a.since, "container": a.container, "kind": a.kind, "limit": a.limit, "txns": a.txns}
+    if c == "undo":
+        return {"id": a.id}
+    if c == "history-list":
+        return {k: v for k, v in (("container", a.container), ("path", a.path)) if v}
+    if c == "history-restore":
+        return {"container": a.container, "path": a.path, "at": a.at, "version": a.version, "replace_local": a.replace_local}
+    if c == "rebuild":
+        return {"dry": a.dry}
+    if c == "resolve":
+        return {"container": a.container, "action": a.action}
+    if c == "make-room":
+        return {"gb": a.gb}
+    if c == "sync":
+        return {"container": a.container} if a.container else {}
+    return {}
+
+
+def _human(cmd: str, r: dict) -> str:
+    if cmd == "status":
+        a = r["area"]
+        lines = [f"daemon {r['daemon_state']}  mode {r['mode']}{' (dry-run)' if r['dry_run'] else ''}",
+                 f"area {a['mount']}: {human(a['free_bytes'])} free of {human(a['size_bytes'])} "
+                 f"(low {human(a['low_bytes'])}, target {human(a['target_bytes'])})  {a.get('state', '')}",
+                 "containers: " + ", ".join(f"{k} {v}" for k, v in sorted(r["containers"].items()))]
+        for w in r["warnings"]:
+            lines.append("warning: " + w["message"])
+        for n in r["notices"]:
+            lines.append(f"[{n['severity']}] {n['message']}")
+        for j in r["jobs"]:
+            lines.append(f"job {j['id']} {j['kind']} {j.get('container') or ''} {j['state']}")
+        return "\n".join(lines)
+    if cmd == "list":
+        rows = r.get("containers", [])
+        return "\n".join(f"{c['state']:<10} {human(c.get('local_bytes', 0)):>10}  {c['collection']}/{c['name']}"
+                         f"{'  [pinned]' if c.get('pinned') else ''}" for c in rows) or "(none)"
+    if cmd == "log":
+        return "\n".join(f"{e['id']:>5} {e['who']:<4} {e['kind']:<12} {e.get('summary', '')}" for e in r["entries"]) or "(empty)"
+    return json.dumps(r, indent=2, default=str)
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = _parser()
+    a = ap.parse_args(argv)
+    path = socket_path(a)
+    try:
+        cl = Client(path, timeout=7200)
+    except (FileNotFoundError, ConnectionRefusedError):
+        print(f"hotswap: the daemon is not running (no socket at {path}). Start it with `hotswapd`.", file=sys.stderr)
+        return 3
+    with cl:
+        if a.cmd == "watch":
+            cl.call("subscribe")
+            try:
+                while True:
+                    ev = cl.next_event()
+                    if ev is None:
+                        return 0
+                    print(json.dumps(ev, default=str), flush=True)
+            except KeyboardInterrupt:
+                return 0
+        resp = cl.request(a.cmd, _args_for(a), a.who)
+    if a.json:
+        print(json.dumps(resp, indent=2, default=str))
+        return 0 if resp["ok"] else 1
+    if not resp["ok"]:
+        e = resp["error"]
+        print(f"hotswap: {e['message']}  [{e['code']}]", file=sys.stderr)
+        return 1
+    print(_human(a.cmd, resp["result"]))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
