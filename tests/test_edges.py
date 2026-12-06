@@ -115,19 +115,34 @@ def test_cancel_offload_at_batch_boundary_leaves_partial_never_lost(e):
 
 
 # ---- area full ---------------------------------------------------------------------------------------------------------
-def test_restore_with_area_full_is_refused_with_numbers_and_offers_make_room(e):
+def test_restore_with_area_full_makes_room_by_evicting_idle_containers(e):
     e.make("Games", "big", {"a": 6 * MB}, idle=90)
     e.make("Games", "other", {"a": 6 * MB}, idle=50)
     e.offload("big")
-    e.space.extra = 64 * MB - 14 * MB                       # 14 MB used by something else; 50 MB capacity left minus 'other' 6
+    e.space.extra = 55 * MB                                 # 'other' 6 MB + 55 MB elsewhere: 3 MB free, 6 MB needed
+    r = e.svc.handle("restore", {"container": "big", "wait": 60})
+    e.svc.run_jobs()
+    assert e.container("big")["state"] == "LOCAL"
+    assert e.container("other")["state"] != "LOCAL", "an idle container had to make room"
+    assert e.fd.violations == []
+
+
+def test_restore_with_area_full_and_nothing_evictable_is_refused_with_numbers(e):
+    e.make("Games", "big", {"a": 6 * MB}, idle=90)
+    e.make("Games", "other", {"a": 6 * MB}, idle=50)
+    e.svc.handle("keep", {"container": "other"})            # pinned: the rules may not touch it
+    e.offload("big")
+    e.space.extra = 55 * MB
+    got = None
     try:
         e.svc.handle("restore", {"container": "big"})
-        got = None
     except HotswapError as x:
         got = x
-    if got is None:
-        pytest.skip("enough room in this setup")
-    assert got.code and any(ch.isdigit() for ch in got.message)
+    assert got is not None and got.code == "area_full", got
+    assert any(ch.isdigit() for ch in got.message)
+    assert got.data["needed_bytes"] > got.data["free_bytes"] and got.data["could_free_bytes"] == 0
+    assert e.container("big")["state"] == "OFFLOADED"       # a refused restore changes nothing
+    assert any(n["kind"] == "restore_refused" for n in e.svc.handle("notices", {})["notices"])
 
 
 def test_make_room_frees_space_by_offloading_idle(e):

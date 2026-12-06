@@ -58,7 +58,7 @@ def test_rebuild_is_idempotent_and_additive():
     n = len(e.svc.handle("list", {})["containers"])
     r = e.svc.handle("rebuild", {})
     assert len(e.svc.handle("list", {})["containers"]) == n
-    assert r["already_known"] or r["containers"] == [] or True
+    assert len(r["already_known"]) == n and r["new_local"] == []
     objs = dict(e.fd.all_objects())
     e.svc.handle("rebuild", {})
     assert e.fd.all_objects() == objs, "rebuild never writes to Drive"
