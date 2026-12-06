@@ -24,7 +24,7 @@ from .faults import crashpoint
 from .lock import is_locked, lock_dir, unlock_dir, window
 from .safepath import UnsafePath, lstat_at, open_dir, place, split_rel
 from .sync import manifest_rel
-from .util import fsync_dir, md5_file
+from .util import fsync_dir, gb, md5_file
 
 
 class Prep:
@@ -202,44 +202,59 @@ class RestoreEngine:
         done_bytes = 0
         conflicts: list = []
         try:
-            for i, m in enumerate(work):
+            for i0, chunk in self._chunks(work):
                 if cancel.cancelled:
-                    return self._cancelled(c, tid, work[i:], done)
-                tmp = os.path.join(stage, f"{i}.part")
-                self._fetch(c, m, tmp)
-                crashpoint("restore.after_verify")
-                base, frel = (root, m["path"]) if is_dir else (os.path.dirname(root), os.path.basename(root))
-                with window(root) if is_dir else _Nullcm():
-                    # invariant 4: final name only after the hash matched. Never over an existing entry (B9) unless
-                    # it is a present file that failed its re-hash in a locked container; never through a symlink (B8).
-                    outcome, st = place(tmp, base, frel, want_md5=m["md5"], replace=m["path"] in prep.corrupt)
-                crashpoint("restore.after_rename")
-                row = ctx.db.one("SELECT id FROM files WHERE container_id=? AND rel=?", (cid, m["path"]))
-                now = ctx.clock.now()
-                with ctx.db.tx():
+                    return self._cancelled(c, tid, work[i0:], done)
+                # one rclone call for the whole chunk (D29); every file is still checked on its own below
+                fetched, failure = self._fetch_chunk(c, chunk, os.path.join(stage, f"b{i0}")) if is_dir else ({}, None)
+                missing = False
+                for i, m in enumerate(chunk, start=i0):
+                    if cancel.cancelled:
+                        return self._cancelled(c, tid, work[i:], done)
+                    tmp = fetched.get(m["path"])
+                    if tmp is not None:
+                        crashpoint("restore.after_download")
+                    if tmp is None or not self._accept(tmp, m):
+                        if failure is not None:                       # no new transfers after the batch failed
+                            missing = True
+                            continue
+                        tmp = os.path.join(stage, f"{i}.part")
+                        self._fetch(c, m, tmp)
+                    crashpoint("restore.after_verify")
+                    base, frel = (root, m["path"]) if is_dir else (os.path.dirname(root), os.path.basename(root))
+                    with window(root) if is_dir else _Nullcm():
+                        # invariant 4: final name only after the hash matched. Never over an existing entry (B9) unless
+                        # it is a present file that failed its re-hash in a locked container; never through a symlink (B8).
+                        outcome, st = place(tmp, base, frel, want_md5=m["md5"], replace=m["path"] in prep.corrupt)
+                    crashpoint("restore.after_rename")
+                    row = ctx.db.one("SELECT id FROM files WHERE container_id=? AND rel=?", (cid, m["path"]))
+                    now = ctx.clock.now()
+                    with ctx.db.tx():
+                        if outcome in ("placed", "same"):
+                            ctx.journal.set_file_state(row["id"], "SYNCED", size=st.st_size, mtime_ns=st.st_mtime_ns,
+                                                       inode=st.st_ino, local_md5=m["md5"], drive_md5=m["md5"], verified_at=now,
+                                                       error=None, deleted_at=None)
+                            ctx.journal.mark_done(tid, [m["path"]])
+                        elif outcome == "conflict":                    # the entry at the name is kept: the user's version wins
+                            cols = dict(size=st.st_size, mtime_ns=st.st_mtime_ns, inode=st.st_ino) if stat.S_ISREG(st.st_mode) else {}
+                            ctx.journal.set_file_state(row["id"], "DIRTY", error="restore: kept the entry already at this name",
+                                                       deleted_at=None, **cols)
+                            ctx.journal.cancel_rows(tid, [m["path"]], "conflict: an entry already exists at the name")
+                            conflicts.append((m["path"], "an entry already exists at this name; it was kept"))
+                        else:                                          # unsafe: the path leaves the container now
+                            ctx.journal.set_file_state(row["id"], "USER_DELETED", deleted_at=now,
+                                                       error="restore skipped: the path goes through a symlink")
+                            ctx.journal.cancel_rows(tid, [m["path"]], "unsafe path (symlinked folder)")
+                            conflicts.append((m["path"], "its folder is a symlink now; nothing was written"))
+                        ctx.db.update("containers", "id", cid, restore_progress_at=now)
+                    crashpoint("restore.after_done_mark")
                     if outcome in ("placed", "same"):
-                        ctx.journal.set_file_state(row["id"], "SYNCED", size=st.st_size, mtime_ns=st.st_mtime_ns,
-                                                   inode=st.st_ino, local_md5=m["md5"], drive_md5=m["md5"], verified_at=now,
-                                                   error=None, deleted_at=None)
-                        ctx.journal.mark_done(tid, [m["path"]])
-                    elif outcome == "conflict":                    # the entry at the name is kept: the user's version wins
-                        cols = dict(size=st.st_size, mtime_ns=st.st_mtime_ns, inode=st.st_ino) if stat.S_ISREG(st.st_mode) else {}
-                        ctx.journal.set_file_state(row["id"], "DIRTY", error="restore: kept the entry already at this name",
-                                                   deleted_at=None, **cols)
-                        ctx.journal.cancel_rows(tid, [m["path"]], "conflict: an entry already exists at the name")
-                        conflicts.append((m["path"], "an entry already exists at this name; it was kept"))
-                    else:                                          # unsafe: the path leaves the container now
-                        ctx.journal.set_file_state(row["id"], "USER_DELETED", deleted_at=now,
-                                                   error="restore skipped: the path goes through a symlink")
-                        ctx.journal.cancel_rows(tid, [m["path"]], "unsafe path (symlinked folder)")
-                        conflicts.append((m["path"], "its folder is a symlink now; nothing was written"))
-                    ctx.db.update("containers", "id", cid, restore_progress_at=now)
-                crashpoint("restore.after_done_mark")
-                if outcome in ("placed", "same"):
-                    done += 1
-                    done_bytes += m["size"]
-                ctx.events.emit("progress", op="restore", container=cid, done=done, total=len(work),
-                                bytes_done=done_bytes, bytes_total=prep.needed_bytes)
+                        done += 1
+                        done_bytes += m["size"]
+                    ctx.events.emit("progress", op="restore", container=cid, done=done, total=len(work),
+                                    bytes_done=done_bytes, bytes_total=prep.needed_bytes)
+                if missing:                   # the files that did arrive whole are in place; now report the failure
+                    raise failure
         except (Offline, RemoteError) as e:
             # network dropped (or Drive failed): finished files stay, the container stays locked; caller parks the job
             self._park(c, tid)
@@ -300,6 +315,57 @@ class RestoreEngine:
                 "state": ctx.effective_state(ctx.row(cid)), "lost": prep.lost, "conflicts": conflicts}
 
     # ---- pieces ---------------------------------------------------------------------------------------------------------
+    def _chunks(self, work):
+        """(start index, files) groups for one transfer call each; a crash or a dead network costs at most one group."""
+        cfg = self.ctx.cfg.sync
+        start, size = 0, 0
+        for i, m in enumerate(work):
+            size += m["size"]
+            if i + 1 - start >= cfg.batch_files or size >= gb(cfg.batch_gb):
+                yield start, work[start:i + 1]
+                start, size = i + 1, 0
+        if start < len(work):
+            yield start, work[start:]
+
+    def _fetch_chunk(self, c, chunk, into: str):
+        """Download a group into the staging folder. Returns ({rel: staged path}, the error that ended it or None).
+        Nothing here is trusted: each staged file is checked against the manifest before it gets its name."""
+        rels = []
+        for m in chunk:
+            try:                                  # a manifest path must never lead outside the staging folder
+                split_rel(m["path"])
+            except UnsafePath:
+                continue
+            if "\n" not in m["path"] and "\r" not in m["path"]:
+                rels.append(m["path"])
+        os.makedirs(into, exist_ok=True)
+        failure = None
+        try:
+            self.ctx.store.download_batch(c["drive_path"], into, rels, nbytes=sum(m["size"] for m in chunk))
+        except (Offline, RemoteError, OSError) as e:
+            failure = e
+        return {r: os.path.join(into, r) for r in rels if os.path.isfile(os.path.join(into, r))}, failure
+
+    def _accept(self, tmp: str, m) -> bool:
+        """True when the staged file is exactly the manifest's (size + MD5); it is then fsynced and given its mode."""
+        try:
+            ok = not os.path.islink(tmp) and os.path.getsize(tmp) == m["size"] and md5_file(tmp) == m["md5"]
+        except OSError:
+            ok = False
+        if not ok:
+            self._rm(tmp)
+            return False
+        fd = os.open(tmp, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        try:
+            os.chmod(tmp, m.get("mode") or 0o644)
+        except OSError:
+            pass
+        return True
+
     def _fetch(self, c, m, tmp) -> None:
         """Download one file to `tmp` and verify size + MD5 against the manifest (one retry on a bad transfer)."""
         ctx = self.ctx
@@ -308,30 +374,13 @@ class RestoreEngine:
         for _attempt in range(2):
             try:
                 ctx.store.download(src, tmp)
-            except OSError:
-                self._rm(tmp)
-                raise
-            except (Offline, RemoteError):
+            except (OSError, Offline, RemoteError):
                 self._rm(tmp)
                 raise
             crashpoint("restore.after_download")
-            try:
-                ok = os.path.getsize(tmp) == m["size"] and md5_file(tmp) == m["md5"]
-            except OSError:
-                ok = False
-            if ok:
-                fd = os.open(tmp, os.O_RDONLY)
-                try:
-                    os.fsync(fd)
-                finally:
-                    os.close(fd)
-                try:
-                    os.chmod(tmp, m.get("mode") or 0o644)
-                except OSError:
-                    pass
+            if self._accept(tmp, m):
                 return
             last = VerifyMismatch(f"downloaded {m['path']} does not match the manifest MD5", data={"rel": m["path"]})
-            self._rm(tmp)
         raise last
 
     @staticmethod

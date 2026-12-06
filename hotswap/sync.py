@@ -135,13 +135,22 @@ class SyncEngine:
             res.deferred = "offline"
             return res
         todo = ctx.db.q("SELECT * FROM files WHERE container_id=? AND state IN ('NEW','DIRTY') ORDER BY rel", (cid,))
+        files = []
         for f in todo:
             if f["type"] == "symlink":                   # no Drive object: the manifest carries it
                 ctx.journal.set_file_state(f["id"], "SYNCED", verified_at=now)
                 ctx.db.update("containers", "id", cid, generation=ctx.row(cid)["generation"] + 1)
                 continue
+            files.append(f)
+        # a folder container goes in batches (D29); a file-mode container is one file
+        units = self._batches(c, files, res) if c["kind"] == "dir" else files
+        for unit in units:
+            in_unit = [u[0] for u in unit] if c["kind"] == "dir" else [unit]
             try:
-                self._upload_one(c, f, res)
+                if c["kind"] == "dir":
+                    self._upload_batch(c, unit, res)
+                else:
+                    self._upload_one(c, unit, res)
             except (Offline, AuthBroken) as e:
                 res.deferred = "offline" if isinstance(e, Offline) else "auth_broken"
                 res.errors.append(str(e))
@@ -163,15 +172,18 @@ class SyncEngine:
                            container_id=cid, data={"error": str(e)})
                 return res
             except (RemoteError, VerifyMismatch) as e:
-                res.errors.append(f"{f['rel']}: {e}")
-                ctx.db.update("files", "id", f["id"], error=str(e)[:300])
+                for f in in_unit:
+                    res.errors.append(f"{f['rel']}: {e}")
+                    ctx.db.update("files", "id", f["id"], error=str(e)[:300])
                 self._fail(ctx.row(cid), str(e))
                 continue
             except OSError as e:                         # file vanished / unreadable while hashing: next scan decides
-                res.errors.append(f"{f['rel']}: {e}")
+                res.errors.append(f"{in_unit[0]['rel']}: {e}")
                 continue
-            if res.deferred:
+            if res.deferred and c["kind"] != "dir":
                 return res
+        if res.deferred:
+            return res
         c = ctx.row(cid)
         pending = ctx.db.scalar("SELECT COUNT(*) FROM files WHERE container_id=? AND state IN ('NEW','DIRTY')", (cid,), 0)
         if not res.errors and pending == 0:
@@ -204,38 +216,101 @@ class SyncEngine:
         if hasattr(ctx.remote, "tpslimit"):
             ctx.remote.tpslimit = max(0.5, ctx.cfg.sync.tpslimit / 2)
 
-    def _upload_one(self, c, f, res: SyncResult) -> None:
-        ctx = self.ctx
-        path = os.path.join(c["path"], f["rel"]) if c["kind"] == "dir" else c["path"]
+    def _hash_one(self, path: str, res: SyncResult, budget: int):
+        """(stat, md5) of a file that held still while it was hashed, or None."""
         crashpoint("sync.before_upload")
         st1 = os.lstat(path)
-        if st1.st_size > self._daily_budget():
+        if st1.st_size > budget:
             res.deferred = "upload_limit"
-            return
+            return None
         md5 = md5_file(path)
         st_h = os.lstat(path)
         if (st1.st_size, st1.st_mtime_ns, st1.st_ino) != (st_h.st_size, st_h.st_mtime_ns, st_h.st_ino):
             res.changed_during_upload += 1                # changed while hashing: stays DIRTY, retried when quiet
+            return None
+        return st1, md5
+
+    def _batches(self, c, files, res: SyncResult):
+        """Hash and group the files for one rclone call each. Stops (deferred) at the daily upload limit."""
+        cfg = self.ctx.cfg.sync
+        batch, size, budget = [], 0, self._daily_budget()
+        for f in files:
+            try:
+                got = self._hash_one(os.path.join(c["path"], f["rel"]), res, budget - size)
+            except OSError as e:
+                res.errors.append(f"{f['rel']}: {e}")
+                continue
+            if res.deferred:
+                break
+            if got is None:
+                continue
+            batch.append((f, got[0], got[1]))
+            size += got[0].st_size
+            if len(batch) >= cfg.batch_files or size >= gb(cfg.batch_gb):
+                limit, res.deferred = res.deferred, None
+                yield batch
+                res.deferred = res.deferred or limit
+                batch, size, budget = [], 0, self._daily_budget()
+        if batch:
+            limit, res.deferred = res.deferred, None
+            yield batch
+            res.deferred = res.deferred or limit
+
+    def _upload_batch(self, c, batch, res: SyncResult) -> None:
+        ctx = self.ctx
+        out = ctx.store.put_batch(c["path"], c["drive_path"], [(f["rel"], md5, st.st_size) for f, st, md5 in batch],
+                                  container_id=c["id"])
+        failed = None
+        for f, st1, md5 in batch:
+            got = out[f["rel"]]
+            if got is None:
+                self._overwrite_planned(c, f, res)
+            elif isinstance(got, VerifyMismatch):
+                failed = got
+                res.errors.append(f"{f['rel']}: {got}")
+                ctx.db.update("files", "id", f["id"], error=str(got)[:300])
+            else:
+                crashpoint("sync.after_upload")
+                try:
+                    self._record_uploaded(c, f, st1, md5, got, res)
+                except OSError as e:
+                    res.errors.append(f"{f['rel']}: {e}")
+        if failed is not None:
+            self._fail(ctx.row(c["id"]), str(failed))
+
+    def _overwrite_planned(self, c, f, res: SyncResult) -> None:
+        res.skipped_overwrite += 1                        # D8: Drive overwrites are only planned in dry-run
+        self.ctx.notice("dry_run_overwrite", "info", f"dry-run: would move the old Drive copy of {f['rel']} to "
+                        "history and upload the new one", container_id=c["id"])
+
+    def _upload_one(self, c, f, res: SyncResult) -> None:
+        ctx = self.ctx
+        path = os.path.join(c["path"], f["rel"]) if c["kind"] == "dir" else c["path"]
+        got = self._hash_one(path, res, self._daily_budget())
+        if got is None:
             return
+        st1, md5 = got
         rel = f"{c['drive_path']}/{f['rel']}"
         if ctx.dry_run:
             cur = ctx.store.stat(rel)
             if cur is not None and cur.md5 != md5:
-                res.skipped_overwrite += 1                # D8: Drive overwrites are only planned in dry-run
-                ctx.notice("dry_run_overwrite", "info", f"dry-run: would move the old Drive copy of {f['rel']} to "
-                           "history and upload the new one", container_id=c["id"])
+                self._overwrite_planned(c, f, res)
                 return
         entry = ctx.store.put_file(path, rel, md5=md5, size=st1.st_size, container_id=c["id"])
         crashpoint("sync.after_upload")
+        self._record_uploaded(c, f, st1, md5, entry, res)
+
+    def _record_uploaded(self, c, f, st1, md5, entry, res: SyncResult) -> None:
+        """The Drive copy is verified; SYNCED only if the local file did not change meanwhile."""
+        ctx = self.ctx
+        path = os.path.join(c["path"], f["rel"]) if c["kind"] == "dir" else c["path"]
         st2 = os.lstat(path)
         now = ctx.clock.now()
         if (st1.st_size, st1.st_mtime_ns, st1.st_ino) != (st2.st_size, st2.st_mtime_ns, st2.st_ino):
             res.changed_during_upload += 1                # the file changed during the upload: not proven, stays DIRTY
             ctx.db.update("files", "id", f["id"], size=st2.st_size, mtime_ns=st2.st_mtime_ns, inode=st2.st_ino,
                           error="changed during upload")
-            if f["state"] == "NEW":
-                pass
-            elif f["state"] != "DIRTY":
+            if f["state"] not in ("NEW", "DIRTY"):
                 ctx.journal.set_file_state(f["id"], "DIRTY")
             ctx.db.update("containers", "id", c["id"], last_change_seen=now)
             return

@@ -176,6 +176,42 @@ class FakeDrive(Remote):
                     fo.flush()
                     raise err
 
+    # ---- batches, modelled on `rclone copy --immutable`: the other files go on after one failure, an existing object
+    # is never replaced, and a network / login / rate-limit error ends the call ------------------------------------
+    def upload_many(self, local_root: str, prefix: str, rels: list[str], *, nbytes: int = 0) -> None:
+        self._count("upload_many", prefix, len(rels))
+        errors = []
+        for rel in rels:
+            dst = f"{prefix.strip('/')}/{rel}"
+            src = os.path.join(local_root, rel)
+            if os.path.isfile(self._p(dst)):
+                if md5_file(self._p(dst)) != md5_file(src):
+                    errors.append(f"{rel}: immutable file modified")
+                continue
+            try:
+                self.upload(src, dst)
+            except (AuthBroken, RateLimited, DuplicateName):
+                raise
+            except (RemoteError, OSError) as e:
+                errors.append(f"{rel}: {e}")
+        if errors:
+            raise RemoteError("batch had failures: " + "; ".join(errors[:5]))
+
+    def download_many(self, prefix: str, local_root: str, rels: list[str], *, nbytes: int = 0) -> None:
+        self._count("download_many", prefix, len(rels))
+        errors = []
+        for rel in rels:
+            local = os.path.join(local_root, rel)
+            os.makedirs(os.path.dirname(local), exist_ok=True)
+            try:
+                self.download(f"{prefix.strip('/')}/{rel}", local)
+            except (AuthBroken, RateLimited):
+                raise
+            except RemoteError as e:
+                errors.append(f"{rel}: {e}")
+        if errors:
+            raise RemoteError("batch had failures: " + "; ".join(errors[:5]))
+
     def moveto(self, src: str, dst: str) -> None:
         with self.lock:
             self._count("moveto", src, dst)

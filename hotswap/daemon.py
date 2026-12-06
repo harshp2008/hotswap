@@ -26,7 +26,8 @@ log = logging.getLogger("hotswapd")
 def build_remote(cfg, paths):
     base = os.environ.get("HOTSWAP_REMOTE_BASE") or cfg.area.drive_remote
     return RcloneRemote(base, binary=paths.rclone_binary, config=paths.rclone_config, tpslimit=cfg.sync.tpslimit,
-                        transfers=cfg.sync.transfers, bwlimit=cfg.sync.bwlimit_while_active)
+                        transfers=cfg.sync.transfers, checkers=cfg.sync.checkers,
+                        bwlimit=cfg.sync.bwlimit_while_active)
 
 
 def sd_notify(msg: str) -> None:

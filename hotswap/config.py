@@ -68,6 +68,9 @@ SCHEMA: dict[str, dict[str, tuple]] = {
     "sync": {
         "tpslimit": (FLT, 4.0, _pos, "must be > 0"),
         "transfers": (INT, 4, lambda v: v >= 1, "must be >= 1"),
+        "checkers": (INT, 8, lambda v: v >= 1, "must be >= 1"),
+        "batch_files": (INT, 1000, lambda v: v >= 1, "must be >= 1"),      # one rclone call moves at most this many files
+        "batch_gb": (FLT, 2.0, _pos, "must be > 0"),                      # ... and about this many bytes (D29)
         "bwlimit_while_active": (STR, "5M", None, ""),
         "bwlimit_idle": (STR, "", None, ""),
         "delete_grace_hours": (FLT, 24.0, _nonneg, "must be >= 0"),

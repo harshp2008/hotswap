@@ -17,7 +17,7 @@ import threading
 from dataclasses import dataclass
 
 from .db import Database
-from .errors import Refused, RemoteError, VerifyMismatch
+from .errors import AuthBroken, DuplicateName, RateLimited, Refused, RemoteError, VerifyMismatch
 from .faults import crashpoint
 from .rclone import SCRATCH_SUFFIX, Remote, RemoteEntry
 from .util import Clock, gb, parse_ts_name, ts_name
@@ -140,6 +140,68 @@ class DriveStore:
         if op:
             self._op_status(op, "DONE")
         return got
+
+    def file_listing(self, prefix: str, names) -> dict[str, RemoteEntry]:
+        """One recursive listing of `prefix`. A name in `names` that appears twice raises DuplicateName (B25)."""
+        out: dict[str, RemoteEntry] = {}
+        for e in self.lsjson(prefix, recursive=True):
+            if e.is_dir:
+                continue
+            if e.path in out and e.path in names:
+                raise DuplicateName(f"duplicate object names on Drive: {prefix}/{e.path}")
+            out[e.path] = e
+        return out
+
+    def put_batch(self, local_root: str, prefix: str, items: list, *, container_id: str | None = None) -> dict:
+        """`put_file` for many files of one folder: items = [(rel, md5, size)], one listing, one transfer, one listing.
+
+        Returns {rel: RemoteEntry (verified on Drive) | VerifyMismatch (not proven) | None (dry-run: an overwrite is
+        only planned)}. A differing Drive copy is moved to history first, one journaled op per file, exactly as in
+        `put_file`. Offline, rate-limit and login errors are raised; the next run finds what did arrive."""
+        names = {rel for rel, _m, _s in items}
+        cur = self.file_listing(prefix, names)
+        out: dict = {}
+        send: list = []
+        ops: dict = {}
+        for rel, md5, size in items:
+            e = cur.get(rel)
+            if e is not None and e.md5 == md5 and e.size == size:
+                out[rel] = e
+                continue
+            if e is not None and self.cfg.mode.mode == "dry-run":
+                out[rel] = None
+                continue
+            self._guard(f"upload of {prefix}/{rel}", destructive=e is not None)
+            if e is not None:
+                op, _h = self.preserve(f"{prefix}/{rel}", kind="REPLACE", container_id=container_id)
+                if op:
+                    ops[rel] = op
+            send.append((rel, md5, size))
+        if not send:
+            return out
+        failure = None
+        try:
+            self.remote.upload_many(local_root, self.p(prefix), [s[0] for s in send], nbytes=sum(s[2] for s in send))
+        except (RateLimited, AuthBroken):
+            raise
+        except RemoteError as e:                       # some files failed: the listing below says which
+            failure = str(e)
+        crashpoint("upload.after_transfer")
+        got = self.file_listing(prefix, names)
+        for rel, md5, size in send:
+            g = got.get(rel)
+            if g is None or g.size != size or g.md5 != md5:
+                out[rel] = VerifyMismatch(f"Drive copy of {prefix}/{rel} does not match (size {getattr(g, 'size', None)} md5 "
+                                          f"{getattr(g, 'md5', None)}, expected {size} {md5})" +
+                                          (f"; {failure[-200:]}" if failure else ""), data={"rel": rel})
+                continue
+            out[rel] = g
+            if rel in ops:
+                self._op_status(ops[rel], "DONE")
+        return out
+
+    def download_batch(self, prefix: str, local_root: str, rels: list, *, nbytes: int = 0) -> None:
+        self.remote.download_many(self.p(prefix), local_root, rels, nbytes=nbytes)
 
     def put_bytes(self, rel: str, data: bytes, *, container_id: str | None = None) -> None:
         """Atomic small-file write: scratch name, move the old one to history, rename into place."""

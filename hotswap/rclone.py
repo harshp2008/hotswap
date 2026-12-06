@@ -1,14 +1,17 @@
 """The transfer layer: the Remote interface and the real rclone implementation.
 
-rclone is only ever a subprocess that moves or checks single objects (`copyto`, `moveto`, `lsjson`, `cat`...).
+rclone is only ever a subprocess that moves or checks objects (`copy --files-from-raw` for a batch, `copyto`,
+`moveto`, `lsjson`, `cat`...). A batch says nothing reliable about single files: the caller verifies by listing.
 Never `bisync`. All paths given to a Remote are relative to its base (for example `gdrive:HotSwap`).
 `RcloneRemote` also works with a LOCAL FOLDER as its base, which is how the adapter is tested without any network.
 The test harness fake Drive implements the same interface (tests/harness/fakedrive.py).
 """
 from __future__ import annotations
 
+import errno
 import json
 import os
+import re
 import subprocess
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -53,12 +56,29 @@ class Remote(ABC):
     @abstractmethod
     def about(self) -> dict | None: ...
 
+    # ---- batches (D29): implementations may do these in one call; per-file results come from a listing afterwards ----
+    def upload_many(self, local_root: str, prefix: str, rels: list[str], *, nbytes: int = 0) -> None:
+        """Upload `rels` (relative to `local_root`) under `prefix`. An existing object is never replaced."""
+        for rel in rels:
+            self.upload(os.path.join(local_root, rel), f"{prefix.strip('/')}/{rel}")
+
+    def download_many(self, prefix: str, local_root: str, rels: list[str], *, nbytes: int = 0) -> None:
+        for rel in rels:
+            local = os.path.join(local_root, rel)
+            os.makedirs(os.path.dirname(local), exist_ok=True)
+            self.download(f"{prefix.strip('/')}/{rel}", local)
+
+
+# file names appear in rclone's messages (and in the URLs it quotes); they must not decide the error class (B28)
+_NAME_IN_LOG = re.compile(r"((?:ERROR|NOTICE|INFO|DEBUG) *: ).*?(?=: (?:Failed|failed|Duplicate|Can't|Couldn't|corrupted|Source))")
+_QUOTED = re.compile(r'"[^"\n]*"')
+
 
 def _classify(stderr: str, rc: int) -> RemoteError | Offline:
-    s = stderr.lower()
+    s = _QUOTED.sub('""', _NAME_IN_LOG.sub(r"\1<file>", stderr)).lower()
     if any(k in s for k in ("invalid_grant", "couldn't fetch token", "token expired", "oauth2: cannot fetch")):
         return AuthBroken(stderr.strip()[-400:])
-    if any(k in s for k in ("ratelimitexceeded", "rate limit", "userratelimit", "429")):
+    if any(k in s for k in ("ratelimitexceeded", "rate limit", "userratelimit")) or re.search(r"\b429\b", s):
         return RateLimited(stderr.strip()[-400:])
     if any(k in s for k in ("no such host", "dial tcp", "i/o timeout", "network is unreachable",
                             "connection refused", "context deadline exceeded", "tls handshake")):
@@ -70,13 +90,14 @@ def _classify(stderr: str, rc: int) -> RemoteError | Offline:
 
 class RcloneRemote(Remote):
     def __init__(self, base: str, *, binary: str = "rclone", config: str = "", tpslimit: float = 4,
-                 transfers: int = 1, bwlimit: str = "", timeout_s: float = 3600, probe_timeout_s: float = 10,
-                 extra: list[str] | None = None):
+                 transfers: int = 4, checkers: int = 8, bwlimit: str = "", timeout_s: float = 3600,
+                 probe_timeout_s: float = 10, extra: list[str] | None = None):
         self.base = base.rstrip("/")
         self.binary = binary
         self.config = config
         self.tpslimit = tpslimit
         self.transfers = transfers
+        self.checkers = checkers
         self.bwlimit = bwlimit
         self.timeout_s = timeout_s
         self.probe_timeout_s = probe_timeout_s
@@ -164,6 +185,32 @@ class RcloneRemote(Remote):
         if self.bwlimit:
             a += ["--bwlimit", self.bwlimit]
         self._run(a)
+
+    def _copy_many(self, src: str, dst: str, rels: list[str], nbytes: int, extra: list[str]) -> None:
+        if not rels:
+            return
+        if any("\n" in r or "\r" in r for r in rels):          # one name per line (B24: the scan refuses these anyway)
+            raise RemoteError("a file name with a line break cannot be put in a transfer list")
+        # --files-from-raw: plain --files-from trims spaces and skips lines starting with # or ;, which are legal names
+        a = ["copy", src, dst, "--files-from-raw", "-", "--transfers", str(self.transfers), "--checkers", str(self.checkers), *extra]
+        if self.bwlimit:
+            a += ["--bwlimit", self.bwlimit]
+        listing = ("\n".join(rels) + "\n").encode("utf-8", "surrogateescape")
+        # the time limit grows with the batch; it only guards against a hung rclone
+        self._run(a, stdin=listing, timeout=max(self.timeout_s, 120 + 15 * len(rels) + nbytes / (100 * 1024)))
+
+    def upload_many(self, local_root: str, prefix: str, rels: list[str], *, nbytes: int = 0) -> None:
+        # --immutable: a batch can never overwrite an existing object, whatever happened since the listing
+        self._copy_many(local_root, self.full(prefix), rels, nbytes,
+                        ["--checksum", "--immutable", "--drive-chunk-size", "64M", "--drive-stop-on-upload-limit"])
+
+    def download_many(self, prefix: str, local_root: str, rels: list[str], *, nbytes: int = 0) -> None:
+        try:
+            self._copy_many(self.full(prefix), local_root, rels, nbytes, [])
+        except RemoteError as e:
+            if "no space left on device" in str(e).lower():
+                raise OSError(errno.ENOSPC, "No space left on device") from e
+            raise
 
     def moveto(self, src: str, dst: str) -> None:
         self._run(["moveto", self.full(src), self.full(dst)])

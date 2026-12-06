@@ -7,6 +7,9 @@
  5. per file re-verify: stat equal to the record, local MD5 recomputed, LIVE Drive size + MD5 equal,
     stat read again after hashing; any difference -> DIRTY and out of the plan          [invariant 2]
  6. delete in batches; after each batch commit DONE + EVICTED                           [invariant 3]
+    Step 5 runs TWICE (D30): first over every file of the transaction, with nothing deleted, so no file goes before
+    all of them have been verified against live Drive in this transaction; then again for each file just before its
+    unlink.
  7. remove empty folders, keep the locked root, set PARTIAL/OFFLOADED, log, notify
 
 A crash at any point is repaired by recovery.py (the crash-recovery table).
@@ -143,7 +146,8 @@ class OffloadEngine:
                 for r in rows:
                     ctx.journal.set_file_state(r["id"], "EVICTING")
             crashpoint("evict.after_evicting_marks")
-            pending = list(rows)
+            pending = self._verify_all(c, tid, rows, cancel, cancelled)
+            crashpoint("evict.after_verify_all")
             while pending:
                 if cancel.cancelled:
                     break
@@ -182,6 +186,31 @@ class OffloadEngine:
         finally:
             ctx.inhibitor.release()
 
+    def _verify_all(self, c, tid, rows, cancel, cancelled: list) -> list:
+        """Verify EVERY planned file (stat, local MD5, live Drive size + MD5) before the first delete. Files that
+        fail leave the transaction here; returns the ones that passed. Deletes nothing."""
+        ctx = self.ctx
+        live = self._live_listing(c)
+        passed, failed = [], []
+        for r in rows:
+            if cancel.cancelled:
+                break
+            o = self._one(c, r, live, delete=False)
+            if o[0] == "done":
+                passed.append(r)
+            else:
+                failed.append((r, o))
+        with ctx.db.tx():
+            for r, o in failed:
+                self._cancel_row(tid, r, o)
+                cancelled.append((r["rel"], o[1]))
+        rest = rows[len(passed) + len(failed):]
+        if rest:                                                     # cancelled mid-verification: nothing is deleted
+            self._cancel_rows_back(tid, passed + rest, "cancelled")
+            cancelled += [(r["rel"], "cancelled") for r in passed + rest]
+            return []
+        return passed
+
     def _live_listing(self, c) -> dict:
         es = self.ctx.store.lsjson(c["drive_path"], recursive=True)
         seen: dict = {}
@@ -195,8 +224,8 @@ class OffloadEngine:
             seen[e.path] = e
         return seen
 
-    def _one(self, c, f, live) -> tuple:
-        """Re-verify and delete one file. Returns ('done',) or (cancel_kind, note).
+    def _one(self, c, f, live, *, delete: bool = True) -> tuple:
+        """Re-verify and delete one file (delete=False: verify only). Returns ('done',) or (cancel_kind, note).
 
         Every step works relative to the parent folder opened without following symlinks (B8): a folder that was
         swapped for a symlink since the last scan cannot lead the unlink outside the container. The file that is
@@ -226,6 +255,8 @@ class OffloadEngine:
                 if f["type"] == "symlink":
                     if not stat.S_ISLNK(st1.st_mode) or os.readlink(name, dir_fd=pfd) != f["link_target"]:
                         return ("to_dirty", "symlink changed")
+                    if not delete:
+                        return ("done",)
                     os.unlink(name, dir_fd=pfd)
                     crashpoint("evict.after_unlink")
                     return ("done",)
@@ -249,6 +280,8 @@ class OffloadEngine:
                 st2 = lstat_at(pfd, name)
                 if (st2.st_size, st2.st_mtime_ns, st2.st_ino) != (st1.st_size, st1.st_mtime_ns, st1.st_ino):
                     return ("to_dirty", "changed while it was being hashed")
+                if not delete:
+                    return ("done",)
                 crashpoint("evict.before_unlink")
                 os.unlink(name, dir_fd=pfd)
                 crashpoint("evict.after_unlink")
