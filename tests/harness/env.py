@@ -106,6 +106,7 @@ class Env:
         self.clock = FakeClock(max(time.time(), self._saved_clock()))
         self.space = FakeSpace(self.capacity, os.path.join(self.area, ".hotswap-stage"))
         self.handles = FakeHandles()
+        self.mounted = True
         self._rnd = random.Random(1234)
         self.svc = self._new_service()
 
@@ -134,7 +135,7 @@ class Env:
     # ---- service lifecycle ------------------------------------------------------------------------------------
     def _new_service(self, cfg=None) -> Service:
         svc = Service(cfg or self.cfg, self.paths, self.fd, clock=self.clock, space_fn=self.space,
-                      handles_fn=self.handles, ismount_fn=lambda p: True, config_path=None)
+                      handles_fn=self.handles, ismount_fn=lambda p: self.mounted, config_path=None)
         if self.cfg.mode.mode == "live":
             svc.db.set_meta("go_live", "test")
         self.space.db = svc.db
