@@ -150,6 +150,21 @@ class Env:
         self.svc = self._new_service(cfg)
         return self.svc
 
+    def lose_database(self):
+        """The state database is gone (reinstall); the area and Drive survive. A fresh daemon starts empty."""
+        try:
+            self.svc.close()
+        except Exception:
+            pass
+        for f in os.listdir(self.state):
+            full = os.path.join(self.state, f)
+            if os.path.isfile(full):
+                os.unlink(full)
+        import shutil
+        shutil.rmtree(os.path.join(self.state, "plans-etc"), ignore_errors=True)
+        self.svc = self._new_service()
+        return self.svc
+
     def start(self):
         return self.svc.start()
 

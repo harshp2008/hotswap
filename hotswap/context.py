@@ -107,6 +107,10 @@ class Ctx:
         if r:
             return r
         rows = self.db.q(f"SELECT * FROM containers WHERE (path=? OR path=?){m}", (ref, os.path.realpath(ref)))
+        if not rows and "/" in ref:                       # "Collection/name" disambiguates equal names
+            col, _, nm = ref.partition("/")
+            rows = self.db.q(f"SELECT c.* FROM containers c JOIN collections k ON k.id=c.collection_id "
+                             f"WHERE k.name=? AND c.name=?{m.replace('managed', 'c.managed')}", (col, nm))
         if not rows:
             rows = self.db.q(f"SELECT * FROM containers WHERE name=?{m}", (ref,))
         if not rows:
