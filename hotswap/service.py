@@ -273,6 +273,8 @@ class Service:
         for r in rows:
             rest = r["rel"][len(pat):]
             head, sep, _tail = rest.partition("/")
+            if not prefix and not sep and head in (".hotswap-id", ".hotswap-keep"):
+                continue                                   # our own markers are not the user's files
             e = kids.setdefault(head, {"name": head, "dir": bool(sep), "size": 0, "files": 0, "states": {}})
             e["size"] += r["size"]
             e["files"] += 1

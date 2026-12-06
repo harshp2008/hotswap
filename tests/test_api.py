@@ -86,3 +86,18 @@ def test_cli_without_daemon_says_so():
     r = subprocess.run([sys.executable, "-m", "hotswap.cli", "--socket", "/nonexistent/x.sock", "status"],
                        capture_output=True, text=True, cwd=root)
     assert r.returncode == 3 and "not running" in r.stderr
+
+
+def test_tree_and_list_work_on_a_locked_container(served):
+    e, _ = served
+    e.make("Games", "g1", {"a": 1000, "sub/b": 2000, "sub/deep/c": 3000})
+    e.offload("g1")
+    with Client(e.paths.socket) as c:
+        top = c.call("tree", {"container": "g1"})
+        names = [x["name"] for x in top["entries"]]
+        assert names == ["sub", "a"], names                      # dirs first, markers hidden
+        assert top["locked"] and top["state"] == "OFFLOADED"
+        sub = c.call("tree", {"container": "g1", "prefix": "sub"})
+        assert [x["name"] for x in sub["entries"]] == ["deep", "b"]
+        assert c.call("tree", {})["collections"][0]["containers"][0]["name"] == "g1"
+        assert c.call("list", {})["containers"][0]["state"] == "OFFLOADED"
