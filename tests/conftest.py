@@ -12,6 +12,9 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+SANDBOX_MARKER = ".hotswap-test-sandbox"
+
+
 def sandbox_root() -> str:
     """One sandbox per pytest session. The path is shared through the environment, because this file is imported
     twice (as pytest's conftest and as `tests.conftest`) and a module-level dict would give two sandboxes, one
@@ -21,6 +24,8 @@ def sandbox_root() -> str:
         return p
     out = subprocess.run(["mktemp", "-d", "/tmp/w11c-sandbox.XXXXXX"], capture_output=True, text=True, check=True)
     p = out.stdout.strip()
+    with open(os.path.join(p, SANDBOX_MARKER), "w") as fh:        # lets scripts/clean_sandboxes.sh know it is ours
+        fh.write("created by the hotswap test suite\n")
     os.environ["HOTSWAP_SANDBOX"] = p
     os.environ["HOTSWAP_SANDBOX_OWNER"] = str(os.getpid())
     return p

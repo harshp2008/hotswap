@@ -9,6 +9,7 @@ NAME="${1:-suite}"
 shift || true
 
 SB="$(mktemp -d /tmp/w11c-sandbox.XXXXXX)"
+echo "created by the hotswap test suite" >"$SB/.hotswap-test-sandbox"
 cleanup() {
     case "$SB" in /tmp/w11c-sandbox.*) ;; *) echo "refusing to clean unexpected path: $SB" >&2; return 0;; esac
     # locked (0000) test containers must be traversable before they can be removed
