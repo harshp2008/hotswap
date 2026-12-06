@@ -1,7 +1,7 @@
 # Status
 
-Last updated 2026-12-06, after the run recorded in `docs/experiments/2026-12-06-2127-phase1-4-final.md` plus later additions
-(see the newest record in that folder for the exact counts of the last run).
+Last updated 2026-12-06, after the final run recorded in `docs/experiments/2026-12-06-2130-phase0-4-final.md`
+(336 tests run, 336 passed, 0 failed).
 
 ## Done
 
