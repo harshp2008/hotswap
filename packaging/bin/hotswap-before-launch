@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Pre-launch hook for a game launcher (Heroic: game settings > Advanced > run script before launch).
+# Restores the container if it is offloaded and returns only when the game's files are there.
+#   hotswap-before-launch <container, or any folder/file inside it>
+# Exit status is `hotswap run`'s, so the launcher can see a refusal (no network, no room). Not yet verified against
+# a real Heroic: whether it runs the script, waits for it, and which variables it passes (see DESIGN.md).
+set -euo pipefail
+target="${1:-${HOTSWAP_CONTAINER:-}}"
+if [ -z "$target" ]; then
+    echo "usage: hotswap-before-launch <container or folder inside it>" >&2
+    exit 64
+fi
+exec hotswap run "$target" -- true

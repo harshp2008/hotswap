@@ -1,0 +1,43 @@
+# hotswapd as a systemd USER unit. Generated into the repo by the phase 5 run; NOT installed by anything in this repo.
+#
+# To install (you, not the daemon; nothing here needs sudo except the linger line):
+#   mkdir -p ~/.config/systemd/user ~/.local/bin
+#   cp packaging/systemd/hotswapd.service ~/.config/systemd/user/
+#   cp packaging/bin/hotswap-before-launch ~/.local/bin/            # for the Heroic pre-launch hook (optional)
+#   pip install --user .   # or any install that puts `hotswapd` and `hotswap` in ~/.local/bin
+#   systemctl --user daemon-reload && systemctl --user enable --now hotswapd.service
+#   sudo loginctl enable-linger "$USER"      # start at boot, before you log in (the only sudo step)
+#
+# The daemon never runs apt, dpkg or sudo, and starts in dry-run mode until `hotswap go-live`.
+[Unit]
+Description=hotswap daemon (cloud hot-swap storage)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# hotswapd sends READY=1 after crash recovery has finished (sd_notify), so `systemctl start` returns when it is usable.
+Type=notify
+NotifyAccess=main
+ExecStart=%h/.local/bin/hotswapd
+Restart=on-failure
+RestartSec=10
+# recovery after a crash can re-verify a lot of files; do not kill it for being slow to start
+TimeoutStartSec=600
+# SIGTERM lets a running offload batch reach its next boundary and re-lock the container; give it time
+KillSignal=SIGTERM
+TimeoutStopSec=180
+Environment=PYTHONUNBUFFERED=1
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+# the daemon runs as you and must be able to write the area, your Drive token (rclone) and your launchers, so the
+# filesystem is NOT restricted; these only remove privilege gains
+NoNewPrivileges=yes
+PrivateTmp=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+
+[Install]
+WantedBy=default.target

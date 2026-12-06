@@ -47,6 +47,9 @@ def _parser() -> argparse.ArgumentParser:
 
     add("status", "daemon, area and notices")
     add("list", "managed containers", flag("--state"), flag("--collection"))
+    add("detail", "one container with its signals and journal", pos("container"))
+    add("notices", "unread notices")
+    add("job", "one job", pos("job", type=int), flag("--wait", type=float, default=0))
     add("tree", "collections / the files of a container", pos("container", nargs="?"), flag("--prefix", default=""))
     add("preflight", "check a path before registering", pos("path"), flag("--kind", default="container"), flag("--mode", default="dir"))
     add("register", "register a container (or --collection)", pos("path"), flag("--collection", action="store_true"),
@@ -75,6 +78,9 @@ def _parser() -> argparse.ArgumentParser:
     add("doctor", "self-checks")
     add("reload", "reload the config file")
     add("watch", "print the event stream")
+    add("run", "restore a container if needed, then start a command (the launch wrapper)", pos("container"),
+        flag("--wait-minutes", type=float, default=None),
+        flag("command", nargs=argparse.REMAINDER, help="-- command [args...]"))
     add("setup-area", "create the area identity and the Games/Projects/Files folders (asks first)",
         flag("--config", help="config file (default: the usual one)"))
     return ap
@@ -117,6 +123,10 @@ def _args_for(a) -> dict:
     c = a.cmd
     if c == "list":
         return {k: v for k, v in (("state", a.state), ("collection", a.collection)) if v}
+    if c in ("detail",):
+        return {"container": a.container}
+    if c == "job":
+        return {"job": a.job, "wait": a.wait}
     if c == "tree":
         return {"container": a.container, "prefix": a.prefix} if a.container else {}
     if c == "preflight":
@@ -193,6 +203,18 @@ def main(argv: list[str] | None = None) -> int:
         print(f"hotswap: the daemon is not running (no socket at {path}). Start it with `hotswapd`.", file=sys.stderr)
         return 3
     with cl:
+        if a.cmd == "run":
+            from .launch import desktop_notifier, run_wrapper
+            argv = [x for x in a.command]
+            if argv and argv[0] == "--":
+                argv = argv[1:]
+            wait = a.wait_minutes
+            if wait is None:
+                try:
+                    wait = load_config(default_config_path(), live_allowed=True).restore.restore_wait_minutes
+                except ConfigError:
+                    wait = default_config().restore.restore_wait_minutes
+            return run_wrapper(cl, a.container, argv, wait_minutes=wait, notify=desktop_notifier())
         if a.cmd == "watch":
             cl.call("subscribe")
             try:

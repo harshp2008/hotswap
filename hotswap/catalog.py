@@ -215,7 +215,7 @@ class Catalog:
                 ctx.oplog.record("auto", "pin", f"{c['name']} pinned ({src})", container_id=c["id"],
                                  undo=None, after={"source": src})
         # DB pin is sticky: re-create a lost marker (D14), deferred while the container is busy
-        if pinned and c["kind"] == "dir" and src in ("marker", "api", "config") and not has_marker:
+        if pinned and c["kind"] == "dir" and src in ("marker", "api") and not has_marker:
             if c["id"] in ctx.busy or not os.path.isdir(c["path"]) or ctx.observe:
                 ctx.db.update("containers", "id", c["id"], marker_dirty=1)
             else:

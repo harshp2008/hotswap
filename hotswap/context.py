@@ -129,6 +129,11 @@ class Ctx:
             rows = self.db.q(f"SELECT * FROM containers WHERE name=?{m}", (ref,))
         if not rows and re.fullmatch(r"[0-9a-f-]{4,36}", ref):   # unique id prefix; never a LIKE pattern (B15)
             rows = self.db.q(f"SELECT * FROM containers WHERE substr(id, 1, ?) = ?{m}", (len(ref), ref))
+        if not rows and ref.startswith("/"):                # a path INSIDE a container (an install folder, a game file)
+            rp = os.path.realpath(ref)
+            while not rows and rp not in ("/", ""):
+                rows = self.db.q(f"SELECT * FROM containers WHERE path=?{m}", (rp,))
+                rp = os.path.dirname(rp)
         if not rows:
             raise Refused(f"no container matches '{ref}'", code="not_found")
         if len(rows) > 1:
