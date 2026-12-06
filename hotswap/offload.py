@@ -68,7 +68,7 @@ class OffloadEngine:
         if files is None:
             rows = ctx.file_rows(c["id"], ("SYNCED",))
         else:
-            want = {r for r, _s in files}
+            want = {f if isinstance(f, str) else f[0] for f in files}      # names, or (name, size) pairs
             rows = [r for r in ctx.file_rows(c["id"], ("SYNCED",)) if r["rel"] in want]
         return rows
 

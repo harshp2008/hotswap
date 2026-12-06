@@ -28,3 +28,9 @@ spec said, what was chosen, and why. Experiment records reference these ids (D1,
 | D21 | Extra config keys needed by the prompt. | `[quotas]` (collection -> GB), `[paths]` (db, state_dir, cache_dir, socket, lock_file, rclone_binary, rclone_config), `[area] area_id/uuid/require_mountpoint`, `[sync] daily_upload_cap_gb` (the 600 GiB figure from the Drive-risk table). Unknown keys are rejected so a typo cannot silently change a safety value. |
 | D22 | `unregister` with "Delete from Drive". | Journaled REMOTE_DELETE transaction with `due_at = now + delete_grace_hours`; at due time Drive objects are moved into `.history`, never permanently deleted. Undo is possible until it runs. |
 | D23 | Stage dir inside the real area (`.hotswap-stage`) when the area is the real partition. | Allowed because it is part of the daemon's own area, but this run never touches the real area; tests use a tmp area. |
+
+## D24. A container whose only local file is its marker shows as PARTIAL
+Eviction by the cleaner takes the largest files first until the need is met, so `.hotswap-id` (a few bytes) is often the
+last file left. The container is locked (0000) exactly like an OFFLOADED one, shows `PARTIAL`, and is the first pick of
+rule 2 on the next run, which removes the marker and makes it OFFLOADED. Chosen over special-casing the marker in the pure
+policy, so every worked-example row of the policy stays as specified.
