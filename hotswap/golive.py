@@ -255,5 +255,9 @@ def preflight(svc, *, drive_up: bool, unit_file: str) -> list[Check]:
             problems.append("the config changed since the last dry-run: run it again")
     add("dry-run", problems, f"{last.get('files', 0)} file(s) planned, no errors" if last else "")
 
-    add("unit file", [] if os.path.isfile(unit_file) else [f"{unit_file} is missing"], unit_file)
+    # a normal (not editable) install has no repo beside the package: the installed copy of the unit counts then
+    config_home = os.environ.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    places = (unit_file, os.path.join(config_home, "systemd", "user", "hotswapd.service"))
+    found = next((p for p in places if os.path.isfile(p)), "")
+    add("unit file", [] if found else [f"missing: neither {places[0]} nor {places[1]} exists"], found)
     return out

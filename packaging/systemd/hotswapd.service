@@ -4,7 +4,7 @@
 #   mkdir -p ~/.config/systemd/user ~/.local/bin
 #   cp packaging/systemd/hotswapd.service ~/.config/systemd/user/
 #   cp packaging/bin/hotswap-before-launch ~/.local/bin/            # for the Heroic pre-launch hook (optional)
-#   pip install --user .   # or any install that puts `hotswapd` and `hotswap` in ~/.local/bin
+#   pipx install .         # puts `hotswapd` and `hotswap` in ~/.local/bin (Ubuntu refuses `pip install --user`)
 #   systemctl --user daemon-reload && systemctl --user enable --now hotswapd.service
 #   sudo loginctl enable-linger "$USER"      # start at boot, before you log in (the only sudo step)
 #

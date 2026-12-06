@@ -352,6 +352,18 @@ def test_an_offline_dry_run_is_not_recorded_until_it_finishes(w):
     assert w.e.svc.db.get_json(golive.DRY_RUN_KEY)["ok"]
 
 
+def test_the_installed_unit_counts_when_there_is_no_repo_beside_the_package(w, monkeypatch):
+    dry_run(w)
+    break_unit_file(w)
+    home = os.path.join(w.d, "cfg-home")
+    monkeypatch.setenv("XDG_CONFIG_HOME", home)
+    assert "missing" in refusal(w)["unit file"]
+    os.makedirs(os.path.join(home, "systemd", "user"))
+    with open(os.path.join(home, "systemd", "user", "hotswapd.service"), "w") as fh:
+        fh.write("[Service]\n")
+    assert go(w)["live"]
+
+
 # ---- revoke ------------------------------------------------------------------------------------------------------------------
 def test_revoke_returns_to_dry_run_at_once(w):
     dry_run(w)
