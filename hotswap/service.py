@@ -458,8 +458,8 @@ class Service:
         end = time.time() + timeout
         while j.state in ("queued", "running", "waiting_network") and time.time() < end:
             if not getattr(self, "_worker_alive", False):
-                self.run_jobs(max_jobs=1)
-                if j.state in ("queued", "waiting_network"):
+                ran = self.run_jobs(max_jobs=1)            # jobs ahead of ours in the queue run first
+                if ran == 0 and j.state in ("queued", "waiting_network"):
                     break
             else:
                 with self._cv:
