@@ -52,7 +52,7 @@ SCHEMA: dict[str, dict[str, tuple]] = {
         "uuid": (STR, "", None, ""),
         "require_mountpoint": (BOOL, True, None, ""),
     },
-    "mode": {"mode": (STR, "dry-run", _enum("dry-run", "live"), 'must be "dry-run" or "live"')},
+    "mode": {"mode": (STR, "dry-run", _enum("observe", "dry-run", "live"), 'must be "observe", "dry-run" or "live"')},
     "eviction": {
         "idle_days": (INT, 30, lambda v: v >= 1, "must be at least 1 (zero would mean evict anything)"),
         "low_free_gb": (FLT, 6.0, _pos, "must be > 0"),

@@ -39,6 +39,12 @@ class Recovery:
             rep["area_ok"] = False
             rep["notes"].append(f"AREA_UNMOUNTED: {st.detail}")
             return rep
+        if ctx.observe:                              # D8: observe changes nothing; the journal keeps the work for later
+            n = len(ctx.journal.unfinished())
+            rep["notes"].append(f"observe mode: {n} unfinished transaction(s) left as they are")
+            rep["observe_unfinished"] = n
+            return rep
+        self.catalog.detect_moves()                  # B14: follow renames made while the daemon was down, by id/inode
         self._restores(rep)
         self._evictions(rep)
         self._stray_evicting()
@@ -194,7 +200,7 @@ class Recovery:
     def _after_move(self, op) -> None:
         ctx = self.ctx
         rel = op["rel"]
-        c = ctx.db.one("SELECT * FROM containers WHERE ? LIKE drive_path || '/%'", (rel,))
+        c = ctx.db.one("SELECT * FROM containers WHERE substr(?, 1, length(drive_path) + 1) = drive_path || '/'", (rel,))
         if c is None:
             return
         sub = rel[len(c["drive_path"]) + 1:]
@@ -212,6 +218,8 @@ class Recovery:
         leftover: verify against the DB and unlock."""
         ctx = self.ctx
         rep = rep if rep is not None else {"relocked": [], "unlocked": []}
+        if ctx.observe:                              # D8: no chmod in observe mode
+            return
         for c in ctx.db.q("SELECT * FROM containers WHERE managed=1 AND kind='dir'"):
             root = c["path"]
             if not os.path.isdir(root) or c["id"] in ctx.busy:

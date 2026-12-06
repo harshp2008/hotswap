@@ -59,7 +59,7 @@ def main() -> int:
         f"- **Host:** {platform.node()}  {platform.platform()}  Python {platform.python_version()}",
         f"- **Commit tested:** `{head}` ({subject}){' + uncommitted changes' if dirty else ''}",
         f"- **Revert commit hash (last state before this run):** `{head}`" + (f"; its parent is `{prev}`" if prev else ""),
-        "- **Mode:** all tests run on throwaway areas under `/tmp/w11c-sandbox.*`; default mode dry-run; fake Drive only",
+        "- **Mode:** all tests run on throwaway areas under `/tmp/hotswap-sandbox.*`; modes observe/dry-run/live on throwaway data only; fake Drive and local-folder rclone only",
         "",
         "## Counts (exact)",
         "",

@@ -21,16 +21,15 @@ from .errors import AreaUnmounted, Cancelled, HotswapError, Offline, RemoteError
 from .events import CancelToken
 from .faults import crashpoint
 from .lock import is_locked, lock_dir, unlock_dir, window
-from .util import md5_file
+from .safepath import UnsafePath, lstat_at, md5_at, open_dir, rmdir_at, split_rel
+
+# our own marker files: never evicted, never counted for the container state (D24)
+MARKERS = (".hotswap-id", ".hotswap-keep")
 
 
 def remove_empty_dirs(root: str, dirs: list) -> None:
     for rel in sorted((d for d in dirs), key=lambda d: -d.count("/")):
-        p = os.path.join(root, rel)
-        try:
-            os.rmdir(p)
-        except OSError:
-            pass
+        rmdir_at(root, rel)                      # never through a symlinked component (B8)
 
 
 class OffloadEngine:
@@ -50,6 +49,10 @@ class OffloadEngine:
             raise AreaUnmounted("the area is not mounted/identified: refusing to touch anything")
         if c["attention"]:
             raise Refused(f"{c['name']} needs attention ({c['attention']})", code="attention")
+        if not c["managed"]:                   # B10: a job queued before an unmark must not run afterwards
+            raise Refused(f"{c['name']} is no longer managed", code="not_managed")
+        if c["pinned"]:                        # B10: pinned after the job was queued: the pin wins
+            raise Refused(f"{c['name']} is pinned (keep local)", code="pinned")
         if c["state"] in ("RESTORING", "OFFLOADED"):
             raise Refused(f"{c['name']} is {c['state']}", code="bad_state")
         if cid in ctx.busy:
@@ -65,11 +68,12 @@ class OffloadEngine:
     # ---- the transaction ---------------------------------------------------------------------------------------
     def _plan_rows(self, c, files):
         ctx = self.ctx
-        if files is None:
-            rows = ctx.file_rows(c["id"], ("SYNCED",))
-        else:
+        rows = ctx.file_rows(c["id"], ("SYNCED",))
+        if c["kind"] == "dir":
+            rows = [r for r in rows if r["rel"] not in MARKERS]          # D24: the markers stay
+        if files is not None:
             want = {f if isinstance(f, str) else f[0] for f in files}      # names, or (name, size) pairs
-            rows = [r for r in ctx.file_rows(c["id"], ("SYNCED",)) if r["rel"] in want]
+            rows = [r for r in rows if r["rel"] in want]
         return rows
 
     def _run(self, c, files, who, reason, rules, cancel, oplog_kind) -> dict:
@@ -83,10 +87,13 @@ class OffloadEngine:
         man = self.sync.live_manifest(c)
         mfiles = {m["path"]: m for m in (man or {}).get("files", [])}
         bad = [r["rel"] for r in rows if r["rel"] not in mfiles or (r["type"] == "file" and mfiles[r["rel"]].get("md5") != r["drive_md5"])]
-        if man is None or bad:
+        stale = man is None or bool(bad)
+        if stale and not ctx.dry_run:
             ctx.db.update("containers", "id", cid, generation=c["generation"] + 1)
             raise Refused("the manifest on Drive does not describe these files yet; syncing first",
                           code="manifest_stale", data={"files": bad[:10]})
+        if stale:                                        # dry-run/observe: the manifest rewrite is only planned (D8)
+            reason = f"{reason} [the Drive manifest would be rewritten first]"
         plan = [(r["rel"], r["size"], r["drive_md5"]) for r in rows]
         tid = ctx.journal.begin_txn("EVICT", cid, who=who, reason=reason, rules=rules, rows=plan, dry_run=ctx.dry_run)
         total = sum(p[1] for p in plan)
@@ -166,46 +173,66 @@ class OffloadEngine:
         return seen
 
     def _one(self, c, f, live) -> tuple:
-        """Re-verify and delete one file. Returns ('done',) or (cancel_kind, note)."""
+        """Re-verify and delete one file. Returns ('done',) or (cancel_kind, note).
+
+        Every step works relative to the parent folder opened without following symlinks (B8): a folder that was
+        swapped for a symlink since the last scan cannot lead the unlink outside the container. The file that is
+        hashed is the one that was lstat'ed (fstat of the open fd), and its stat is read again just before the unlink."""
         ctx = self.ctx
         root, is_dir = c["path"], c["kind"] == "dir"
-        path = os.path.join(root, f["rel"]) if is_dir else root
+        base, rel = (root, f["rel"]) if is_dir else (os.path.dirname(root), os.path.basename(root))
         with window(root) if is_dir else _nullcm():
             try:
-                st1 = os.lstat(path)
+                parts = split_rel(rel)
+                pfd = open_dir(base, parts[:-1])
+            except UnsafePath:
+                return ("to_dirty", "the path goes through a symlink or a non-folder now; nothing deleted")
             except FileNotFoundError:
+                pfd = None
+            name = parts[-1]
+            try:
+                try:
+                    st1 = lstat_at(pfd, name) if pfd is not None else None
+                except FileNotFoundError:
+                    st1 = None
+                if st1 is None:
+                    e = live.get(f["rel"])
+                    if f["type"] == "file" and e is not None and e.md5 == f["drive_md5"] and e.size == f["size"]:
+                        return ("done",)                              # already gone and Drive holds it: nothing lost
+                    return ("to_synced", "vanished before it could be verified")
+                if f["type"] == "symlink":
+                    if not stat.S_ISLNK(st1.st_mode) or os.readlink(name, dir_fd=pfd) != f["link_target"]:
+                        return ("to_dirty", "symlink changed")
+                    os.unlink(name, dir_fd=pfd)
+                    crashpoint("evict.after_unlink")
+                    return ("done",)
+                if not stat.S_ISREG(st1.st_mode):
+                    return ("to_dirty", "replaced by a different kind of file")
+                if (st1.st_size, st1.st_mtime_ns, st1.st_ino) != (f["size"], f["mtime_ns"], f["inode"]):
+                    return ("to_dirty", "changed since the last verification")
                 e = live.get(f["rel"])
-                if f["type"] == "file" and e is not None and e.md5 == f["drive_md5"] and e.size == f["size"]:
-                    return ("done",)                                  # already gone and Drive holds it: nothing lost
-                return ("to_synced", "vanished before it could be verified")
-            if f["type"] == "symlink":
-                if not stat.S_ISLNK(st1.st_mode) or os.readlink(path) != f["link_target"]:
-                    return ("to_dirty", "symlink changed")
-                os.unlink(path)
+                if e is None:
+                    return ("to_dirty", "missing on Drive: will be uploaded again")
+                if e.size != f["size"] or e.md5 != f["drive_md5"]:
+                    ctx.db.update("containers", "id", c["id"], attention="drive_changed")
+                    ctx.notice("drive_changed", "urgent", f"{c['name']}: the Drive copy of {f['rel']} differs from what was "
+                               "verified (changed on Drive?). Nothing was deleted.", container_id=c["id"])
+                    return ("to_synced", "Drive copy differs from the verified one")
+                md5, hst = md5_at(pfd, name)                           # recomputed locally, never trusted from the DB
+                if (hst.st_size, hst.st_mtime_ns, hst.st_ino) != (st1.st_size, st1.st_mtime_ns, st1.st_ino):
+                    return ("to_dirty", "replaced while it was being opened")
+                if md5 != e.md5:                                       # invariant 2: local MD5 == live Drive MD5
+                    return ("to_dirty", "local MD5 differs from the live Drive MD5")
+                st2 = lstat_at(pfd, name)
+                if (st2.st_size, st2.st_mtime_ns, st2.st_ino) != (st1.st_size, st1.st_mtime_ns, st1.st_ino):
+                    return ("to_dirty", "changed while it was being hashed")
+                crashpoint("evict.before_unlink")
+                os.unlink(name, dir_fd=pfd)
                 crashpoint("evict.after_unlink")
                 return ("done",)
-            if not stat.S_ISREG(st1.st_mode):
-                return ("to_dirty", "replaced by a different kind of file")
-            if (st1.st_size, st1.st_mtime_ns, st1.st_ino) != (f["size"], f["mtime_ns"], f["inode"]):
-                return ("to_dirty", "changed since the last verification")
-            e = live.get(f["rel"])
-            if e is None:
-                return ("to_dirty", "missing on Drive: will be uploaded again")
-            if e.size != f["size"] or e.md5 != f["drive_md5"]:
-                ctx.db.update("containers", "id", c["id"], attention="drive_changed")
-                ctx.notice("drive_changed", "urgent", f"{c['name']}: the Drive copy of {f['rel']} differs from what was "
-                           "verified (changed on Drive?). Nothing was deleted.", container_id=c["id"])
-                return ("to_synced", "Drive copy differs from the verified one")
-            md5 = md5_file(path)                                       # recomputed locally, never trusted from the DB
-            if md5 != e.md5:                                           # invariant 2: local MD5 == live Drive MD5
-                return ("to_dirty", "local MD5 differs from the live Drive MD5")
-            st2 = os.lstat(path)
-            if (st2.st_size, st2.st_mtime_ns, st2.st_ino) != (st1.st_size, st1.st_mtime_ns, st1.st_ino):
-                return ("to_dirty", "changed while it was being hashed")
-            crashpoint("evict.before_unlink")
-            os.unlink(path)
-            crashpoint("evict.after_unlink")
-            return ("done",)
+            finally:
+                if pfd is not None:
+                    os.close(pfd)
 
     # ---- row bookkeeping --------------------------------------------------------------------------------------
     def _cancel_row(self, tid, r, outcome) -> None:

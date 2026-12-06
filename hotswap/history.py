@@ -13,10 +13,11 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 from dataclasses import dataclass
 
 from .db import Database
-from .errors import RemoteError, VerifyMismatch
+from .errors import Refused, RemoteError, VerifyMismatch
 from .faults import crashpoint
 from .rclone import SCRATCH_SUFFIX, Remote, RemoteEntry
 from .util import Clock, gb, parse_ts_name, ts_name
@@ -37,13 +38,24 @@ class Version:
 
 
 class DriveStore:
-    def __init__(self, remote: Remote, db: Database, cfg, clock: Clock, area_id: str):
+    def __init__(self, remote: Remote, db: Database, cfg, clock: Clock, area_id: str, *, lock=None, open_restores=None):
         self.remote = remote
         self.db = db
         self.cfg = cfg
         self.clock = clock
         self.area_id = area_id
-        self.open_history_restores: set[str] = set()     # paths a purge must skip
+        self.lock = lock if lock is not None else threading.RLock()       # shared by purge and history-restore (B11)
+        self.open_history_restores: set[str] = open_restores if open_restores is not None else set()
+
+    # ---- mode guard (D8) --------------------------------------------------------------------------------------
+    def _guard(self, what: str, *, destructive: bool) -> None:
+        """Backstop for D8, whatever the caller does: observe writes nothing to Drive; dry-run may only ADD objects
+        (never overwrite, move away or remove one). Live does everything (still history-first)."""
+        mode = self.cfg.mode.mode
+        if mode == "observe":
+            raise Refused(f"observe mode: no Drive writes ({what})", code="observe_mode")
+        if mode != "live" and destructive:
+            raise Refused(f"dry-run: {what} would overwrite or remove a Drive object; only planned", code="dry_run")
 
     # ---- naming ---------------------------------------------------------------------------------------------
     def p(self, rel: str = "") -> str:
@@ -88,6 +100,7 @@ class DriveStore:
         cur = self.stat(rel)
         if cur is None:
             return None, None
+        self._guard(f"moving {rel} out of the way", destructive=True)
         if rel.endswith(SCRATCH_SUFFIX):
             self.remote.trash(self.p(rel))
             return None, None
@@ -113,6 +126,7 @@ class DriveStore:
         cur = self.stat(rel)
         if cur is not None and cur.md5 == md5 and cur.size == size:
             return cur                                       # already there and identical
+        self._guard(f"upload of {rel}", destructive=cur is not None)
         op = None
         if cur is not None:
             op, _h = self.preserve(rel, kind="REPLACE", container_id=container_id)
@@ -130,6 +144,7 @@ class DriveStore:
     def put_bytes(self, rel: str, data: bytes, *, container_id: str | None = None) -> None:
         """Atomic small-file write: scratch name, move the old one to history, rename into place."""
         tmp = rel + SCRATCH_SUFFIX
+        self._guard(f"write of {rel}", destructive=self.stat(rel) is not None or self.stat(tmp) is not None)
         self.remote.write_bytes(self.p(tmp), data)
         crashpoint("manifest.after_tmp_written")
         op = None
@@ -143,12 +158,14 @@ class DriveStore:
 
     def remove(self, rel: str, *, container_id: str | None = None) -> str | None:
         """Remove a Drive object: history move only (the object leaves its live path, a copy stays in history)."""
+        self._guard(f"removal of {rel}", destructive=True)
         op, hrel = self.preserve(rel, kind="REMOVE", container_id=container_id)
         if op:
             self._op_status(op, "DONE")
         return hrel
 
     def remove_tree(self, prefix: str, *, container_id: str | None = None) -> int:
+        self._guard(f"removal of {prefix}", destructive=True)
         n = 0
         for e in self.lsjson(prefix, recursive=True):
             if not e.is_dir:
@@ -183,40 +200,48 @@ class DriveStore:
                         container_id: str | None = None) -> Version:
         """Put a history version back at `path` on Drive. The current object (if any) goes to history first;
         the chosen version is COPIED (server side), so it stays in history too."""
-        vs = self.versions(path=path)
-        if not vs:
-            raise RemoteError(f"no history for {path}", code="no_history", data={"path": path})
-        if version:
-            pick = [v for v in vs if v.version == version]
-        elif at is not None:
-            # a version's time is when it was moved OUT of the live path; the content live at `at` is the first one
-            # moved out after `at`
-            pick = [v for v in vs if v.ts > at][:1]
-        else:
-            pick = vs[-1:]
-        if not pick:
-            raise RemoteError(f"no history version of {path} at that time", code="no_history", data={"path": path})
-        v = pick[0]
-        self.open_history_restores.add(path)
-        try:
-            op = None
-            if self.stat(path) is not None:
-                op, _h = self.preserve(path, kind="REPLACE", container_id=container_id)
-            crashpoint("history_restore.after_move")
-            self.remote.copyto(self.p(f"{HISTORY_DIR}/{v.version}/{path}"), self.p(path))
-            got = self.stat(path)
-            if got is None or got.md5 != v.md5:
-                raise VerifyMismatch(f"restored copy of {path} does not match the history version")
-            if op:
-                self._op_status(op, "DONE")
-        finally:
-            self.open_history_restores.discard(path)
+        self._guard(f"history restore of {path}", destructive=True)
+        with self.lock:                                  # B11: a purge cannot run between the move and the copy
+            self.open_history_restores.add(path)
+            try:
+                vs = self.versions(path=path)
+                if not vs:
+                    raise RemoteError(f"no history for {path}", code="no_history", data={"path": path})
+                if version:
+                    pick = [v for v in vs if v.version == version]
+                elif at is not None:
+                    # a version's time is when it was moved OUT of the live path; the content live at `at` is the first
+                    # one moved out after `at`
+                    pick = [v for v in vs if v.ts > at][:1]
+                else:
+                    pick = vs[-1:]
+                if not pick:
+                    raise RemoteError(f"no history version of {path} at that time", code="no_history", data={"path": path})
+                v = pick[0]
+                op = None
+                if self.stat(path) is not None:
+                    op, _h = self.preserve(path, kind="REPLACE", container_id=container_id)
+                crashpoint("history_restore.after_move")
+                self.remote.copyto(self.p(f"{HISTORY_DIR}/{v.version}/{path}"), self.p(path))
+                got = self.stat(path)
+                if got is None or got.md5 != v.md5:
+                    raise VerifyMismatch(f"restored copy of {path} does not match the history version")
+                if op:
+                    self._op_status(op, "DONE")
+            finally:
+                self.open_history_restores.discard(path)
         return v
 
     # ---- retention -------------------------------------------------------------------------------------------
     def purge(self, *, dry_run: bool = False) -> dict:
         """Apply keep_days and max_gb. Never the newest version of a path; skips paths under an open restore.
         Removal goes through the Drive trash. Returns what was (or would be) removed."""
+        if not dry_run:
+            self._guard("history purge", destructive=True)
+        with self.lock:                                  # B11: never interleaved with a history-restore
+            return self._purge(dry_run)
+
+    def _purge(self, dry_run: bool) -> dict:
         h = self.cfg.history
         report = {"removed": [], "kept_newest": 0, "usage_before": 0, "usage_after": 0, "dry_run": dry_run,
                   "auto_purge": h.auto_purge, "warn": False}

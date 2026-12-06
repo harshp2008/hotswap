@@ -22,6 +22,7 @@ from .errors import DiskFull, DuplicateName, Offline, Refused, RemoteError, Veri
 from .events import CancelToken
 from .faults import crashpoint
 from .lock import is_locked, lock_dir, unlock_dir, window
+from .safepath import UnsafePath, lstat_at, open_dir, place, split_rel
 from .sync import manifest_rel
 from .util import fsync_dir, md5_file
 
@@ -101,7 +102,7 @@ class RestoreEngine:
                     continue
                 p.download.append(m)
                 p.needed_bytes += m["size"]
-            elif st in ("SYNCED", "DIRTY", "NEW") and c["locked"] and m["type"] == "file":
+            elif st in ("SYNCED", "DIRTY", "NEW") and c["locked"] and m["type"] == "file" and not ctx.observe:
                 # step 6: a present file is re-hashed against the manifest before it is trusted
                 path = os.path.join(c["path"], rel) if is_dir else c["path"]
                 with window(c["path"]) if is_dir else _Nullcm():
@@ -152,16 +153,12 @@ class RestoreEngine:
         cid, root = c["id"], c["path"]
         is_dir = c["kind"] == "dir"
         man = prep.manifest
-        # a restore that was interrupted earlier (network drop, crash): close its txn, we start from the DB truth
-        for t in ctx.journal.unfinished("RESTORE"):
-            if t["container_id"] == cid:
-                ctx.journal.cancel_rows(t["id"], [r["rel"] for r in ctx.journal.pending_rows(t["id"])], "superseded")
-                ctx.journal.finish(t["id"], "CANCELLED", "superseded by a new restore")
-                self._clean_stage(t["id"])
         work = prep.download
         plan = [(m["path"], m["size"], m["md5"]) for m in work]
         if not work and not prep.symlinks and not prep.lost and not prep.corrupt:
             return {"container": c["name"], "files": 0, "bytes": 0, "state": c["state"], "noop": True}
+        if not c["managed"]:                   # B10: a job queued before an unmark must not run afterwards
+            raise Refused(f"{c['name']} is no longer managed", code="not_managed")
         if is_dir and not os.path.isdir(root):
             raise Refused("the container folder does not exist; cannot restore into nothing", code="root_missing")
         if c["kind"] == "file" and os.path.lexists(root) and prep.download:
@@ -171,6 +168,12 @@ class RestoreEngine:
                              f"{c['name']}: {reason}", container_id=cid, after={"dry_run": True})
             tid = ctx.journal.begin_txn("RESTORE", cid, who=who, reason=reason, rules="restore", rows=plan, dry_run=True)
             return {"container": c["name"], "dry_run": True, "txn": tid, "files": len(work), "bytes": prep.needed_bytes}
+        # a restore that was interrupted earlier (network drop, crash): close its txn, we start from the DB truth
+        for t in ctx.journal.unfinished("RESTORE"):
+            if t["container_id"] == cid:
+                ctx.journal.cancel_rows(t["id"], [r["rel"] for r in ctx.journal.pending_rows(t["id"])], "superseded")
+                ctx.journal.finish(t["id"], "CANCELLED", "superseded by a new restore")
+                self._clean_stage(t["id"])
         tid = ctx.journal.begin_txn("RESTORE", cid, who=who, reason=reason, rules="restore", rows=plan)
         ctx.journal.reserve(tid, prep.needed_bytes)                  # the cleaner may not take these bytes
         was_locked = bool(c["locked"])
@@ -187,6 +190,7 @@ class RestoreEngine:
         os.makedirs(stage, exist_ok=True)
         done = 0
         done_bytes = 0
+        conflicts: list = []
         try:
             for i, m in enumerate(work):
                 if cancel.cancelled:
@@ -194,24 +198,36 @@ class RestoreEngine:
                 tmp = os.path.join(stage, f"{i}.part")
                 self._fetch(c, m, tmp)
                 crashpoint("restore.after_verify")
-                final = os.path.join(root, m["path"]) if is_dir else root
+                base, frel = (root, m["path"]) if is_dir else (os.path.dirname(root), os.path.basename(root))
                 with window(root) if is_dir else _Nullcm():
-                    os.makedirs(os.path.dirname(final), exist_ok=True)
-                    os.replace(tmp, final)                           # invariant 4: final name only after the hash matched
-                    fsync_dir(os.path.dirname(final))
-                    st = os.lstat(final)
+                    # invariant 4: final name only after the hash matched. Never over an existing entry (B9) unless
+                    # it is a present file that failed its re-hash in a locked container; never through a symlink (B8).
+                    outcome, st = place(tmp, base, frel, want_md5=m["md5"], replace=m["path"] in prep.corrupt)
                 crashpoint("restore.after_rename")
                 row = ctx.db.one("SELECT id FROM files WHERE container_id=? AND rel=?", (cid, m["path"]))
                 now = ctx.clock.now()
                 with ctx.db.tx():
-                    ctx.journal.set_file_state(row["id"], "SYNCED", size=st.st_size, mtime_ns=st.st_mtime_ns,
-                                               inode=st.st_ino, local_md5=m["md5"], drive_md5=m["md5"], verified_at=now,
-                                               error=None, deleted_at=None)
-                    ctx.journal.mark_done(tid, [m["path"]])
+                    if outcome in ("placed", "same"):
+                        ctx.journal.set_file_state(row["id"], "SYNCED", size=st.st_size, mtime_ns=st.st_mtime_ns,
+                                                   inode=st.st_ino, local_md5=m["md5"], drive_md5=m["md5"], verified_at=now,
+                                                   error=None, deleted_at=None)
+                        ctx.journal.mark_done(tid, [m["path"]])
+                    elif outcome == "conflict":                    # the entry at the name is kept: the user's version wins
+                        cols = dict(size=st.st_size, mtime_ns=st.st_mtime_ns, inode=st.st_ino) if stat.S_ISREG(st.st_mode) else {}
+                        ctx.journal.set_file_state(row["id"], "DIRTY", error="restore: kept the entry already at this name",
+                                                   deleted_at=None, **cols)
+                        ctx.journal.cancel_rows(tid, [m["path"]], "conflict: an entry already exists at the name")
+                        conflicts.append((m["path"], "an entry already exists at this name; it was kept"))
+                    else:                                          # unsafe: the path leaves the container now
+                        ctx.journal.set_file_state(row["id"], "USER_DELETED", deleted_at=now,
+                                                   error="restore skipped: the path goes through a symlink")
+                        ctx.journal.cancel_rows(tid, [m["path"]], "unsafe path (symlinked folder)")
+                        conflicts.append((m["path"], "its folder is a symlink now; nothing was written"))
                     ctx.db.update("containers", "id", cid, restore_progress_at=now)
                 crashpoint("restore.after_done_mark")
-                done += 1
-                done_bytes += m["size"]
+                if outcome in ("placed", "same"):
+                    done += 1
+                    done_bytes += m["size"]
                 ctx.events.emit("progress", op="restore", container=cid, done=done, total=len(work),
                                 bytes_done=done_bytes, bytes_total=prep.needed_bytes)
         except (Offline, RemoteError) as e:
@@ -260,6 +276,9 @@ class RestoreEngine:
                        f"{prep.lost[0][0]} - {prep.lost[0][1]}. Container stays locked.", container_id=cid,
                        data={"lost": prep.lost})
             status = "DONE"
+        if conflicts:
+            ctx.notice("restore_conflict", "urgent", f"{c['name']}: {len(conflicts)} file(s) were not restored: "
+                       f"{conflicts[0][0]} - {conflicts[0][1]}", container_id=cid, data={"conflicts": conflicts[:50]})
         ctx.journal.finish(tid, status, f"{done} file(s), {done_bytes} bytes restored")
         self._clean_stage(tid)
         ctx.oplog.record(who, oplog_kind, f"{c['name']}: {done} file(s), {done_bytes} bytes restored ({reason})",
@@ -268,7 +287,7 @@ class RestoreEngine:
         ctx.events.emit("job", op="restore", container=cid, state="done", txn=tid)
         ctx.state_changed(cid)
         return {"container": c["name"], "txn": tid, "files": done, "bytes": done_bytes,
-                "state": ctx.effective_state(ctx.row(cid)), "lost": prep.lost}
+                "state": ctx.effective_state(ctx.row(cid)), "lost": prep.lost, "conflicts": conflicts}
 
     # ---- pieces ---------------------------------------------------------------------------------------------------------
     def _fetch(self, c, m, tmp) -> None:
@@ -336,19 +355,38 @@ class RestoreEngine:
         return {"container": c["name"], "cancelled": True, "files": done, "txn": tid, "state": ctx.row(c["id"])["state"]}
 
     def _rebuild_tree(self, c, man, prep) -> None:
+        """Folders, symlinks and folder modes from the manifest. Nothing is created, chmod'ed or linked through a
+        symlinked component (B8): such entries are skipped."""
         root = c["path"]
         for d in sorted(man.get("dirs", []), key=lambda d: d["path"].count("/")):
-            p = os.path.join(root, d["path"])
-            os.makedirs(p, exist_ok=True)
-        for m in prep.symlinks:
-            p = os.path.join(root, m["path"])
-            os.makedirs(os.path.dirname(p), exist_ok=True)
-            if os.path.islink(p) and os.readlink(p) == m.get("target"):
-                continue
-            if not os.path.lexists(p):
-                os.symlink(m.get("target") or "", p)
-        for d in sorted(man.get("dirs", []), key=lambda d: -d["path"].count("/")):
             try:
-                os.chmod(os.path.join(root, d["path"]), d.get("mode") or 0o755)
+                os.close(open_dir(root, split_rel(d["path"]), create=True))
+            except OSError:
+                continue
+        for m in prep.symlinks:
+            try:
+                parts = split_rel(m["path"])
+                pfd = open_dir(root, parts[:-1], create=True)
+            except OSError:
+                continue
+            try:
+                os.symlink(m.get("target") or "", parts[-1], dir_fd=pfd)
+            except FileExistsError:
+                pass                                       # an existing entry is never replaced
             except OSError:
                 pass
+            finally:
+                os.close(pfd)
+        for d in sorted(man.get("dirs", []), key=lambda d: -d["path"].count("/")):
+            try:
+                parts = split_rel(d["path"])
+                pfd = open_dir(root, parts[:-1])
+            except OSError:
+                continue
+            try:
+                if stat.S_ISDIR(lstat_at(pfd, parts[-1]).st_mode):
+                    os.chmod(parts[-1], d.get("mode") or 0o755, dir_fd=pfd)
+            except OSError:
+                pass
+            finally:
+                os.close(pfd)

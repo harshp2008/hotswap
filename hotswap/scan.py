@@ -440,6 +440,33 @@ def _sig(e: Entry):
     return (e.size, e.mtime_ns, e.inode)
 
 
+def identity_ok(c) -> bool | None:
+    """B13: is the folder at c['path'] really this container? True / False, or None when nothing is there.
+
+    Same (dev, inode) as recorded, or (when it can be read) a `.hotswap-id` holding this id. A locked (0000) folder
+    with another inode is not opened to look. File-mode containers have no marker and get a new inode on restore,
+    so for them only existence is checked."""
+    try:
+        st = os.lstat(c["path"])
+    except FileNotFoundError:
+        return None
+    except OSError:
+        return False
+    if c["kind"] != "dir":
+        return True
+    if not stat.S_ISDIR(st.st_mode):
+        return False
+    if c["inode"] is None or (st.st_dev, st.st_ino) == (c["dev"], c["inode"]):
+        return True
+    if stat.S_IMODE(st.st_mode) == 0:
+        return False
+    try:
+        with open(os.path.join(c["path"], ID_MARKER), "r", encoding="utf-8", errors="replace") as fh:
+            return fh.read().strip() == c["id"]
+    except OSError:
+        return False
+
+
 def scan_container(db, jr: Journal, cfg, clock: Clock, c, *, mode_check=None) -> ScanResult:
     """Compare one container with the database and record NEW / DIRTY / USER_DELETED. Never touches a locked one.
 
@@ -452,9 +479,13 @@ def scan_container(db, jr: Journal, cfg, clock: Clock, c, *, mode_check=None) ->
     if c["state"] in ("PARTIAL", "OFFLOADED", "RESTORING"):
         res.skipped_locked = True
         return res
-    if not os.path.lexists(root):
+    ident = identity_ok(c)
+    if not ident:                            # missing, or another folder now sits at this path (B13)
         res.root_missing = True
         return res
+    if not is_file and (os.lstat(root).st_dev, os.lstat(root).st_ino) != (c["dev"], c["inode"]):
+        st0 = os.lstat(root)                 # same marker, new inode (copied back): follow the new inode
+        db.update("containers", "id", cid, dev=st0.st_dev, inode=st0.st_ino)
     if os.path.isdir(root) and not is_file and stat.S_IMODE(os.lstat(root).st_mode) == 0:
         res.skipped_locked = True            # a LOCAL container at 0000: lock reconciliation deals with it
         return res

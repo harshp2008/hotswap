@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import threading
 
 from .area import STAGE_DIR, AreaGuard
 from .db import Database
@@ -51,6 +53,10 @@ class Ctx:
         self._store: DriveStore | None = None
         self._store_key = None
         self.busy: dict[str, str] = {}                  # container id -> what is running on it
+        # B11: one lock and one "open history restores" set for the whole daemon, shared by every DriveStore instance
+        # (a config reload creates a new store); purge and history-restore never interleave.
+        self.history_lock = threading.RLock()
+        self.open_history_restores: set[str] = set()
 
     # ---- config-derived ---------------------------------------------------------------------------------------
     def set_config(self, cfg) -> None:
@@ -60,7 +66,14 @@ class Ctx:
 
     @property
     def dry_run(self) -> bool:
+        """True in dry-run and in observe: nothing local is deleted or written by a transaction."""
         return self.cfg.mode.mode != "live"
+
+    @property
+    def observe(self) -> bool:
+        """D8: fully read-only. No uploads, no Drive writes, no writes in the area (no markers, no chmod, no stage).
+        Only the database, the plan files and the log (outside the area) are written."""
+        return self.cfg.mode.mode == "observe"
 
     @property
     def mount(self) -> str:
@@ -78,7 +91,8 @@ class Ctx:
     def store(self) -> DriveStore:
         key = (self.area_id, id(self.cfg))
         if self._store is None or self._store_key != key:
-            self._store = DriveStore(self.remote, self.db, self.cfg, self.clock, self.area_id)
+            self._store = DriveStore(self.remote, self.db, self.cfg, self.clock, self.area_id,
+                                     lock=self.history_lock, open_restores=self.open_history_restores)
             self._store_key = key
         return self._store
 
@@ -113,8 +127,8 @@ class Ctx:
                              f"WHERE k.name=? AND c.name=?{m.replace('managed', 'c.managed')}", (col, nm))
         if not rows:
             rows = self.db.q(f"SELECT * FROM containers WHERE name=?{m}", (ref,))
-        if not rows:
-            rows = self.db.q(f"SELECT * FROM containers WHERE id LIKE ?{m}", (ref + "%",))
+        if not rows and re.fullmatch(r"[0-9a-f-]{4,36}", ref):   # unique id prefix; never a LIKE pattern (B15)
+            rows = self.db.q(f"SELECT * FROM containers WHERE substr(id, 1, ?) = ?{m}", (len(ref), ref))
         if not rows:
             raise Refused(f"no container matches '{ref}'", code="not_found")
         if len(rows) > 1:

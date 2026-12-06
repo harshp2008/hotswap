@@ -26,7 +26,8 @@ ALLOWED: dict[str, frozenset[str]] = {
     SYNCED: frozenset({DIRTY, EVICTING, USER_DELETED, RESTORING}),   # RESTORING: present file failed its re-hash
     EVICTING: frozenset({EVICTED, SYNCED, DIRTY}),
     EVICTED: frozenset({RESTORING, LOST, USER_DELETED}),
-    RESTORING: frozenset({SYNCED, EVICTED, LOST}),
+    RESTORING: frozenset({SYNCED, EVICTED, LOST, DIRTY, USER_DELETED}),  # DIRTY: the user's file at the name wins
+                                                                         # USER_DELETED: the path became unsafe
     USER_DELETED: frozenset({SYNCED, DIRTY, RESTORING}),
     LOST: frozenset({DIRTY, EVICTED, SYNCED}),
 }
@@ -78,11 +79,19 @@ class Journal:
         return {r["state"]: r["n"] for r in
                 self.db.q("SELECT state, COUNT(*) n FROM files WHERE container_id=? GROUP BY state", (container_id,))}
 
+    def state_counts(self, container_id: str) -> dict[str, int]:
+        """D24: like file_counts, without our own root markers (.hotswap-id, .hotswap-keep). The container state is
+        decided from the database rows of the user's files only, so a marker that is (or is not) on disk never makes
+        a container PARTIAL."""
+        return {r["state"]: r["n"] for r in self.db.q(
+            "SELECT f.state, COUNT(*) n FROM files f JOIN containers c ON c.id=f.container_id WHERE f.container_id=? "
+            "AND NOT (c.kind='dir' AND f.rel IN ('.hotswap-id','.hotswap-keep')) GROUP BY f.state", (container_id,))}
+
     def recompute_container_state(self, container_id: str) -> str:
         c = self.db.one("SELECT state FROM containers WHERE id=?", (container_id,))
         restoring = c["state"] == "RESTORING" and bool(self.db.one(
             "SELECT 1 FROM txns WHERE container_id=? AND kind='RESTORE' AND status='PLANNED'", (container_id,)))
-        st = container_state(self.file_counts(container_id), restoring=restoring)
+        st = container_state(self.state_counts(container_id), restoring=restoring)
         self.db.update("containers", "id", container_id, state=st)
         return st
 

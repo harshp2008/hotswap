@@ -10,7 +10,7 @@ import json
 import os
 from dataclasses import dataclass, field
 
-from .errors import AuthBroken, DuplicateName, Offline, RateLimited, RemoteError, VerifyMismatch
+from .errors import AuthBroken, DuplicateName, Offline, RateLimited, Refused, RemoteError, VerifyMismatch
 from .faults import crashpoint
 from .util import DAY, gb, md5_file
 
@@ -108,6 +108,15 @@ class SyncEngine:
         if c["state"] != "LOCAL" or c["locked"]:
             res.deferred = "not_local"
             return res
+        if not c["managed"]:
+            res.deferred = "not_managed"
+            return res
+        if ctx.busy.get(cid) not in (None, "sync"):        # B10: never next to an offload/restore of the same container
+            res.deferred = "busy"
+            return res
+        if ctx.observe:                                  # D8: observe uploads nothing (it only reports)
+            res.deferred = "observe"
+            return res
         now = ctx.clock.now()
         if not force:
             if c["next_retry_at"] and now < c["next_retry_at"]:
@@ -170,6 +179,11 @@ class SyncEngine:
                 try:
                     self.write_manifest(c)
                     res.manifest_written = True
+                except Refused as e:                     # D8: dry-run never overwrites the manifest; only planned
+                    if e.code not in ("dry_run", "observe_mode"):
+                        raise
+                    res.skipped_overwrite += 1
+                    return res
                 except (RemoteError, Offline) as e:
                     res.errors.append(f"manifest: {e}")
                     self._fail(ctx.row(cid), str(e))
@@ -257,6 +271,9 @@ class SyncEngine:
                                         rows=plan)
             done = []
             for r in rows:
+                local = os.path.join(c["path"], r["rel"]) if c["kind"] == "dir" else c["path"]
+                if os.path.lexists(local):               # B17: it came back since the scan: the next scan decides
+                    continue
                 try:
                     ctx.store.remove(f"{c['drive_path']}/{r['rel']}", container_id=c["id"])
                 except RemoteError:

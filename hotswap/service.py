@@ -20,17 +20,21 @@ from .errors import (AreaUnmounted, AuthBroken, Cancelled, ConfigError, DiskFull
                      RemoteError, VerifyMismatch)
 from .events import CancelToken
 from .lock import window
-from .offload import OffloadEngine
+from .offload import MARKERS, OffloadEngine
 from .oplog import UNDOABLE_OPS
 from .policy import (CView, Params, cleaner_need, pinned_warning, plan_eviction, plan_quota)
 from .rebuild import Rebuilder
 from .recovery import Recovery
 from .restore import RestoreEngine
+from .safepath import UnsafePath, place, split_rel
 from .scan import KEEP_MARKER, preflight, scan_container
 from .sync import SyncEngine, manifest_rel
 from .util import DAY, atomic_write, gb, human, md5_file
 
 TRANSFER_KINDS = ("offload", "restore")
+# D8: commands that write into the area (markers, files, modes) or to Drive by themselves; refused in observe mode.
+# offload / restore / make-room stay allowed: in observe (as in dry-run) they only plan and log.
+OBSERVE_REFUSED = ("register", "unregister", "keep", "unkeep", "resolve", "undo", "history-restore")
 
 
 @dataclass
@@ -134,7 +138,19 @@ class Service:
         fn = getattr(self, "cmd_" + cmd.replace("-", "_"), None)
         if fn is None:
             raise Refused(f"unknown command '{cmd}'", code="unknown_command")
+        if self.ctx.observe and (cmd in OBSERVE_REFUSED or (cmd == "rebuild" and not args.get("dry"))):
+            raise Refused(f"observe mode is read-only: '{cmd}' would write to the area or to Drive", code="observe_mode")
         return fn(args, who)
+
+    def _refuse_if_queued(self, cid: str) -> None:
+        """B10: a command that changes what a container is (unmark, history-restore, resolve, undo of a move) must not
+        run while a job for that container is queued or running on the worker."""
+        if cid in self.ctx.busy:
+            raise Refused(f"the container is busy ({self.ctx.busy[cid]})", code="busy")
+        for j in self.jobs:
+            if j.container_id == cid and j.kind in TRANSFER_KINDS and j.state in ("queued", "running", "waiting_network"):
+                raise Refused(f"a {j.kind} job (#{j.id}) is queued or running for this container", code="busy",
+                              data={"job": j.id})
 
     # ---- views for the policy -----------------------------------------------------------------------------------------------
     def handles_index(self) -> dict:
@@ -165,7 +181,8 @@ class Service:
             col = ctx.db.one("SELECT name FROM collections WHERE id=?", (r["collection_id"],))
             cid = r["id"]
             rows = ctx.db.q("SELECT rel,size,type,state FROM files WHERE container_id=?", (cid,))
-            evictable = tuple((x["rel"], x["size"]) for x in rows if x["state"] == "SYNCED" and x["type"] == "file")
+            evictable = tuple((x["rel"], x["size"]) for x in rows if x["state"] == "SYNCED" and x["type"] == "file"
+                              and not (r["kind"] == "dir" and x["rel"] in MARKERS))       # D24: markers stay
             unverified = any(x["state"] in ("NEW", "DIRTY") for x in rows)
             local = sum(x["size"] for x in rows if x["state"] in ("NEW", "DIRTY", "SYNCED", "EVICTING")) + r["disp_bytes"]
             h = hidx.get(cid, [])
@@ -301,6 +318,7 @@ class Service:
 
     def cmd_unregister(self, args, who) -> dict:
         self._need_area()
+        self._refuse_if_queued(self.ctx.resolve(args.get("container", ""))["id"])
         return self.catalog.unregister(args.get("container", ""), who=who, delete_from_drive=bool(args.get("delete_from_drive")))
 
     def cmd_keep(self, args, who) -> dict:
@@ -580,12 +598,16 @@ class Service:
             if unsynced.get("NEW", 0) or unsynced.get("DIRTY", 0):     # the same transaction as auto offload: sync first
                 self.sync.sync_container(cid, force=True)
                 unsynced = ctx.journal.file_counts(cid)
-                if unsynced.get("NEW", 0) or unsynced.get("DIRTY", 0):
+                if (unsynced.get("NEW", 0) or unsynced.get("DIRTY", 0)) and not ctx.dry_run:
                     raise Refused("some files could not be uploaded and verified; nothing was offloaded", code="unsynced",
                                   data={"files": unsynced})
             c = ctx.row(cid)
             if c["generation"] > c["manifest_gen"]:
-                self.sync.write_manifest(c)
+                try:
+                    self.sync.write_manifest(c)
+                except Refused as e:                       # D8: dry-run/observe never overwrite the manifest
+                    if e.code not in ("dry_run", "observe_mode"):
+                        raise
         reason = a.get("reason") or (f"manual offload by {who}: idle {a.get('idle_days', 0):.1f} days"
                                      f"{' (forced below the idle threshold)' if a.get('force') else ''}")
         rules = a.get("rules") or ("manual" + ("+force" if a.get("force") else ""))
@@ -934,6 +956,8 @@ class Service:
             return {"undone": e["id"], "async": True, **res}
         # synchronous ops
         before_entry = None
+        if cid and op in ("unmark", "mark", "move"):
+            self._refuse_if_queued(cid)
         if op == "unmark":
             self.catalog.unregister(cid, who=who, log=False)
             inverse = {"op": "mark", "container": cid}
@@ -994,16 +1018,23 @@ class Service:
     def cmd_history_restore(self, args, who) -> dict:
         ctx = self.ctx
         self._need_area()
+        if not isinstance(args.get("path"), str):
+            raise Refused("path is required", code="bad_request")
+        try:
+            split_rel(args["path"])                       # B18: no '..', '.', empty or absolute components
+        except UnsafePath:
+            raise Refused(f"not a plain relative path: {args['path']!r}", code="bad_request")
         if args.get("container"):
             c = ctx.resolve(args["container"], managed=False)
             rel = args["path"]
             path = f"{c['drive_path']}/{rel}"
         else:
             path = args["path"]
-            c = ctx.db.one("SELECT * FROM containers WHERE ? LIKE drive_path || '/%'", (path,))
+            c = ctx.db.one("SELECT * FROM containers WHERE substr(?, 1, length(drive_path) + 1) = drive_path || '/'", (path,))
             if c is None:
                 raise Refused("that path does not belong to a known container", code="not_found")
             rel = path[len(c["drive_path"]) + 1:]
+        self._refuse_if_queued(c["id"])
         at = args.get("at")
         if isinstance(at, str):
             at = self.clock.now() - _parse_age(at) if at.endswith(("d", "h", "m", "s")) and at[:-1].replace(".", "").isdigit() else float(at)
@@ -1032,23 +1063,25 @@ class Service:
                 ctx.db.update("files", "id", f["id"], size=entry.size, drive_md5=entry.md5)
             ctx.db.update("containers", "id", c["id"], generation=c["generation"] + 1)
         replaced_local = False
-        if local_present or args.get("replace_local") and f["state"] in ("SYNCED", "DIRTY", "NEW"):
-            self._replace_local(c, f, entry)
-            replaced_local = True
+        local_outcome = None
+        confirmed = bool(args.get("replace_local"))
+        if local_present or confirmed and f["state"] in ("SYNCED", "DIRTY", "NEW"):
+            local_outcome = self._replace_local(c, f, entry, replace=confirmed)
         elif f["state"] == "NEW" and c["state"] == "LOCAL":
-            self._replace_local(c, f, entry)
-            replaced_local = True
+            local_outcome = self._replace_local(c, f, entry, replace=False)
         elif c["state"] == "LOCAL" and f["state"] in ("USER_DELETED",):
-            self._replace_local(c, f, entry)
-            replaced_local = True
+            local_outcome = self._replace_local(c, f, entry, replace=False)
+        replaced_local = local_outcome in ("placed", "same")
         self.sync.write_manifest(ctx.row(c["id"]))
         ctx.oplog.record(who, "history_restore", f"{rel} in {c['name']} put back from history version {v.version}",
                          container_id=c["id"], subject=rel, after={"version": v.version, "md5": entry.md5})
         return {"restored": rel, "version": v.version, "container": c["name"], "replaced_local": replaced_local,
-                "next_restore_downloads_it": not replaced_local and c["state"] != "LOCAL"}
+                "local_outcome": local_outcome, "next_restore_downloads_it": not replaced_local and c["state"] != "LOCAL"}
 
-    def _replace_local(self, c, f, entry) -> None:
-        """Download the restored Drive version over the local file (stage + atomic rename, verified)."""
+    def _replace_local(self, c, f, entry, *, replace: bool) -> str:
+        """Download the restored Drive version to the local name (stage, verified, then placed). An existing local
+        file is replaced only when the user confirmed it (`replace`); otherwise a file that appeared since the last
+        scan is kept (B9), and nothing is written through a symlinked folder (B8). Returns the place() outcome."""
         ctx = self.ctx
         stage = os.path.join(ctx.stage_dir, "hist")
         os.makedirs(stage, exist_ok=True)
@@ -1057,16 +1090,20 @@ class Service:
         if md5_file(tmp) != entry.md5:
             os.unlink(tmp)
             raise VerifyMismatch("downloaded history version does not match")
-        final = os.path.join(c["path"], f["rel"]) if c["kind"] == "dir" else c["path"]
+        base, rel = (c["path"], f["rel"]) if c["kind"] == "dir" else (os.path.dirname(c["path"]), os.path.basename(c["path"]))
         with window(c["path"]) if c["kind"] == "dir" else _Null():
-            os.makedirs(os.path.dirname(final), exist_ok=True)
-            os.replace(tmp, final)
-            st = os.lstat(final)
+            outcome, st = place(tmp, base, rel, want_md5=entry.md5, replace=replace)
+        if outcome not in ("placed", "same"):
+            ctx.notice("restore_conflict", "urgent", f"{c['name']}: {f['rel']} was not replaced locally ("
+                       f"{'an entry appeared at that name' if outcome == 'conflict' else 'its folder is a symlink'}); "
+                       "the Drive copy holds the restored version", container_id=c["id"])
+            return outcome
         ctx.db.update("files", "id", f["id"], size=st.st_size, mtime_ns=st.st_mtime_ns, inode=st.st_ino,
                       local_md5=entry.md5, drive_md5=entry.md5, verified_at=ctx.clock.now(), error=None, deleted_at=None)
         cur = ctx.db.one("SELECT state FROM files WHERE id=?", (f["id"],))["state"]
         if cur != "SYNCED":
             ctx.db.update("files", "id", f["id"], state="SYNCED")      # content now equals Drive by construction
+        return outcome
 
     # ---- rebuild, resolve, notices, reload, doctor -------------------------------------------------------------------------------------------------
     def cmd_rebuild(self, args, who) -> dict:
@@ -1078,6 +1115,7 @@ class Service:
         action = args.get("action")
         if not c["attention"]:
             raise Refused("this container does not need attention", code="bad_state")
+        self._refuse_if_queued(c["id"])
         reason = c["attention"]
         if action == "restore":
             if reason not in ("mass_delete", "root_missing", "lost_files"):
@@ -1085,6 +1123,8 @@ class Service:
             if reason == "root_missing":
                 if c["kind"] == "dir" and not os.path.isdir(c["path"]):
                     os.makedirs(c["path"], exist_ok=True)         # an empty root to restore into
+                    st0 = os.lstat(c["path"])
+                    ctx.db.update("containers", "id", c["id"], dev=st0.st_dev, inode=st0.st_ino)
                 for r in ctx.db.q("SELECT id,rel FROM files WHERE container_id=? AND state IN ('SYNCED','DIRTY')", (c["id"],)):
                     p = os.path.join(c["path"], r["rel"]) if c["kind"] == "dir" else c["path"]
                     if not os.path.lexists(p):

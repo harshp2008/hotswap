@@ -61,7 +61,8 @@ def test_rclone_adapter_unreachable_remote_is_false_not_an_exception(root):
 def env(root):
     db = Database(os.path.join(root, "s.db"))
     clock = FakeClock()
-    cfg = build({"history": {"keep_days": 30, "max_gb": 200}})
+    # these tests exercise the live mechanics of the store; the D8 mode guard has its own tests (test_modes.py)
+    cfg = build({"history": {"keep_days": 30, "max_gb": 200}, "mode": {"mode": "live"}}, live_allowed=True)
     fd = FakeDrive(os.path.join(root, "drive"))
     store = DriveStore(fd, db, cfg, clock, "area1")
     return type("E", (), dict(db=db, clock=clock, cfg=cfg, fd=fd, store=store, root=root))

@@ -11,8 +11,8 @@ import uuid
 
 from .errors import Refused
 from .lock import is_locked, window
-from .scan import (ID_MARKER, KEEP_MARKER, discover_children, nesting_errors, preflight, read_local_cfg,
-                   scan_container)
+from .scan import (ID_MARKER, KEEP_MARKER, discover_children, identity_ok, nesting_errors, preflight,
+                   read_local_cfg, scan_container)
 from .util import atomic_write
 
 
@@ -94,6 +94,8 @@ class Catalog:
             mode = col["mode"]
         if ctx.area.check().ok is False:
             raise Refused("the area is not available (unmounted?)", code="area_unmounted")
+        if ctx.observe:                              # D8: registering writes .hotswap-id into the area
+            raise Refused("observe mode is read-only: registration writes a marker into the area", code="observe_mode")
         existing = ctx.db.one("SELECT * FROM containers WHERE path=?", (real,))
         if existing and existing["managed"]:
             raise Refused(f"{real} is already a container", code="already_registered")
@@ -214,7 +216,7 @@ class Catalog:
                                  undo=None, after={"source": src})
         # DB pin is sticky: re-create a lost marker (D14), deferred while the container is busy
         if pinned and c["kind"] == "dir" and src in ("marker", "api", "config") and not has_marker:
-            if c["id"] in ctx.busy or not os.path.isdir(c["path"]):
+            if c["id"] in ctx.busy or not os.path.isdir(c["path"]) or ctx.observe:
                 ctx.db.update("containers", "id", c["id"], marker_dirty=1)
             else:
                 try:
@@ -276,9 +278,12 @@ class Catalog:
         out = []
         cols = ctx.db.q("SELECT * FROM collections WHERE active=1")
         for c in ctx.db.q("SELECT * FROM containers WHERE managed=1"):
-            if os.path.lexists(c["path"]) or c["id"] in ctx.busy:
+            if c["id"] in ctx.busy:
                 continue
-            if c["kind"] == "file" and c["state"] == "OFFLOADED":
+            ident = identity_ok(c)
+            if ident:                                 # B13: the folder at the path must BE this container, not a namesake
+                continue
+            if ident is None and c["kind"] == "file" and c["state"] == "OFFLOADED":
                 continue                              # absent is normal for an offloaded file container
             found = None
             for col in cols:
@@ -314,8 +319,9 @@ class Catalog:
                 out.append((c["id"], kind, newp))
             elif not c["attention"]:
                 ctx.db.update("containers", "id", c["id"], attention="root_missing")
+                what = "disappeared from" if ident is None else "was replaced by a different folder at"
                 ctx.notice("root_missing", "urgent",
-                           f"{c['name']} disappeared from {c['path']}. Nothing was changed on Drive. "
+                           f"{c['name']} {what} {c['path']}. Nothing was changed on Drive. "
                            "Restore it from Drive or confirm the deletion (resolve).", container_id=c["id"])
                 ctx.state_changed(c["id"])
         return out

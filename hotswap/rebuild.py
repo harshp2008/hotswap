@@ -10,12 +10,20 @@ from __future__ import annotations
 import json
 import os
 import stat
+import uuid
 
 from .errors import Offline, Refused, RemoteError
 from .lock import is_locked
 from .scan import ID_MARKER, discover_children, scan_container
 from .sync import MANIFEST
 from .util import md5_file
+
+
+def _is_uuid(s: str) -> bool:
+    try:
+        return str(uuid.UUID(s)) == s
+    except (ValueError, AttributeError, TypeError):
+        return False
 
 
 class Rebuilder:
@@ -46,6 +54,9 @@ class Rebuilder:
                     man = ctx.store.read_json(f"{col}/{d.path}/{MANIFEST}")
                 except (RemoteError, ValueError):
                     rep["skipped"].append({"drive_path": f"{col}/{d.path}", "why": "no readable manifest"})
+                    continue
+                if not _is_uuid(str(man.get("container_id"))):
+                    rep["skipped"].append({"drive_path": f"{col}/{d.path}", "why": "manifest without a valid container id"})
                     continue
                 man["_drive_path"] = f"{col}/{d.path}"
                 man["_collection"] = col
@@ -92,6 +103,9 @@ class Rebuilder:
                 try:
                     cid = open(os.path.join(p, ID_MARKER)).read().strip()
                 except OSError:
+                    cid = None
+                if cid is not None and not _is_uuid(cid):   # B16: a marker is trusted only if it is a container id
+                    rep["skipped"].append({"path": p, "why": "the .hotswap-id marker does not hold a container id"})
                     cid = None
             man = by_id.get(cid) if cid else None
             if man is None and (locked or cid is None):
