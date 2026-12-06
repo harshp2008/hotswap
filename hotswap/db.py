@@ -121,6 +121,40 @@ CREATE TABLE IF NOT EXISTS oplog(
 );
 CREATE INDEX IF NOT EXISTS oplog_ts ON oplog(ts);
 
+CREATE TABLE IF NOT EXISTS hooks(
+  container_id TEXT PRIMARY KEY,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  approved_onboard TEXT, approved_offboard TEXT,      -- SHA-256 of the script bytes the user approved (or the form wrote)
+  applied TEXT,                                       -- 'onboard' | 'offboard': the state the reconciler last reached
+  fail_count INTEGER NOT NULL DEFAULT 0, next_retry_at REAL, last_error TEXT, last_run_at REAL,
+  meta_dirty INTEGER NOT NULL DEFAULT 0               -- the Drive copy under .meta/<id>/ is out of date
+);
+
+CREATE TABLE IF NOT EXISTS hook_artifacts(            -- everything the `hotswap hook` commands created, so removal never
+  id INTEGER PRIMARY KEY,                             -- needs a file inside the container
+  container_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK(kind IN ('desktop_entry','bin_link')),
+  name TEXT NOT NULL,
+  path TEXT NOT NULL,
+  spec_json TEXT NOT NULL DEFAULT '{}',
+  on_offload TEXT NOT NULL DEFAULT 'remove',
+  source TEXT NOT NULL DEFAULT 'script',              -- script | adopted
+  state TEXT NOT NULL DEFAULT 'present' CHECK(state IN ('present','removed','parked','lazy')),
+  parked_path TEXT,
+  created_at REAL NOT NULL,
+  UNIQUE(container_id, kind, name)
+);
+
+CREATE TABLE IF NOT EXISTS hook_runs(
+  id INTEGER PRIMARY KEY,
+  ts REAL NOT NULL, container_id TEXT NOT NULL, event TEXT NOT NULL, reason TEXT NOT NULL,
+  rc INTEGER, seconds REAL, timed_out INTEGER NOT NULL DEFAULT 0, skipped TEXT, output TEXT
+);
+
+CREATE TABLE IF NOT EXISTS hook_offers(               -- launchers an installer wrote into a container: offered, never auto-adopted
+  path TEXT PRIMARY KEY, container_id TEXT, state TEXT NOT NULL DEFAULT 'offered', first_seen REAL NOT NULL, mtime REAL
+);
+
 CREATE TABLE IF NOT EXISTS notices(
   id INTEGER PRIMARY KEY,
   ts REAL NOT NULL,

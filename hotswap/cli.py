@@ -78,6 +78,49 @@ def _parser() -> argparse.ArgumentParser:
     add("doctor", "self-checks")
     add("reload", "reload the config file")
     add("watch", "print the event stream")
+    hp = add("hook", "onboarding/offboarding scripts, launchers and links of a container (phase 5b)")
+    hs = hp.add_subparsers(dest="hook_op", required=True)
+
+    def hcont(p, optional=False):
+        if optional:
+            p.add_argument("--container", default=os.environ.get("HOTSWAP_CONTAINER_ID"),
+                           help="default: $HOTSWAP_CONTAINER_ID (set inside a hook script)")
+        else:
+            p.add_argument("container")
+
+    de = hs.add_parser("desktop-entry", help="ensure|remove a launcher in ~/.local/share/applications (idempotent)")
+    de.add_argument("action", choices=["ensure", "remove"])
+    hcont(de, True)
+    de.add_argument("--name", help="entry name (remove: all entries of the container when left out)")
+    de.add_argument("--exec", dest="exec_rel", help="executable, relative to the container root")
+    de.add_argument("--icon", help="icon file, relative to the container root")
+    de.add_argument("--categories")
+    de.add_argument("--on-offload", choices=["remove", "park", "restore_on_launch"], default="remove")
+    bl = hs.add_parser("bin-link", help="ensure|remove a symlink in ~/.local/bin (idempotent)")
+    bl.add_argument("action", choices=["ensure", "remove"])
+    hcont(bl, True)
+    bl.add_argument("--name")
+    bl.add_argument("--target", help="target, relative to the container root")
+    for op, h in (("status", "mode, approval and artifacts"), ("show", "the scripts and the form"), ("approve", "approve the scripts as they are now"),
+                  ("reset", "regenerate both scripts from form.json (hand edits are lost)"), ("enable", "turn hooks on"),
+                  ("disable", "turn hooks off (launchers are removed)"), ("upload", "copy the scripts to Drive .meta now")):
+        hcont(hs.add_parser(op, help=h))
+    hl = hs.add_parser("log", help="recent script runs")
+    hcont(hl)
+    hl.add_argument("--limit", type=int, default=20)
+    hr = hs.add_parser("run", help="run a script now (previews with HOTSWAP_DRY_RUN=1 unless the daemon is live)")
+    hcont(hr)
+    hr.add_argument("event", choices=["onboard", "offboard"])
+    hr.add_argument("--dry", action="store_true")
+    hf = hs.add_parser("form", help="save form.json and generate both scripts from it (approved on save)")
+    hcont(hf)
+    hf.add_argument("--file", required=True, help="form JSON file, or - for stdin")
+    ha = hs.add_parser("adopt", help="adopt a launcher an installer wrote into a container")
+    ha.add_argument("file")
+    ha.add_argument("--on-offload", choices=["park", "remove"], default="park")
+    hs.add_parser("dismiss", help="stop offering a launcher").add_argument("file")
+    hs.add_parser("offers", help="launchers waiting to be adopted")
+    hs.add_parser("watch", help="look for new launchers now")
     add("run", "restore a container if needed, then start a command (the launch wrapper)", pos("container"),
         flag("--wait-minutes", type=float, default=None),
         flag("command", nargs=argparse.REMAINDER, help="-- command [args...]"))
@@ -123,6 +166,8 @@ def _args_for(a) -> dict:
     c = a.cmd
     if c == "list":
         return {k: v for k, v in (("state", a.state), ("collection", a.collection)) if v}
+    if c == "hook":
+        return _hook_args(a)
     if c in ("detail",):
         return {"container": a.container}
     if c == "job":
@@ -161,6 +206,35 @@ def _args_for(a) -> dict:
     if c == "sync":
         return {"container": a.container} if a.container else {}
     return {}
+
+
+def _hook_args(a) -> dict:
+    op = a.hook_op
+    if op in ("desktop-entry", "bin-link"):
+        if not a.container:
+            return {"op": op, "action": a.action}                      # the daemon reports the missing container
+        d = {"op": op, "action": a.action, "container": a.container, "name": a.name, "reason": os.environ.get("HOTSWAP_REASON", "offload")}
+        if op == "desktop-entry":
+            d.update({"exec": a.exec_rel, "icon": a.icon, "categories": a.categories, "on_offload": a.on_offload})
+        else:
+            d["target"] = a.target
+        return d
+    if op in ("adopt", "dismiss"):
+        d = {"op": op, "file": os.path.abspath(a.file)}
+        if op == "adopt":
+            d["on_offload"] = a.on_offload
+        return d
+    if op in ("offers", "watch"):
+        return {"op": op}
+    d = {"op": op, "container": a.container}
+    if op == "log":
+        d["limit"] = a.limit
+    if op == "run":
+        d.update({"event": a.event, "dry": a.dry})
+    if op == "form":
+        raw = sys.stdin.read() if a.file == "-" else open(a.file, encoding="utf-8").read()
+        d["form"] = json.loads(raw)
+    return d
 
 
 def _human(cmd: str, r: dict) -> str:

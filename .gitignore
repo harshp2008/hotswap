@@ -7,3 +7,5 @@ build/
 dist/
 .coverage
 /junit*.xml
+# a listing of files in the real home folder: local to this machine, never committed
+docs/experiments/real-home-baseline.txt*

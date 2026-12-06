@@ -179,7 +179,8 @@ def test_every_cli_subcommand_is_exercised(served, capsys, monkeypatch):
     ok("unregister", "g2")
     ok("register", e.make("Games", "g3", {"x": 10}, register=False)["path"])
     # watch blocks by design (event stream) and setup-area has its own tests (test_setup_area.py)
-    assert set(sub) - covered <= {"watch", "setup-area"}, set(sub) - covered
+    # `hook` has its own tests in test_hooks.py (the CLI test, and a real `hotswap` process inside the scripts)
+    assert set(sub) - covered <= {"watch", "setup-area", "hook"}, set(sub) - covered
 
 
 def test_human_output_for_status_list_and_log(served, capsys):

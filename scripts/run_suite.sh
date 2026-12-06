@@ -21,6 +21,8 @@ trap cleanup EXIT INT TERM
 export HOTSWAP_SANDBOX="$SB"
 bash scripts/check_real_area_untouched.sh verify >"$SB/real-area-before.txt" 2>&1
 BEFORE=$?
+bash scripts/check_real_home_untouched.sh verify >"$SB/real-home-before.txt" 2>&1
+HOME_BEFORE=$?
 
 START="$(date +%s)"
 python3 -m pytest tests -p no:cacheprovider --junitxml="$SB/junit.xml" "$@" 2>&1 | tee "$SB/pytest.out"
@@ -29,7 +31,10 @@ END="$(date +%s)"
 
 bash scripts/check_real_area_untouched.sh verify >"$SB/real-area-after.txt" 2>&1
 AFTER=$?
+bash scripts/check_real_home_untouched.sh verify >"$SB/real-home-after.txt" 2>&1
+HOME_AFTER=$?
 
 python3 scripts/record_experiment.py --name "$NAME" --junit "$SB/junit.xml" --seconds "$((END - START))" \
-    --pytest-rc "$RC" --real-before "$BEFORE" --real-after "$AFTER" --out docs/experiments
+    --pytest-rc "$RC" --real-before "$BEFORE" --real-after "$AFTER" \
+    --home-before "$HOME_BEFORE" --home-after "$HOME_AFTER" --out docs/experiments
 exit "$RC"

@@ -32,6 +32,14 @@ def pytest_configure(config):
     # pytest's own tmp_path directories go inside the sandbox too (instead of /tmp/pytest-of-<user>)
     if not config.option.basetemp:
         config.option.basetemp = os.path.join(sandbox_root(), "pytest-tmp")
+    # phase 5b: every test (and every child process) sees a throwaway HOME, XDG_DATA_HOME and XDG_RUNTIME_DIR, so a
+    # launcher, a ~/.local/bin link or a hook folder can never land in the real home
+    sb = sandbox_root()
+    for var, sub in (("HOME", "home"), ("XDG_DATA_HOME", "xdg/data"), ("XDG_CONFIG_HOME", "xdg/config"),
+                     ("XDG_STATE_HOME", "xdg/state"), ("XDG_CACHE_HOME", "xdg/cache"), ("XDG_RUNTIME_DIR", "xdg/run")):
+        d = os.path.join(sb, sub)
+        os.makedirs(d, mode=0o700, exist_ok=True)
+        os.environ[var] = d
 
 
 def pytest_sessionfinish(session, exitstatus):
@@ -49,3 +57,14 @@ def pytest_sessionfinish(session, exitstatus):
 @pytest.fixture(scope="session")
 def sandbox():
     return sandbox_root()
+
+
+@pytest.fixture(scope="session", autouse=True)
+def real_home_untouched():
+    """The real ~/.local/share/applications, ~/.local/bin and hotswap folders must be identical after the run."""
+    from tests.harness import realhome
+    before = realhome.listing()
+    yield
+    after = realhome.listing()
+    assert before == after, "the test run changed the REAL home:\n" + "\n".join(
+        sorted(set(after.splitlines()) ^ set(before.splitlines()))[:20])

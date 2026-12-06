@@ -125,6 +125,12 @@ SCHEMA: dict[str, dict[str, tuple]] = {
         "keep_weekly": (INT, 4, _nonneg, "must be >= 0"),
         "keep_monthly": (INT, 6, _nonneg, "must be >= 0"),
     },
+    "hooks": {  # phase 5b: onboarding/offboarding scripts (outside the containers); see hotswap/hooks.py
+        "enabled": (BOOL, True, None, ""),
+        "timeout_s": (FLT, 60.0, _pos, "must be > 0"),
+        "extra_path": (STR, "", None, ""),
+        "reconcile_max_per_tick": (INT, 20, lambda v: v >= 1, "must be >= 1"),
+    },
     "paths": {  # install locations are config values (D21); empty = XDG default resolved by resolve_paths()
         "db": (STR, "", None, ""),
         "state_dir": (STR, "", None, ""),
@@ -133,6 +139,10 @@ SCHEMA: dict[str, dict[str, tuple]] = {
         "lock_file": (STR, "", None, ""),
         "rclone_binary": (STR, "rclone", None, ""),
         "rclone_config": (STR, "", None, ""),
+        "hooks_dir": (STR, "", None, ""),          # default $XDG_DATA_HOME/hotswap/hooks
+        "parked_dir": (STR, "", None, ""),         # default $XDG_DATA_HOME/hotswap/parked
+        "applications_dir": (STR, "", None, ""),   # default $XDG_DATA_HOME/applications (.desktop launchers)
+        "bin_dir": (STR, "", None, ""),            # default ~/.local/bin
     },
 }
 # free-form tables: [quotas] collection -> GB
@@ -317,6 +327,10 @@ def resolve_paths(cfg: Config) -> SimpleNamespace:
         lock_file=_x(p.lock_file) if p.lock_file else os.path.join(run, "hotswapd.lock"),
         rclone_binary=_x(p.rclone_binary),
         rclone_config=_x(p.rclone_config) if p.rclone_config else "",
+        hooks_dir=_x(p.hooks_dir) if p.hooks_dir else os.path.join(data, "hotswap", "hooks"),
+        parked_dir=_x(p.parked_dir) if p.parked_dir else os.path.join(data, "hotswap", "parked"),
+        applications_dir=_x(p.applications_dir) if p.applications_dir else os.path.join(data, "applications"),
+        bin_dir=_x(p.bin_dir) if p.bin_dir else os.path.join(home, ".local", "bin"),
     )
 
 

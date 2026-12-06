@@ -83,6 +83,13 @@ class Rebuilder:
             if cid not in known_ids and not any(c["id"] == cid for c in rep["containers"]):
                 if not any(o["id"] == cid for o in rep["orphans_on_drive"]):
                     rep["orphans_on_drive"].append({"id": cid, "name": man["name"], "drive_path": man["_drive_path"]})
+        rep["hooks"] = {"restored": {}, "needs_approval": {}}
+        for cid in sorted(known_ids | {i["id"] for i in rep["containers"]}):
+            r = ctx.hooks.restore_meta(cid, apply=apply)
+            if r["restored"]:
+                rep["hooks"]["restored"][cid] = r["restored"]
+            if r["needs_approval"]:
+                rep["hooks"]["needs_approval"][cid] = r["needs_approval"]
         if apply:
             ctx.oplog.record(who, "rebuild", f"catalog rebuilt: {len(rep['containers'])} container(s) recovered, "
                              f"{len(rep['new_local'])} new, {len(rep['orphans_on_drive'])} only on Drive")

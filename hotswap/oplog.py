@@ -12,7 +12,7 @@ from .db import Database
 from .util import DAY, Clock
 
 KINDS = ("register_collection", "mark", "unmark", "pin", "unpin", "rename", "move", "offload", "restore",
-         "auto_offload", "quota_offload", "user_delete", "undo", "history_restore", "touch", "rebuild", "resolve")
+         "auto_offload", "quota_offload", "user_delete", "undo", "history_restore", "touch", "rebuild", "resolve", "hook")
 UNDOABLE_OPS = ("rename", "move", "mark", "unmark", "pin", "unpin", "offload", "restore")
 
 

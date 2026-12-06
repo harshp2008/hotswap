@@ -129,6 +129,7 @@ class Catalog:
                              after={"path": real, "collection": col["name"] if col else None},
                              undo={"op": "unmark", "container": cid})
         ctx.state_changed(cid)
+        ctx.hooks.onboard(cid, "register")                   # a no-op unless this container already has hook scripts
         return {"container": ctx.container_dict(ctx.row(cid)), "preflight": pf.to_dict()}
 
     def _cancel_pending_remote_delete(self, cid: str) -> None:

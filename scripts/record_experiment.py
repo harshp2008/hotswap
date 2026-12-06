@@ -22,6 +22,8 @@ def main() -> int:
     ap.add_argument("--pytest-rc", type=int, default=0)
     ap.add_argument("--real-before", type=int, default=0)
     ap.add_argument("--real-after", type=int, default=0)
+    ap.add_argument("--home-before", type=int, default=0)
+    ap.add_argument("--home-after", type=int, default=0)
     ap.add_argument("--out", default="docs/experiments")
     ap.add_argument("--bugs", default="docs/BUGS.md")
     a = ap.parse_args()
@@ -79,6 +81,8 @@ def main() -> int:
     lines += ["", "## Real area (/mnt/hotswap)", "",
               f"- baseline check before the run: {'unchanged' if a.real_before == 0 else 'DIFFERS'}",
               f"- baseline check after the run: {'unchanged' if a.real_after == 0 else 'DIFFERS'}",
+              f"- real home (launchers, ~/.local/bin, hotswap folders) before / after the run: "
+              f"{'unchanged' if a.home_before == 0 else 'DIFFERS'} / {'unchanged' if a.home_after == 0 else 'DIFFERS'}",
               "- the tests never reference the real mount; this check only runs stat/ls/findmnt/df", "",
               "## Bugs", "", f"{nbugs} bug(s) logged so far in `docs/BUGS.md` (the entries for this run are listed there).", ""]
     with open(path, "w", encoding="utf-8") as fh:

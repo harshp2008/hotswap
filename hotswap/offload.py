@@ -118,6 +118,7 @@ class OffloadEngine:
                              container_id=cid, txn_id=tid, after={"dry_run": True})
             ctx.events.emit("job", op="offload", container=cid, state="dry_run", txn=tid)
             return {"container": c["name"], "dry_run": True, "txn": tid, "files": len(plan), "bytes": total, "reason": reason}
+        ctx.hooks.offboard(cid, "offload")             # phase 5b: the launcher goes first, then the lock, then the files
         ctx.inhibitor.take(f"offload {c['name']}")
         done_rels: list[str] = []
         cancelled: list[tuple] = []
@@ -321,6 +322,8 @@ class OffloadEngine:
                 lock_dir(c["path"])
         ctx.journal.finish(tid, status, summary)
         ctx.state_changed(c["id"])
+        if st == "LOCAL":                              # the offload did not happen after all: the launcher comes back
+            ctx.hooks.onboard(c["id"], "reconcile")
 
     def _finish(self, c, tid, saved, rows, done_rels, cancelled, who, reason, oplog_kind) -> dict:
         ctx = self.ctx

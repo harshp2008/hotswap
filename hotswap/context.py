@@ -11,6 +11,7 @@ from .db import Database
 from .errors import Refused
 from .events import EventBus
 from .history import DriveStore
+from .hooks import HookManager
 from .journal import Journal
 from .lock import open_handles
 from .oplog import OpLog
@@ -57,6 +58,7 @@ class Ctx:
         # (a config reload creates a new store); purge and history-restore never interleave.
         self.history_lock = threading.RLock()
         self.open_history_restores: set[str] = set()
+        self.hooks = HookManager(self)
 
     # ---- config-derived ---------------------------------------------------------------------------------------
     def set_config(self, cfg) -> None:
@@ -196,6 +198,7 @@ class Ctx:
         if detail:
             d["signals"] = {k: r[k] for k in ("last_launch", "last_active", "last_edit", "last_git", "last_touch",
                                               "last_restore_end", "registered_at")}
+            d["hooks"] = self.hooks.summary(r["id"])
             d["journal"] = [dict(t) for t in self.db.q(
                 "SELECT id,kind,who,reason,rules,planned_bytes,status,created_at,finished_at,summary FROM txns "
                 "WHERE container_id=? ORDER BY id DESC LIMIT 20", (r["id"],))]

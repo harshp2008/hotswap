@@ -124,7 +124,23 @@ class Service:
                                   "rules": "crash_recovery", "internal": True})
                 except Refused:
                     pass
+            self.hooks_reconcile(force_watch=True)              # hooks never run inside crash recovery; only after it
         return rep
+
+    def _transfer_busy(self) -> set:
+        return {j.container_id for j in self.jobs if j.container_id and j.kind in TRANSFER_KINDS
+                and j.state in ("queued", "running", "waiting_network")}
+
+    def hooks_reconcile(self, *, force_watch: bool = False) -> dict:
+        """Phase 5b: launcher exists iff the container is local and hooks are enabled; adoption offers."""
+        h = self.ctx.hooks
+        try:
+            out = h.reconcile(skip=self._transfer_busy())
+            out["watch"] = h.watch(force=force_watch)
+            return out
+        except Exception as e:                               # a hook problem never stops the daemon loop
+            self.ctx.notice("hook_failed", "info", f"hook reconciler failed: {e!r}")
+            return {"error": repr(e)}
 
     def _area_notice(self) -> None:
         st = self.ctx.area.check()
@@ -318,8 +334,14 @@ class Service:
 
     def cmd_unregister(self, args, who) -> dict:
         self._need_area()
-        self._refuse_if_queued(self.ctx.resolve(args.get("container", ""))["id"])
-        return self.catalog.unregister(args.get("container", ""), who=who, delete_from_drive=bool(args.get("delete_from_drive")))
+        c = self.ctx.resolve(args.get("container", ""))
+        self._refuse_if_queued(c["id"])
+        res = self.catalog.unregister(args.get("container", ""), who=who, delete_from_drive=bool(args.get("delete_from_drive")))
+        self.ctx.hooks.on_unregister(self.ctx.row(c["id"]))   # offboard.sh, then everything the primitives made goes
+        return res
+
+    def cmd_hook(self, args, who) -> dict:
+        return self.ctx.hooks.api(args, who)
 
     def cmd_keep(self, args, who) -> dict:
         return self.catalog.keep(args.get("container", ""), who)
@@ -642,6 +664,9 @@ class Service:
         res = self.restore_engine.run(cid, prep, who=who, reason=reason, cancel=job.cancel, oplog_kind=kind)
         if not res.get("dry_run") and not res.get("cancelled"):
             self.catalog.reconcile_pin(ctx.row(cid))
+            now_c = ctx.row(cid)
+            if now_c["state"] == "LOCAL" and not now_c["locked"] and not now_c["attention"]:
+                ctx.hooks.onboard(cid, "restore")                  # after the restore is verified and unlocked
             self.backup_state(quiet=True)
             self.enforce_quotas_soon()
         return res
@@ -756,9 +781,12 @@ class Service:
             self._last_scan = now
             rep["scan"] = self.scan_all()
         rep["process_scan"] = self.process_scan()
+        rep["hooks"] = self.hooks_reconcile()
         online = self._drive_up()
         if online:
             ctx.clear_notice("drive_unreachable")
+            if self.ctx.cfg.mode.mode == "live":
+                ctx.hooks.upload_dirty()
             rep["deletes"] = self.sync.propagate_user_deletes()
             self.sync.process_remote_deletes()
             self.recovery.recover_remote()
@@ -805,7 +833,7 @@ class Service:
             if res.problems and not res.skipped_locked:
                 bad = res.problems.get("bad_name")
                 if bad:
-                    ctx.notice("bad_names", "info", f"{c['name']}: file names that are not valid UTF-8 are not synced",
+                    ctx.notice("bad_names", "info", f"{c['name']}: file names with invalid UTF-8 or control characters are not synced",
                                container_id=c["id"], data={"names": bad[:5]})
             if not res.skipped_locked and not res.root_missing:
                 self.catalog.reconcile_pin(ctx.row(c["id"]))

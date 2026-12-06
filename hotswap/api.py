@@ -21,7 +21,7 @@ from .errors import HotswapError
 COMMANDS = ("status", "list", "tree", "register", "unregister", "keep", "unkeep", "offload", "restore", "cancel",
             "preflight", "log", "undo", "history-list", "history-restore", "rebuild",
             "touch", "resolve", "make-room", "sync", "scan", "jobs", "job", "detail", "notices", "reload", "doctor", "launch",
-            "tick")
+            "tick", "hook")
 # which `who` values a client may claim
 WHO = ("user", "app", "auto")
 
