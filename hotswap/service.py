@@ -1,0 +1,1161 @@
+"""The daemon's brain. One writer: every state change and every Drive write goes through this object.
+
+`handle(cmd, args, who)` is what the control socket calls; tests call it directly. Transfers (offload, restore,
+sync, cleaner) run as jobs on one worker, one at a time ("two cleaner runs never overlap").
+"""
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import threading
+import time
+from dataclasses import dataclass, field
+
+from .catalog import Catalog
+from .config import load_config, resolve_paths
+from .context import Ctx
+from .db import Database
+from .errors import (AreaUnmounted, AuthBroken, Cancelled, ConfigError, DiskFull, HotswapError, Offline, Refused,
+                     RemoteError, VerifyMismatch)
+from .events import CancelToken
+from .lock import window
+from .offload import OffloadEngine
+from .oplog import UNDOABLE_OPS
+from .policy import (CView, Params, cleaner_need, pinned_warning, plan_eviction, plan_quota)
+from .rebuild import Rebuilder
+from .recovery import Recovery
+from .restore import RestoreEngine
+from .scan import KEEP_MARKER, preflight, scan_container
+from .sync import SyncEngine, manifest_rel
+from .util import DAY, atomic_write, gb, human, md5_file
+
+TRANSFER_KINDS = ("offload", "restore")
+
+
+@dataclass
+class Job:
+    id: int
+    kind: str                       # offload | restore | sync | cleaner | quota
+    container_id: str | None
+    who: str
+    args: dict = field(default_factory=dict)
+    state: str = "queued"           # queued running waiting_network done failed cancelled
+    created: float = 0.0
+    started: float | None = None
+    finished: float | None = None
+    result: dict | None = None
+    error: dict | None = None
+    cancel: CancelToken = field(default_factory=CancelToken)
+    progress: dict = field(default_factory=dict)
+    wake_at: float = 0.0
+
+    def to_dict(self) -> dict:
+        return {"id": self.id, "kind": self.kind, "container": self.container_id, "who": self.who, "state": self.state,
+                "created": self.created, "started": self.started, "finished": self.finished, "result": self.result,
+                "error": self.error, "progress": self.progress}
+
+
+class Service:
+    def __init__(self, cfg, paths, remote, *, clock=None, space_fn=None, handles_fn=None, inhibitor=None,
+                 ismount_fn=None, notifier=None, db: Database | None = None, config_path: str | None = None):
+        from .util import Clock
+        self.clock = clock or Clock()
+        self.paths = paths
+        self.config_path = config_path
+        self.db = db or Database(paths.db)
+        self.ctx = Ctx(cfg, paths, self.db, self.clock, remote, space_fn=space_fn, handles_fn=handles_fn,
+                       inhibitor=inhibitor, ismount_fn=ismount_fn, notifier=notifier)
+        c = self.ctx
+        self.catalog = Catalog(c)
+        self.sync = SyncEngine(c)
+        self.offload_engine = OffloadEngine(c, self.sync)
+        self.restore_engine = RestoreEngine(c, self.sync)
+        self.recovery = Recovery(c, self.catalog)
+        self.rebuilder = Rebuilder(c, self.catalog)
+        self.jobs: list[Job] = []
+        self._job_seq = 0
+        self._jl = threading.RLock()
+        self._cv = threading.Condition(self._jl)
+        self.state = "STARTING"
+        self.recovery_report: dict = {}
+        self.clock_hold = False
+        self._last_scan = 0.0
+        self._last_cleaner = 0.0
+        self._last_daily = 0.0
+        self._area_notified = False
+        self._drive_ok_cache: tuple[float, bool] = (0.0, True)
+
+    # ---- shortcuts ---------------------------------------------------------------------------------------------------
+    @property
+    def cfg(self):
+        return self.ctx.cfg
+
+    @property
+    def events(self):
+        return self.ctx.events
+
+    def live_allowed(self) -> bool:
+        return self.db.get_meta("go_live") is not None
+
+    # ---- start ---------------------------------------------------------------------------------------------------------
+    def start(self) -> dict:
+        """Recovery pass first, then READY (or AREA_UNMOUNTED)."""
+        rep = self.recovery.run()
+        self.recovery_report = rep
+        if not rep["area_ok"]:
+            self.state = "AREA_UNMOUNTED"
+            self._area_notice()
+        else:
+            self.state = "READY"
+            for cid in rep["resume_restore"]:
+                try:
+                    self._submit("restore", cid, "auto", {"resume": True})
+                except Refused:
+                    pass
+            for item in rep["resume_evict"]:
+                try:
+                    self._submit("offload", item["container"], "auto",
+                                 {"files": item["files"], "reason": f"crash recovery: continuing txn {item['from_txn']}",
+                                  "rules": "crash_recovery", "internal": True})
+                except Refused:
+                    pass
+        return rep
+
+    def _area_notice(self) -> None:
+        st = self.ctx.area.check()
+        if not st.ok and not self._area_notified:
+            self._area_notified = True
+            self.ctx.notice("area_unmounted", "urgent", f"AREA_UNMOUNTED: {st.detail}. Nothing is scanned, synced or deleted.")
+
+    # ---- dispatch -----------------------------------------------------------------------------------------------------------
+    def handle(self, cmd: str, args: dict | None = None, who: str = "user") -> dict:
+        args = args or {}
+        fn = getattr(self, "cmd_" + cmd.replace("-", "_"), None)
+        if fn is None:
+            raise Refused(f"unknown command '{cmd}'", code="unknown_command")
+        return fn(args, who)
+
+    # ---- views for the policy -----------------------------------------------------------------------------------------------
+    def handles_index(self) -> dict:
+        """One /proc scan for the whole area, assigned to containers."""
+        ctx = self.ctx
+        try:
+            hs = ctx.handles_fn(ctx.mount)
+        except Exception:
+            hs = []
+        out: dict[str, list] = {}
+        if not hs:
+            return out
+        for c in ctx.db.q("SELECT id, path FROM containers WHERE managed=1"):
+            mine = [h for h in hs if h.target == c["path"] or h.target.startswith(c["path"] + os.sep)]
+            if mine:
+                out[c["id"]] = mine
+        return out
+
+    def views(self, exclude: set | None = None) -> list:
+        ctx = self.ctx
+        hidx = self.handles_index()
+        out = []
+        queued = {j.container_id for j in self.jobs if j.state in ("queued", "running", "waiting_network")
+                  and j.kind in TRANSFER_KINDS}
+        for r in ctx.db.q("SELECT * FROM containers WHERE managed=1"):
+            if exclude and r["id"] in exclude:
+                continue
+            col = ctx.db.one("SELECT name FROM collections WHERE id=?", (r["collection_id"],))
+            cid = r["id"]
+            rows = ctx.db.q("SELECT rel,size,type,state FROM files WHERE container_id=?", (cid,))
+            evictable = tuple((x["rel"], x["size"]) for x in rows if x["state"] == "SYNCED" and x["type"] == "file")
+            unverified = any(x["state"] in ("NEW", "DIRTY") for x in rows)
+            local = sum(x["size"] for x in rows if x["state"] in ("NEW", "DIRTY", "SYNCED", "EVICTING")) + r["disp_bytes"]
+            h = hidx.get(cid, [])
+            out.append(CView(
+                id=cid, name=r["name"], collection=col["name"] if col else "_containers", state=ctx.effective_state(r),
+                idle_days=ctx.idle_days(r), evictable=evictable, active=ctx.is_active(r, handles=h) or bool(h),
+                in_use=bool(h), pinned=bool(r["pinned"]), unverified=unverified,
+                busy=cid in ctx.busy or cid in queued, disposable_bytes=r["disp_bytes"], local_bytes=local,
+                min_idle_days=r["idle_override_days"]))
+        return out
+
+    def params(self) -> Params:
+        e = self.cfg.eviction
+        return Params(idle_days=e.idle_days, max_txn_bytes=gb(e.max_txn_gb),
+                      quotas={k: gb(v) for k, v in self.cfg.quotas.items()})
+
+    # =====================================================================================================================
+    #  commands
+    # =====================================================================================================================
+    def cmd_status(self, args, who) -> dict:
+        ctx = self.ctx
+        size, free = ctx.space()
+        reserved = ctx.journal.reserved_bytes()
+        st = ctx.area.check()
+        views = self.views()
+        counts: dict[str, int] = {}
+        for v in views:
+            counts[v.state] = counts.get(v.state, 0) + 1
+        pinned_b = sum(v.local_bytes for v in views if v.pinned)
+        cols = []
+        for c in ctx.db.q("SELECT * FROM collections WHERE active=1 ORDER BY name"):
+            lb = sum(v.local_bytes for v in views if v.collection == c["name"])
+            _cands, loose = ([], [])
+            from .scan import discover_children
+            cands, loose = discover_children(c["path"], c["mode"]) if os.path.isdir(c["path"]) else ([], [])
+            q = self.cfg.quotas.get(c["name"])
+            cols.append({"name": c["name"], "path": c["path"], "mode": c["mode"], "local_bytes": lb,
+                         "quota_bytes": gb(q) if q else None, "over_quota": bool(q and lb > gb(q)),
+                         "loose_files": [os.path.basename(x) for x in loose]})
+        warnings = []
+        if abs(size - gb(self.cfg.area.size_gb)) > 0.1 * gb(self.cfg.area.size_gb):
+            warnings.append({"kind": "size_mismatch", "message": f"config size_gb = {self.cfg.area.size_gb:g} but the "
+                             f"filesystem is {human(size)} (only a sanity check; the real size is used)"})
+        pw = pinned_warning(views, size, self.cfg.keep.pinned_warn_pct)
+        if pw:
+            warnings.append({"kind": pw.kind, "message": pw.message})
+        for c in cols:
+            if c["loose_files"]:
+                warnings.append({"kind": "loose_files", "message": f"{c['name']}: {len(c['loose_files'])} loose file(s) ignored "
+                                 f"({', '.join(c['loose_files'][:3])})"})
+        if self.clock_hold:
+            warnings.append({"kind": "clock_hold", "message": "the system clock moved backwards: the cleaner is paused"})
+        notices = [dict(n) for n in ctx.db.q("SELECT id,ts,kind,severity,message,container_id FROM notices WHERE delivered=0 ORDER BY id")]
+        return {
+            "daemon_state": self.state, "mode": self.cfg.mode.mode, "dry_run": ctx.dry_run,
+            "show_dry_run_banner": self.cfg.gui.show_dry_run_banner,
+            "area": {**st.to_dict(), "mount": ctx.mount, "size_bytes": size, "free_bytes": free, "reserved_bytes": reserved,
+                     "effective_free_bytes": free - reserved, "used_bytes": size - free,
+                     "low_bytes": gb(self.cfg.eviction.low_free_gb), "target_bytes": gb(self.cfg.eviction.target_free_gb)},
+            "pinned": {"bytes": pinned_b, "pct": round(pinned_b * 100.0 / size, 2) if size else 0.0,
+                       "warn_pct": self.cfg.keep.pinned_warn_pct},
+            "collections": cols, "containers": counts, "jobs": [j.to_dict() for j in self.jobs
+                                                                if j.state in ("queued", "running", "waiting_network")],
+            "notices": notices, "warnings": warnings, "clock_hold": self.clock_hold,
+            "history": {"enabled": self.cfg.history.enabled}, "recovery": {k: v for k, v in self.recovery_report.items()
+                                                                           if k in ("evict_done", "evict_cancelled", "evict_dirty", "area_ok")},
+        }
+
+    def cmd_list(self, args, who) -> dict:
+        ctx = self.ctx
+        out = []
+        for r in ctx.db.q("SELECT * FROM containers WHERE managed=1 ORDER BY collection_id, name"):
+            d = ctx.container_dict(r)
+            if args.get("collection") and d["collection"] != args["collection"]:
+                continue
+            if args.get("state") and d["state"] != args["state"].upper():
+                continue
+            out.append(d)
+        if args.get("include_unmanaged"):
+            for r in ctx.db.q("SELECT * FROM containers WHERE managed=0"):
+                out.append(ctx.container_dict(r))
+        return {"containers": out}
+
+    def cmd_detail(self, args, who) -> dict:
+        return {"container": self.ctx.container_dict(self.ctx.resolve(args.get("container", "")), detail=True)}
+
+    def cmd_tree(self, args, who) -> dict:
+        """No container: collections -> containers. With a container: the immediate children of `prefix`, from the
+        database/manifest (works while the container is locked)."""
+        ctx = self.ctx
+        if not args.get("container"):
+            cols = []
+            for c in ctx.db.q("SELECT * FROM collections WHERE active=1 ORDER BY name"):
+                cs = [ctx.container_dict(r) for r in ctx.db.q("SELECT * FROM containers WHERE collection_id=? AND managed=1 ORDER BY name", (c["id"],))]
+                cols.append({"name": c["name"], "path": c["path"], "mode": c["mode"], "containers": cs})
+            return {"collections": cols}
+        c = ctx.resolve(args["container"])
+        prefix = (args.get("prefix") or "").strip("/")
+        limit = int(args.get("limit", 500))
+        offset = int(args.get("offset", 0))
+        pat = (prefix + "/") if prefix else ""
+        rows = ctx.db.q("SELECT rel,type,size,state FROM files WHERE container_id=? AND rel LIKE ? ESCAPE '\\' ORDER BY rel",
+                        (c["id"], pat.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"))
+        kids: dict[str, dict] = {}
+        for r in rows:
+            rest = r["rel"][len(pat):]
+            head, sep, _tail = rest.partition("/")
+            e = kids.setdefault(head, {"name": head, "dir": bool(sep), "size": 0, "files": 0, "states": {}})
+            e["size"] += r["size"]
+            e["files"] += 1
+            e["states"][r["state"]] = e["states"].get(r["state"], 0) + 1
+            if not sep:
+                e["type"] = r["type"]
+        items = sorted(kids.values(), key=lambda e: (not e["dir"], e["name"]))
+        return {"container": c["name"], "state": ctx.effective_state(c), "locked": bool(c["locked"]), "prefix": prefix,
+                "total": len(items), "entries": items[offset:offset + limit]}
+
+    def cmd_preflight(self, args, who) -> dict:
+        kind = args.get("kind", "container")
+        pf = self.catalog.preflight(args["path"], kind, args.get("mode", "dir"))
+        return pf.to_dict()
+
+    def cmd_register(self, args, who) -> dict:
+        self._need_area()
+        path = args.get("path")
+        if not path:
+            raise Refused("path is required", code="bad_request")
+        if args.get("kind") == "collection" or args.get("collection"):
+            return self.catalog.register_collection(path, mode=args.get("mode", "dir"), who=who)
+        return self.catalog.register_container(path, who=who, mode=args.get("mode", "dir"))
+
+    def cmd_unregister(self, args, who) -> dict:
+        self._need_area()
+        return self.catalog.unregister(args.get("container", ""), who=who, delete_from_drive=bool(args.get("delete_from_drive")))
+
+    def cmd_keep(self, args, who) -> dict:
+        return self.catalog.keep(args.get("container", ""), who)
+
+    def cmd_unkeep(self, args, who) -> dict:
+        return self.catalog.unkeep(args.get("container", ""), who)
+
+    def cmd_touch(self, args, who) -> dict:
+        return self.catalog.touch(args.get("container", ""), who)
+
+    def cmd_launch(self, args, who) -> dict:
+        c = self.ctx.resolve(args.get("container", ""))
+        self.db.update("containers", "id", c["id"], last_launch=self.clock.now())
+        return {"container": c["name"]}
+
+    def _need_area(self) -> None:
+        if not self.ctx.area.check().ok:
+            self.state = "AREA_UNMOUNTED"
+            raise AreaUnmounted("the area is not mounted/identified (AREA_UNMOUNTED); nothing is done")
+
+    # ---- offload ---------------------------------------------------------------------------------------------------------
+    def cmd_offload(self, args, who) -> dict:
+        ctx = self.ctx
+        self._need_area()
+        c = ctx.resolve(args.get("container", ""))
+        force = bool(args.get("force") or args.get("confirm_idle"))
+        if c["pinned"]:
+            raise Refused(f"{c['name']} is pinned (keep local): unpin it first", code="pinned")
+        if c["attention"]:
+            raise Refused(f"{c['name']} needs attention ({c['attention']})", code="attention")
+        if c["state"] == "OFFLOADED":
+            raise Refused(f"{c['name']} is already offloaded", code="already_offloaded")
+        if c["state"] == "RESTORING":
+            raise Refused(f"{c['name']} is being restored", code="bad_state")
+        self._dup_check(c["id"])
+        hidx = self.handles_index()
+        if c["id"] in hidx or ctx.is_active(c, handles=hidx.get(c["id"], [])):
+            raise Refused(f"{c['name']} is active (open files, recent changes or a running transfer)", code="active",
+                          data={"handles": [h.__dict__ for h in hidx.get(c["id"], [])[:5]]})
+        counts = ctx.journal.file_counts(c["id"])
+        idle = ctx.idle_days(c)
+        floor = max(self.cfg.eviction.idle_days, c["idle_override_days"] or 0)
+        if idle < floor and not force:
+            raise Refused(f"{c['name']} was used {idle:.1f} days ago, below the {floor:g}-day idle threshold; "
+                          "confirm to offload anyway", code="confirm_required",
+                          data={"idle_days": idle, "threshold": floor, "unsynced": counts.get("NEW", 0) + counts.get("DIRTY", 0)})
+        size = int(self.db.scalar("SELECT COALESCE(SUM(size),0) FROM files WHERE container_id=? AND state IN "
+                                  "('SYNCED','NEW','DIRTY')", (c["id"],), 0))
+        if size > gb(self.cfg.eviction.max_txn_gb) and not args.get("confirm_large"):
+            raise Refused(f"{human(size)} is more than max_txn_gb = {self.cfg.eviction.max_txn_gb:g}; confirm to offload it "
+                          "in one go", code="needs_confirmation", data={"bytes": size})
+        if not ctx.store.reachable():
+            raise Offline("Drive is unreachable: an offload cannot be verified, so it is refused")
+        job = self._submit("offload", c["id"], who, {"manual": True, "idle_days": idle, "force": force,
+                                                     "undo_of": args.get("_undo_of")})
+        return self._job_reply(job, args)
+
+    def _dup_check(self, cid: str) -> None:
+        for j in self.jobs:
+            if j.container_id == cid and j.kind in TRANSFER_KINDS and j.state in ("queued", "running", "waiting_network"):
+                raise Refused("already queued", code="already_queued", data={"job": j.id})
+
+    # ---- restore -----------------------------------------------------------------------------------------------------------
+    def cmd_restore(self, args, who) -> dict:
+        ctx = self.ctx
+        self._need_area()
+        c = ctx.resolve(args.get("container", ""))
+        if c["attention"] and c["attention"] not in ("mass_delete", "root_missing", "lost_files"):
+            raise Refused(f"{c['name']} needs attention ({c['attention']}): see details", code="attention")
+        self._dup_check(c["id"])
+        counts = ctx.journal.file_counts(c["id"])
+        missing = sum(counts.get(s, 0) for s in ("EVICTED", "RESTORING"))
+        if missing == 0 and c["state"] == "LOCAL" and not c["locked"]:
+            return {"noop": True, "state": ctx.effective_state(c), "message": f"{c['name']} is already local"}
+        online = ctx.store.reachable()
+        if not online:
+            if args.get("queue_if_offline"):
+                job = self._submit("restore", c["id"], who, {"queued_offline": True, "undo_of": args.get("_undo_of")})
+                job.state = "waiting_network"
+                self.events.emit("job", op="restore", container=c["id"], state="waiting_network", job=job.id)
+                return {"job": job.id, "state": job.state, "message": "waiting for the network"}
+            raise Offline("Drive is unreachable (checked for 10 s): the restore cannot start")
+        prep = self.restore_engine.prepare(c["id"])
+        self._check_space(c, prep)
+        job = self._submit("restore", c["id"], who, {"undo_of": args.get("_undo_of")})
+        return self._job_reply(job, args, extra={"needed_bytes": prep.needed_bytes, "files": len(prep.download)})
+
+    def _room_numbers(self, c, need_bytes: int) -> dict:
+        ctx = self.ctx
+        _size, _free = ctx.space()
+        free = ctx.free_bytes()
+        margin = gb(self.cfg.restore.reserve_extra_gb)
+        short = max(0, need_bytes + margin - free)
+        plan = plan_eviction(self.views(exclude={c["id"]}), short, self.params()) if short else None
+        return {"needed_bytes": need_bytes, "free_bytes": free, "margin_bytes": margin, "shortfall_bytes": short,
+                "could_free_bytes": plan.freed_bytes if plan else 0, "plan": plan}
+
+    def _check_space(self, c, prep) -> None:
+        n = self._room_numbers(c, prep.needed_bytes)
+        if n["shortfall_bytes"] > 0 and n["could_free_bytes"] < n["shortfall_bytes"]:
+            plan = n.pop("plan")
+            cand = [{"id": a.container_id, "bytes": a.bytes} for a in plan.actions] if plan else []
+            self.ctx.notice("restore_refused", "urgent", f"{c['name']} needs {human(prep.needed_bytes)} but only "
+                            f"{human(n['free_bytes'])} is free and the rules can free {human(n['could_free_bytes'])}",
+                            container_id=c["id"], data={**n, "candidates": cand,
+                                                        "notices": [x.message for x in plan.notices] if plan else []})
+            raise Refused(f"area full: {c['name']} needs {human(prep.needed_bytes)} (+{human(n['margin_bytes'])} margin), "
+                          f"{human(n['free_bytes'])} is free, the eviction rules could free {human(n['could_free_bytes'])}",
+                          code="area_full", data={**n, "candidates": cand})
+
+    # ---- cancel / jobs --------------------------------------------------------------------------------------------------------
+    def cmd_cancel(self, args, who) -> dict:
+        with self._jl:
+            targets = [j for j in self.jobs if j.state in ("queued", "running", "waiting_network") and
+                       ((args.get("job") is not None and j.id == int(args["job"])) or
+                        (args.get("container") and j.container_id == self.ctx.resolve(args["container"])["id"]))]
+            if not targets:
+                raise Refused("nothing to cancel", code="not_found")
+            out = []
+            for j in targets:
+                if j.state == "running":
+                    j.cancel.cancel()          # a restore stops after the current file, an offload at a batch boundary
+                    out.append({"job": j.id, "state": "cancelling"})
+                else:
+                    j.state = "cancelled"
+                    j.finished = self.clock.now()
+                    self.events.emit("job", op=j.kind, container=j.container_id, state="cancelled", job=j.id)
+                    out.append({"job": j.id, "state": "cancelled"})
+            self._cv.notify_all()
+        return {"cancelled": out}
+
+    def cmd_jobs(self, args, who) -> dict:
+        return {"jobs": [j.to_dict() for j in self.jobs[-int(args.get("limit", 50)):]]}
+
+    def cmd_job(self, args, who) -> dict:
+        j = self._job(int(args["job"]))
+        if args.get("wait"):
+            self.wait_job(j.id, float(args["wait"]))
+        return {"job": j.to_dict()}
+
+    def _job(self, jid: int) -> Job:
+        for j in self.jobs:
+            if j.id == jid:
+                return j
+        raise Refused(f"no job {jid}", code="not_found")
+
+    def _job_reply(self, job: Job, args, extra=None) -> dict:
+        if args.get("wait"):
+            self.wait_job(job.id, float(args["wait"]))
+        return {"job": job.id, "state": job.state, "result": job.result, **(extra or {}),
+                **({"error": job.error} if job.error else {})}
+
+    def wait_job(self, jid: int, timeout: float) -> Job:
+        """Block until the job finished. When no worker thread is running this drives the queue itself."""
+        j = self._job(jid)
+        end = time.time() + timeout
+        while j.state in ("queued", "running", "waiting_network") and time.time() < end:
+            if not getattr(self, "_worker_alive", False):
+                self.run_jobs(max_jobs=1)
+                if j.state in ("queued", "waiting_network"):
+                    break
+            else:
+                with self._cv:
+                    self._cv.wait(0.05)
+        return j
+
+    # ---- the job queue ------------------------------------------------------------------------------------------------------
+    def _submit(self, kind: str, cid: str | None, who: str, args: dict | None = None) -> Job:
+        with self._jl:
+            if cid and kind in TRANSFER_KINDS:
+                self._dup_check(cid)
+            if kind in ("cleaner", "quota") and any(j.kind == kind and j.state in ("queued", "running") for j in self.jobs):
+                raise Refused("a cleaner run is already queued or running", code="already_queued")
+            if kind == "sync" and any(j.kind == "sync" and j.container_id == cid and j.state in ("queued", "running") for j in self.jobs):
+                raise Refused("already queued", code="already_queued")
+            self._job_seq += 1
+            j = Job(self._job_seq, kind, cid, who, args or {}, created=self.clock.now())
+            self.jobs.append(j)
+            del self.jobs[:-500]
+            self._cv.notify_all()
+        self.events.emit("job", op=kind, container=cid, state="queued", job=j.id)
+        return j
+
+    def run_jobs(self, max_jobs: int = 1000) -> int:
+        """Run queued jobs one at a time on the calling thread. Returns how many ran."""
+        ran = 0
+        while ran < max_jobs:
+            job = self._next_job()
+            if job is None:
+                break
+            self._execute(job)
+            ran += 1
+        return ran
+
+    def _next_job(self) -> Job | None:
+        with self._jl:
+            for j in self.jobs:
+                if j.state == "queued":
+                    j.state = "running"
+                    j.started = self.clock.now()
+                    return j
+                if j.state == "waiting_network" and self.clock.now() >= j.wake_at:
+                    j.wake_at = self.clock.now() + 30
+                    if self.ctx.store.reachable():
+                        j.state = "running"
+                        j.started = self.clock.now()
+                        return j
+        return None
+
+    def serve_jobs(self, stop: threading.Event, tick_every: float = 5.0) -> None:
+        """Worker thread body."""
+        self._worker_alive = True
+        try:
+            last = 0.0
+            while not stop.is_set():
+                if self.run_jobs(max_jobs=1) == 0:
+                    if time.time() - last >= tick_every:
+                        last = time.time()
+                        try:
+                            self.tick()
+                        except Exception as e:                      # a bug must never kill the worker
+                            self.ctx.notice("internal_error", "urgent", f"tick failed: {e!r}")
+                    with self._cv:
+                        self._cv.wait(0.5)
+        finally:
+            self._worker_alive = False
+
+    def _execute(self, job: Job) -> None:
+        ctx = self.ctx
+        self.events.emit("job", op=job.kind, container=job.container_id, state="running", job=job.id)
+        try:
+            if job.kind == "offload":
+                job.result = self._job_offload(job)
+            elif job.kind == "restore":
+                job.result = self._job_restore(job)
+            elif job.kind == "sync":
+                job.result = self.sync.sync_container(job.container_id, force=job.args.get("force", False)).to_dict()
+            elif job.kind in ("cleaner", "quota"):
+                job.result = self._job_cleaner(job)
+            job.state = "cancelled" if (job.result or {}).get("cancelled") else "done"
+        except Offline as e:
+            if job.kind == "restore":                                 # D10: finished files stay, resume when the net is back
+                job.state = "waiting_network"
+                job.wake_at = self.clock.now() + 30
+                job.error = e.to_dict()
+                ctx.notice("restore_waiting", "info", f"restore waits for the network: {e.message}",
+                           container_id=job.container_id)
+                self.events.emit("job", op=job.kind, container=job.container_id, state="waiting_network", job=job.id)
+                with self._cv:
+                    self._cv.notify_all()
+                return
+            job.state, job.error = "failed", e.to_dict()
+        except HotswapError as e:
+            job.state, job.error = "failed", e.to_dict()
+        except Exception as e:                                        # unexpected: report, do not die
+            job.state, job.error = "failed", {"code": "internal_error", "message": repr(e), "data": {}}
+            ctx.notice("internal_error", "urgent", f"job {job.id} ({job.kind}) failed: {e!r}", container_id=job.container_id)
+        job.finished = self.clock.now()
+        if job.args.get("undo_of") and job.state == "done":
+            self._link_undo(job)
+        self.events.emit("job", op=job.kind, container=job.container_id, state=job.state, job=job.id,
+                         error=job.error)
+        with self._cv:
+            self._cv.notify_all()
+
+    # ---- job bodies --------------------------------------------------------------------------------------------------------------
+    def _job_offload(self, job: Job) -> dict:
+        ctx = self.ctx
+        cid = job.container_id
+        c = ctx.row(cid)
+        a = job.args
+        who = job.who if job.who in ("user", "app", "auto") else "user"
+        kind = "undo" if a.get("undo_of") else ("auto_offload" if who == "auto" else "offload")
+        if a.get("manual") or a.get("files") is None:
+            unsynced = ctx.journal.file_counts(cid)
+            if unsynced.get("NEW", 0) or unsynced.get("DIRTY", 0):     # the same transaction as auto offload: sync first
+                self.sync.sync_container(cid, force=True)
+                unsynced = ctx.journal.file_counts(cid)
+                if unsynced.get("NEW", 0) or unsynced.get("DIRTY", 0):
+                    raise Refused("some files could not be uploaded and verified; nothing was offloaded", code="unsynced",
+                                  data={"files": unsynced})
+            c = ctx.row(cid)
+            if c["generation"] > c["manifest_gen"]:
+                self.sync.write_manifest(c)
+        reason = a.get("reason") or (f"manual offload by {who}: idle {a.get('idle_days', 0):.1f} days"
+                                     f"{' (forced below the idle threshold)' if a.get('force') else ''}")
+        rules = a.get("rules") or ("manual" + ("+force" if a.get("force") else ""))
+        res = self.offload_engine.offload(cid, a.get("files"), who=who, reason=reason, rules=rules,
+                                          cancel=job.cancel, oplog_kind=kind)
+        if not res.get("dry_run"):
+            self.backup_state(quiet=True)
+        return res
+
+    def _job_restore(self, job: Job) -> dict:
+        ctx = self.ctx
+        cid = job.container_id
+        c = ctx.row(cid)
+        who = job.who if job.who in ("user", "app", "auto") else "user"
+        prep = self.restore_engine.prepare(cid, include_user_deleted=bool(job.args.get("include_user_deleted")))
+        n = self._room_numbers(c, prep.needed_bytes)
+        if n["shortfall_bytes"] > 0:
+            plan = n["plan"]
+            if plan is None or n["could_free_bytes"] < n["shortfall_bytes"]:
+                raise Refused("area full: not enough room and nothing eligible to offload", code="area_full",
+                              data={k: v for k, v in n.items() if k != "plan"})
+            self._execute_plan(plan, who="auto", reason=f"restore of {c['name']} needs {human(prep.needed_bytes)}, "
+                               f"{human(n['free_bytes'])} free", cancel=job.cancel)
+            if ctx.free_bytes() < prep.needed_bytes:
+                raise Refused("area full: making room did not free enough", code="area_full")
+        kind = "undo" if job.args.get("undo_of") else "restore"
+        reason = job.args.get("reason") or ("resumed after interruption" if job.args.get("resume") else f"requested by {who}")
+        res = self.restore_engine.run(cid, prep, who=who, reason=reason, cancel=job.cancel, oplog_kind=kind)
+        if not res.get("dry_run") and not res.get("cancelled"):
+            self.catalog.reconcile_pin(ctx.row(cid))
+            self.backup_state(quiet=True)
+            self.enforce_quotas_soon()
+        return res
+
+    def _job_cleaner(self, job: Job) -> dict:
+        ctx = self.ctx
+        if job.kind == "quota":
+            plan = plan_quota(self.views(), self.params())
+            reason = "collection quota exceeded"
+        else:
+            need = job.args["need"]
+            plan = plan_eviction(self.views(), need, self.params())
+            reason = job.args.get("reason", f"free space low, need {human(need)}")
+        for n in plan.notices:
+            ctx.notice(n.kind, "urgent", n.message, data=n.data)
+        return self._execute_plan(plan, who="auto", reason=reason, cancel=job.cancel,
+                                  kind="quota_offload" if job.kind == "quota" else "auto_offload")
+
+    def _execute_plan(self, plan, *, who: str, reason: str, cancel, kind: str = "auto_offload") -> dict:
+        """Carry out (or, in dry-run, log) a policy plan. Each container = its own transaction."""
+        ctx = self.ctx
+        done = []
+        for a in plan.actions:
+            if cancel.cancelled:
+                break
+            c = ctx.row(a.container_id)
+            if a.kind == "disposable":
+                done.append(self._delete_disposables(c, reason))
+                continue
+            files = [r for r, _s in a.files]
+            if a.complete:
+                files += [r["rel"] for r in ctx.file_rows(c["id"], ("SYNCED",)) if r["type"] == "symlink"]
+            rules = f"{a.rule}: " + {"rule2": "container already PARTIAL, largest files first",
+                                      "rule3": "most evictable bytes among containers idle >= idle_days"}.get(a.rule, a.rule)
+            try:
+                r = self.offload_engine.offload(c["id"], files, who=who, reason=reason, rules=rules, cancel=cancel,
+                                                oplog_kind=kind)
+            except (Refused, VerifyMismatch) as e:
+                done.append({"container": c["name"], "skipped": e.message})
+                continue
+            done.append(r)
+        return {"actions": done, "notices": [n.kind for n in plan.notices], "freed_bytes": plan.freed_bytes,
+                "shortfall_bytes": plan.shortfall_bytes}
+
+    def _delete_disposables(self, c, reason: str) -> dict:
+        ctx = self.ctx
+        disp = json.loads(c["disp_json"] or "[]")
+        if ctx.dry_run:
+            ctx.oplog.record("auto", "auto_offload", f"dry-run: would delete disposable folders of {c['name']}: "
+                             f"{', '.join(d[0] for d in disp)} ({reason})", container_id=c["id"], after={"dry_run": True})
+            return {"container": c["name"], "dry_run": True, "disposables": [d[0] for d in disp]}
+        hs = ctx.handles_fn(c["path"])
+        if hs:
+            return {"container": c["name"], "skipped": "in use"}
+        import shutil
+        root = os.path.realpath(c["path"])
+        freed = 0
+        with window(c["path"]):
+            for rel, b in disp:
+                p = os.path.join(root, rel)
+                if os.path.islink(p) or not os.path.realpath(p).startswith(root + os.sep) or not os.path.isdir(p):
+                    continue
+                shutil.rmtree(p, ignore_errors=True)
+                freed += b
+        ctx.db.update("containers", "id", c["id"], disp_bytes=0, disp_json="[]")
+        ctx.oplog.record("auto", "auto_offload", f"{c['name']}: deleted disposable folders ({freed} bytes): {reason}; "
+                         "a rebuild brings them back", container_id=c["id"])
+        return {"container": c["name"], "disposables_freed": freed}
+
+    def cmd_make_room(self, args, who) -> dict:
+        self._need_area()
+        need = int(args.get("bytes") or gb(float(args["gb"])))
+        free = self.ctx.free_bytes()
+        job = self._submit("cleaner", None, who, {"need": max(0, need - free) if args.get("absolute", True) else need,
+                                                  "reason": f"make-room {human(need)} requested (free {human(free)})"})
+        return self._job_reply(job, args)
+
+    # ---- the tick -----------------------------------------------------------------------------------------------------------------------
+    def _clock_check(self) -> None:
+        ctx = self.ctx
+        now = self.clock.now()
+        last = float(ctx.db.get_meta("clock_last", "0"))
+        if now < last - 120:
+            if not self.clock_hold:
+                ctx.notice("clock_backwards", "urgent", "the system clock moved backwards: the cleaner is paused until it "
+                           "has run once with a sane clock")
+            self.clock_hold = True
+            ctx.db.set_meta("clock_last", now)             # new reference: the NEXT sane tick lifts the hold
+            return
+        if self.clock_hold:
+            self.clock_hold = False
+            ctx.clear_notice("clock_backwards")
+        elif last and now - last > 2 * DAY:
+            ctx.oplog.record("auto", "touch", f"clock moved forward by {(now - last) / DAY:.1f} days (suspend or clock set)")
+        ctx.db.set_meta("clock_last", now)
+
+    def tick(self, *, force_scan: bool = False) -> dict:
+        """One pass of the loop: scan, sync jobs, user-delete grace, cleaner check, daily chores."""
+        ctx = self.ctx
+        rep: dict = {}
+        self._clock_check()
+        st = ctx.area.check()
+        if not st.ok:
+            self.state = "AREA_UNMOUNTED"
+            self._area_notice()
+            return {"area": st.to_dict()}
+        self.state = "READY"
+        self._area_notified = False
+        ctx.clear_notice("area_unmounted")
+        now = self.clock.now()
+        if force_scan or now - self._last_scan >= self.cfg.activity.scan_interval_min * 60:
+            self._last_scan = now
+            rep["scan"] = self.scan_all()
+        rep["process_scan"] = self.process_scan()
+        online = self._drive_up()
+        if online:
+            ctx.clear_notice("drive_unreachable")
+            rep["deletes"] = self.sync.propagate_user_deletes()
+            self.sync.process_remote_deletes()
+            self.recovery.recover_remote()
+            for c in ctx.db.q("SELECT * FROM containers WHERE managed=1 AND state='LOCAL' AND attention IS NULL"):
+                if ctx.db.scalar("SELECT COUNT(*) FROM files WHERE container_id=? AND state IN ('NEW','DIRTY')", (c["id"],), 0) \
+                        or c["generation"] > c["manifest_gen"]:
+                    try:
+                        self._submit("sync", c["id"], "auto")
+                    except Refused:
+                        pass
+        else:
+            ctx.notice("drive_unreachable", "info", "Drive is unreachable: uploads queue, the cleaner is disabled")
+        if now - self._last_cleaner >= 60 or force_scan:
+            self._last_cleaner = now
+            rep["cleaner"] = self.cleaner_check(online)
+        if now - self._last_daily >= DAY or not self._last_daily:
+            self._last_daily = now
+            rep["daily"] = self.daily()
+        return rep
+
+    def _drive_up(self) -> bool:
+        try:
+            return self.ctx.store.reachable()
+        except Exception:
+            return False
+
+    def scan_all(self) -> dict:
+        ctx = self.ctx
+        out = {"containers": 0, "new_containers": [], "blocked": [], "moves": []}
+        out["moves"] = self.catalog.detect_moves()
+        for col in ctx.db.q("SELECT * FROM collections WHERE active=1"):
+            r = self.catalog.scan_collection(col)
+            out["new_containers"] += r["created"]
+            out["blocked"] += r["blocked"]
+        for c in ctx.db.q("SELECT * FROM containers WHERE managed=1"):
+            try:
+                res = scan_container(ctx.db, ctx.journal, ctx.cfg, ctx.clock, c)
+            except OSError:
+                continue
+            out["containers"] += 1
+            if res.mass_delete:
+                ctx.notice("mass_delete", "urgent", f"{c['name']}: a large share of its files vanished at once; nothing was "
+                           "propagated to Drive. Restore from Drive or confirm the deletion (resolve).", container_id=c["id"])
+            if res.problems and not res.skipped_locked:
+                bad = res.problems.get("bad_name")
+                if bad:
+                    ctx.notice("bad_names", "info", f"{c['name']}: file names that are not valid UTF-8 are not synced",
+                               container_id=c["id"], data={"names": bad[:5]})
+            if not res.skipped_locked and not res.root_missing:
+                self.catalog.reconcile_pin(ctx.row(c["id"]))
+        self.recovery.reconcile_locks()
+        for r in ctx.db.q("SELECT id FROM containers WHERE managed=1"):
+            ctx.journal.recompute_container_state(r["id"])
+        return out
+
+    def process_scan(self) -> int:
+        ctx = self.ctx
+        hidx = self.handles_index()
+        now = self.clock.now()
+        for cid in hidx:
+            ctx.db.update("containers", "id", cid, last_active=now)
+        return len(hidx)
+
+    def cleaner_check(self, online: bool) -> dict:
+        ctx = self.ctx
+        if self.clock_hold:
+            return {"skipped": "clock_hold"}
+        if not online:
+            return {"skipped": "offline"}
+        _size, _free = ctx.space()
+        free = ctx.free_bytes()
+        need = cleaner_need(free, gb(self.cfg.eviction.low_free_gb), gb(self.cfg.eviction.target_free_gb))
+        out = {"free": free, "need": need}
+        if need > 0:
+            try:
+                j = self._submit("cleaner", None, "auto", {"need": need, "reason": f"free space {human(free)} below "
+                                 f"low_free_gb {self.cfg.eviction.low_free_gb:g} GB, need {human(need)}"})
+                out["job"] = j.id
+            except Refused:
+                out["skipped"] = "already_queued"
+        elif self.cfg.quotas:
+            qp = plan_quota(self.views(), self.params())
+            if qp.actions or qp.notices:
+                try:
+                    j = self._submit("quota", None, "auto", {})
+                    out["quota_job"] = j.id
+                except Refused:
+                    pass
+        pw = pinned_warning(self.views(), ctx.space()[0], self.cfg.keep.pinned_warn_pct)
+        if pw:
+            ctx.notice("pinned_warn", "info", pw.message, data=pw.data)
+        return out
+
+    def enforce_quotas_soon(self) -> None:
+        if self.cfg.quotas:
+            try:
+                self._submit("quota", None, "auto", {})
+            except Refused:
+                pass
+
+    def daily(self) -> dict:
+        ctx = self.ctx
+        out = {"oplog_pruned": ctx.oplog.prune(self.cfg.log.log_keep_days)}
+        if ctx.store.reachable():
+            out["history"] = ctx.store.purge(dry_run=ctx.dry_run)
+            if out["history"].get("warn"):
+                ctx.notice("history_usage", "info", "Drive history usage is above 80% of max_gb and auto_purge is "
+                           f"{'off' if not self.cfg.history.auto_purge else 'unable to free more (newest versions are kept)'}")
+            self.backup_state(quiet=True)
+        return out
+
+    def backup_state(self, quiet: bool = False) -> bool:
+        """Copy the state DB to Drive (`<area-id>/_state/state.db`); the old copy goes to history like any overwrite."""
+        ctx = self.ctx
+        if ctx.dry_run or not ctx.area_id:
+            return False
+        tmp = os.path.join(self.paths.state_dir, "state-backup.db")
+        try:
+            os.makedirs(self.paths.state_dir, exist_ok=True)
+            if os.path.exists(tmp):
+                os.unlink(tmp)
+            dst = sqlite3.connect(tmp)
+            with ctx.db.lock:
+                ctx.db.conn.backup(dst)
+            dst.close()
+            md5 = md5_file(tmp)
+            ctx.store.put_file(tmp, "_state/state.db", md5=md5, size=os.path.getsize(tmp))
+            return True
+        except (RemoteError, Offline, OSError):
+            return False
+        finally:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+    # ---- sync commands ----------------------------------------------------------------------------------------------------------------
+    def cmd_sync(self, args, who) -> dict:
+        """Sync one container (or all with pending changes) now, ignoring the settle period."""
+        ctx = self.ctx
+        self._need_area()
+        ids = [ctx.resolve(args["container"])["id"]] if args.get("container") else \
+            [r["id"] for r in ctx.db.q("SELECT id FROM containers WHERE managed=1 AND state='LOCAL'")]
+        scan = args.get("scan", True)
+        out = {}
+        for cid in ids:
+            if scan:
+                scan_container(ctx.db, ctx.journal, ctx.cfg, ctx.clock, ctx.row(cid))
+            out[ctx.row(cid)["name"]] = self.sync.sync_container(cid, force=bool(args.get("force", True))).to_dict()
+        return {"synced": out}
+
+    def cmd_scan(self, args, who) -> dict:
+        self._need_area()
+        return self.scan_all()
+
+    def cmd_tick(self, args, who) -> dict:
+        return self.tick(force_scan=bool(args.get("force")))
+
+    # ---- log, undo -----------------------------------------------------------------------------------------------------------------------
+    def cmd_log(self, args, who) -> dict:
+        ctx = self.ctx
+        since = args.get("since")
+        if isinstance(since, str):
+            since = self.clock.now() - _parse_age(since)
+        cid = ctx.resolve(args["container"], managed=False)["id"] if args.get("container") else None
+        entries = ctx.oplog.list(since=since, container_id=cid, kind=args.get("kind"), who=args.get("who"),
+                                 limit=int(args.get("limit", 200)))
+        out = {"entries": entries}
+        if args.get("txns"):
+            out["txns"] = [dict(t) for t in ctx.db.q("SELECT * FROM txns ORDER BY id DESC LIMIT ?", (int(args.get("limit", 200)),))]
+        return out
+
+    def cmd_undo(self, args, who) -> dict:
+        ctx = self.ctx
+        e = ctx.oplog.get(int(args["id"]))
+        if e is None:
+            raise Refused("no such log entry", code="not_found")
+        if e["undone_by"] is not None:
+            raise Refused(f"entry {e['id']} was already undone by entry {e['undone_by']}", code="already_undone")
+        if not e["undo_json"]:
+            raise Refused("this entry cannot be undone", code="not_undoable")
+        r = json.loads(e["undo_json"])
+        op = r["op"]
+        if op not in UNDOABLE_OPS:
+            raise Refused(f"cannot undo '{op}'", code="not_undoable")
+        cid = r.get("container")
+        if op in ("offload", "restore"):
+            if op == "restore":
+                m = self.ctx.db.one("SELECT 1 FROM containers WHERE id=?", (cid,))
+                if not m:
+                    raise Refused("unknown container", code="not_found")
+                # the Drive copy must still be there (history retention may have removed what the undo needs)
+                try:
+                    ctx.store.read_json(manifest_rel(ctx.row(cid)["drive_path"]))
+                except RemoteError:
+                    raise Refused("the Drive copy is no longer available (history retention passed?)", code="undo_unavailable")
+            inner = {"container": cid, "_undo_of": e["id"], "force": True, "confirm_large": True, "wait": args.get("wait")}
+            res = self.cmd_offload(inner, who) if op == "offload" else self.cmd_restore(inner, who)
+            return {"undone": e["id"], "async": True, **res}
+        # synchronous ops
+        before_entry = None
+        if op == "unmark":
+            self.catalog.unregister(cid, who=who, log=False)
+            inverse = {"op": "mark", "container": cid}
+            summary = f"undo of #{e['id']}: container unmarked"
+        elif op == "mark":
+            self.catalog.remanage(cid, who, log=False)
+            inverse = {"op": "unmark", "container": cid}
+            summary = f"undo of #{e['id']}: container marked again"
+        elif op == "pin":
+            self.catalog.keep(cid, who, log=False)
+            inverse = {"op": "unpin", "container": cid}
+            summary = f"undo of #{e['id']}: pinned"
+        elif op == "unpin":
+            self.catalog.unkeep(cid, who, log=False)
+            inverse = {"op": "pin", "container": cid}
+            summary = f"undo of #{e['id']}: unpinned"
+        elif op == "move":
+            cur = ctx.row(cid)["path"]
+            self.catalog.move_back(cid, r["to"], who)
+            inverse = {"op": "move", "container": cid, "to": cur}
+            summary = f"undo of #{e['id']}: moved back to {r['to']}"
+        else:
+            raise Refused(f"cannot undo '{op}'", code="not_undoable")
+        nid = ctx.oplog.record(who, "undo", summary, container_id=cid, undo=inverse, undoes=e["id"])
+        ctx.db.update("oplog", "id", e["id"], undone_by=nid)
+        ctx.state_changed(cid)
+        return {"undone": e["id"], "entry": nid, "summary": summary}
+
+    def _link_undo(self, job: Job) -> None:
+        """An undo that ran as a job (offload / restore reversal): link its log entry to the one it undid."""
+        ctx = self.ctx
+        oid = job.args["undo_of"]
+        txn = (job.result or {}).get("txn")
+        if not txn:
+            return
+        e = ctx.db.one("SELECT id FROM oplog WHERE txn_id=? AND kind='undo' ORDER BY id DESC", (txn,))
+        if e:
+            ctx.db.update("oplog", "id", e["id"], undoes=oid)
+            ctx.db.update("oplog", "id", oid, undone_by=e["id"])
+
+    # ---- Drive history ------------------------------------------------------------------------------------------------------------------------
+    def cmd_history_list(self, args, who) -> dict:
+        ctx = self.ctx
+        self._need_area()
+        prefix = path = None
+        if args.get("container"):
+            c = ctx.resolve(args["container"], managed=False)
+            prefix = c["drive_path"] + "/"
+            if args.get("path"):
+                path, prefix = f"{c['drive_path']}/{args['path']}", None
+        elif args.get("path"):
+            path = args["path"]
+        vs = ctx.store.versions(path=path, prefix=prefix)
+        usage = sum(v.size for v in ctx.store.versions())
+        return {"versions": [v.to_dict() for v in vs], "usage_bytes": usage, "max_bytes": gb(self.cfg.history.max_gb),
+                "keep_days": self.cfg.history.keep_days, "auto_purge": self.cfg.history.auto_purge}
+
+    def cmd_history_restore(self, args, who) -> dict:
+        ctx = self.ctx
+        self._need_area()
+        if args.get("container"):
+            c = ctx.resolve(args["container"], managed=False)
+            rel = args["path"]
+            path = f"{c['drive_path']}/{rel}"
+        else:
+            path = args["path"]
+            c = ctx.db.one("SELECT * FROM containers WHERE ? LIKE drive_path || '/%'", (path,))
+            if c is None:
+                raise Refused("that path does not belong to a known container", code="not_found")
+            rel = path[len(c["drive_path"]) + 1:]
+        at = args.get("at")
+        if isinstance(at, str):
+            at = self.clock.now() - _parse_age(at) if at.endswith(("d", "h", "m", "s")) and at[:-1].replace(".", "").isdigit() else float(at)
+        f = ctx.db.one("SELECT * FROM files WHERE container_id=? AND rel=?", (c["id"], rel))
+        local_present = bool(f and f["state"] in ("SYNCED", "DIRTY", "NEW") and not c["locked"])
+        if local_present and not args.get("replace_local"):
+            raise Refused(f"{rel} exists locally in {c['name']}; the local file would be replaced. Confirm with replace_local.",
+                          code="needs_confirmation", data={"path": rel})
+        if c["locked"] and f and f["state"] in ("SYNCED", "DIRTY", "NEW") and not args.get("replace_local"):
+            raise Refused("the container is locked with this file still present; confirm with replace_local",
+                          code="needs_confirmation")
+        if c["id"] in ctx.busy:
+            raise Refused(f"{c['name']} is busy", code="busy")
+        if ctx.dry_run:
+            return {"dry_run": True, "message": "dry-run: the current Drive copy would move to history and the chosen "
+                    "version would be put back", "path": path}
+        v = ctx.store.restore_version(path, version=args.get("version"), at=at, container_id=c["id"])
+        entry = ctx.store.stat(path)
+        with ctx.db.tx():
+            if f is None:
+                ctx.db.exec("INSERT INTO files(container_id,rel,state,type,size,mtime_ns,inode,mode,drive_md5) "
+                            "VALUES(?,?,?,?,?,?,0,420,?)", (c["id"], rel, "EVICTED" if c["state"] != "LOCAL" else "NEW",
+                                                            "file", entry.size, 0, entry.md5))
+                f = ctx.db.one("SELECT * FROM files WHERE container_id=? AND rel=?", (c["id"], rel))
+            else:
+                ctx.db.update("files", "id", f["id"], size=entry.size, drive_md5=entry.md5)
+            ctx.db.update("containers", "id", c["id"], generation=c["generation"] + 1)
+        replaced_local = False
+        if local_present or args.get("replace_local") and f["state"] in ("SYNCED", "DIRTY", "NEW"):
+            self._replace_local(c, f, entry)
+            replaced_local = True
+        elif f["state"] == "NEW" and c["state"] == "LOCAL":
+            self._replace_local(c, f, entry)
+            replaced_local = True
+        elif c["state"] == "LOCAL" and f["state"] in ("USER_DELETED",):
+            self._replace_local(c, f, entry)
+            replaced_local = True
+        self.sync.write_manifest(ctx.row(c["id"]))
+        ctx.oplog.record(who, "history_restore", f"{rel} in {c['name']} put back from history version {v.version}",
+                         container_id=c["id"], subject=rel, after={"version": v.version, "md5": entry.md5})
+        return {"restored": rel, "version": v.version, "container": c["name"], "replaced_local": replaced_local,
+                "next_restore_downloads_it": not replaced_local and c["state"] != "LOCAL"}
+
+    def _replace_local(self, c, f, entry) -> None:
+        """Download the restored Drive version over the local file (stage + atomic rename, verified)."""
+        ctx = self.ctx
+        stage = os.path.join(ctx.stage_dir, "hist")
+        os.makedirs(stage, exist_ok=True)
+        tmp = os.path.join(stage, f"{f['id']}.part")
+        ctx.store.download(f"{c['drive_path']}/{f['rel']}", tmp)
+        if md5_file(tmp) != entry.md5:
+            os.unlink(tmp)
+            raise VerifyMismatch("downloaded history version does not match")
+        final = os.path.join(c["path"], f["rel"]) if c["kind"] == "dir" else c["path"]
+        with window(c["path"]) if c["kind"] == "dir" else _Null():
+            os.makedirs(os.path.dirname(final), exist_ok=True)
+            os.replace(tmp, final)
+            st = os.lstat(final)
+        ctx.db.update("files", "id", f["id"], size=st.st_size, mtime_ns=st.st_mtime_ns, inode=st.st_ino,
+                      local_md5=entry.md5, drive_md5=entry.md5, verified_at=ctx.clock.now(), error=None, deleted_at=None)
+        cur = ctx.db.one("SELECT state FROM files WHERE id=?", (f["id"],))["state"]
+        if cur != "SYNCED":
+            ctx.db.update("files", "id", f["id"], state="SYNCED")      # content now equals Drive by construction
+
+    # ---- rebuild, resolve, notices, reload, doctor -------------------------------------------------------------------------------------------------
+    def cmd_rebuild(self, args, who) -> dict:
+        return self.rebuilder.rebuild(apply=not args.get("dry", False), who=who)
+
+    def cmd_resolve(self, args, who) -> dict:
+        ctx = self.ctx
+        c = ctx.resolve(args.get("container", ""))
+        action = args.get("action")
+        if not c["attention"]:
+            raise Refused("this container does not need attention", code="bad_state")
+        reason = c["attention"]
+        if action == "restore":
+            if reason not in ("mass_delete", "root_missing", "lost_files"):
+                raise Refused(f"'restore' does not apply to {reason}", code="bad_request")
+            if reason == "root_missing":
+                if c["kind"] == "dir" and not os.path.isdir(c["path"]):
+                    os.makedirs(c["path"], exist_ok=True)         # an empty root to restore into
+                for r in ctx.db.q("SELECT id,rel FROM files WHERE container_id=? AND state IN ('SYNCED','DIRTY')", (c["id"],)):
+                    p = os.path.join(c["path"], r["rel"]) if c["kind"] == "dir" else c["path"]
+                    if not os.path.lexists(p):
+                        ctx.journal.set_file_state(r["id"], "USER_DELETED", deleted_at=ctx.clock.now())
+            ctx.db.update("containers", "id", c["id"], attention=None)
+            job = self._submit("restore", c["id"], who, {"include_user_deleted": True, "reason": f"resolve: restore after {reason}"})
+            ctx.oplog.record(who, "resolve", f"{c['name']}: chose to restore from Drive ({reason})", container_id=c["id"])
+            return self._job_reply(job, args)
+        if action == "confirm_delete":
+            if reason == "root_missing":
+                ctx.db.update("containers", "id", c["id"], attention=None, managed=0)
+                ctx.journal.begin_txn("REMOTE_DELETE", c["id"], who=who, reason=f"deletion of {c['name']} confirmed",
+                                      rules="user_confirmed", rows=[(c["drive_path"], 0, None)],
+                                      due_at=ctx.clock.now() + self.cfg.sync.delete_grace_hours * 3600,
+                                      params={"whole_container": True, "drive_path": c["drive_path"]}, dry_run=ctx.dry_run)
+            else:
+                ctx.db.update("containers", "id", c["id"], attention=None)
+            ctx.oplog.record(who, "resolve", f"{c['name']}: deletion confirmed ({reason}); Drive copy goes to history after "
+                             "the grace period", container_id=c["id"])
+            return {"container": c["name"], "confirmed": True}
+        if action in ("reupload", "clear"):
+            if action == "reupload":
+                for r in ctx.db.q("SELECT id FROM files WHERE container_id=? AND state='SYNCED' AND error IS NOT NULL", (c["id"],)):
+                    ctx.journal.set_file_state(r["id"], "DIRTY")
+            ctx.db.update("containers", "id", c["id"], attention=None)
+            ctx.oplog.record(who, "resolve", f"{c['name']}: {action} ({reason})", container_id=c["id"])
+            return {"container": c["name"], "action": action}
+        raise Refused("action must be restore, confirm_delete, reupload or clear", code="bad_request")
+
+    def cmd_notices(self, args, who) -> dict:
+        rows = self.db.q("SELECT * FROM notices WHERE delivered=0 ORDER BY id")
+        out = [dict(r) for r in rows]
+        if args.get("ack"):
+            self.db.exec("UPDATE notices SET delivered=1 WHERE delivered=0")
+        return {"notices": out}
+
+    def cmd_reload(self, args, who) -> dict:
+        """A bad value stops the reload and keeps the old settings, with a notice naming the line."""
+        try:
+            new = load_config(self.config_path, live_allowed=self.live_allowed())
+        except ConfigError as e:
+            self.ctx.notice("bad_config", "urgent", f"config not reloaded: {e.message}", data={"line": e.line})
+            raise Refused(f"config not reloaded, old settings kept: {e.message}", code="bad_config",
+                          data={"line": e.line, "key": e.key})
+        self.ctx.set_config(new)
+        self.ctx.clear_notice("bad_config")
+        return {"reloaded": True, "mode": new.mode.mode}
+
+    def cmd_doctor(self, args, who) -> dict:
+        ctx = self.ctx
+        return {"area": ctx.area.check().to_dict(), "unfinished_txns": [dict(t) for t in ctx.journal.unfinished()],
+                "attention": [{"id": r["id"], "name": r["name"], "why": r["attention"]} for r in
+                              ctx.db.q("SELECT id,name,attention FROM containers WHERE attention IS NOT NULL")],
+                "drive_reachable": self._drive_up(), "clock_hold": self.clock_hold,
+                "remote_ops_pending": ctx.db.scalar("SELECT COUNT(*) FROM remote_ops WHERE status IN ('PLANNED','MOVED')", (), 0),
+                "stage_dirs": os.listdir(ctx.stage_dir) if os.path.isdir(ctx.stage_dir) else []}
+
+    def close(self) -> None:
+        self.db.close()
+
+
+class _Null:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+def _parse_age(s: str) -> float:
+    s = s.strip()
+    unit = s[-1]
+    mult = {"d": 86400, "h": 3600, "m": 60, "s": 1}.get(unit)
+    if mult is None:
+        return float(s)
+    return float(s[:-1]) * mult

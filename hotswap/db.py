@@ -45,6 +45,10 @@ CREATE TABLE IF NOT EXISTS containers(
   last_change_seen REAL, last_verified REAL,
   idle_override_days REAL,
   dirs_json TEXT NOT NULL DEFAULT '[]',
+  disp_bytes INTEGER NOT NULL DEFAULT 0,
+  disp_json TEXT NOT NULL DEFAULT '[]',
+  local_cfg_json TEXT NOT NULL DEFAULT '{}',
+  scanned_at REAL,
   next_retry_at REAL, retry_count INTEGER NOT NULL DEFAULT 0, last_error TEXT,
   UNIQUE(path)
 );

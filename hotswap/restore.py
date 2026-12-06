@@ -1,0 +1,354 @@
+"""The restore transaction (DESIGN.md "Restore transaction, in order").
+
+ 1. compute the missing files and bytes from the manifest                      (prepare)
+ 2. make room first if free space is short                                      (service, via policy + offload)
+ 3. reserve the bytes, write RESTORE plan rows (one commit)
+ 4. each file: download to a staging name, check size + MD5 against the manifest, fsync, atomic rename   [invariant 4]
+ 5. recreate folders, modes and symlinks, then unlock - always last                                      [invariant 5]
+ 6. files already present are re-hashed against the manifest before they are trusted
+
+D7: the downloads go to `<mount>/.hotswap-stage/<txn>/` (same filesystem, so the rename is atomic) and the
+container root is opened for the length of one rename only.
+"""
+from __future__ import annotations
+
+import errno
+import json
+import os
+import shutil
+import stat
+
+from .errors import DiskFull, DuplicateName, Offline, Refused, RemoteError, VerifyMismatch
+from .events import CancelToken
+from .faults import crashpoint
+from .lock import is_locked, lock_dir, unlock_dir, window
+from .sync import manifest_rel
+from .util import fsync_dir, md5_file
+
+
+class Prep:
+    def __init__(self):
+        self.manifest: dict = {}
+        self.download: list = []          # manifest entries to fetch (dicts with path,size,md5,mode,type...)
+        self.symlinks: list = []
+        self.lost: list = []              # (rel, note)
+        self.corrupt: list = []           # present files failing the re-hash
+        self.needed_bytes = 0
+        self.kept_dirty: list = []        # present, changed after the sync: your edit wins, never overwritten
+
+    def to_dict(self) -> dict:
+        return {"needed_bytes": self.needed_bytes, "files": len(self.download), "symlinks": len(self.symlinks),
+                "lost": self.lost, "corrupt": self.corrupt, "kept_dirty": self.kept_dirty}
+
+
+class _Nullcm:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+class RestoreEngine:
+    def __init__(self, ctx, sync):
+        self.ctx = ctx
+        self.sync = sync
+
+    # ---- step 1 ---------------------------------------------------------------------------------------------------
+    def prepare(self, cid: str, *, include_user_deleted: bool = False) -> Prep:
+        ctx = self.ctx
+        c = ctx.row(cid)
+        p = Prep()
+        try:
+            man = ctx.store.read_json(manifest_rel(c["drive_path"]))
+        except RemoteError as e:
+            if isinstance(e, (Offline,)) or getattr(e, "code", "") in ("offline", "auth_broken", "rate_limited"):
+                raise
+            ctx.db.update("containers", "id", cid, attention="manifest_missing")
+            ctx.notice("manifest_missing", "urgent", f"{c['name']}: the manifest on Drive is missing or unreadable",
+                       container_id=cid, data={"error": str(e)})
+            raise Refused("the manifest on Drive is missing; cannot restore", code="manifest_missing")
+        if man.get("container_id") != cid:
+            raise Refused("the manifest on Drive belongs to a different container", code="manifest_mismatch")
+        p.manifest = man
+        try:
+            live = {e.path: e for e in ctx.store.lsjson(c["drive_path"], recursive=True) if not e.is_dir}
+        except DuplicateName:
+            raise
+        rows = {r["rel"]: r for r in ctx.db.q("SELECT * FROM files WHERE container_id=?", (cid,))}
+        is_dir = c["kind"] == "dir"
+        for m in man["files"]:
+            rel = m["path"]
+            r = rows.get(rel)
+            if r is None:                                          # rebuilt catalog: the row comes from the manifest
+                ctx.db.exec("INSERT INTO files(container_id,rel,state,type,size,mtime_ns,inode,mode,drive_md5,link_target)"
+                            " VALUES(?,?,'EVICTED',?,?,?,0,?,?,?)",
+                            (cid, rel, m["type"], m["size"], m["mtime_ns"], m["mode"], m["md5"], m.get("target")))
+                r = ctx.db.one("SELECT * FROM files WHERE container_id=? AND rel=?", (cid, rel))
+            st = r["state"]
+            need = st in ("EVICTED", "RESTORING") or (include_user_deleted and st == "USER_DELETED")
+            if m["type"] == "symlink":
+                if need:
+                    p.symlinks.append(m)
+                continue
+            if need:
+                e = live.get(rel)
+                if e is None:
+                    p.lost.append((rel, self._where_in_trash(c, rel)))
+                    continue
+                if e.md5 != m["md5"] or e.size != m["size"]:
+                    p.lost.append((rel, "Drive copy differs from the manifest"))
+                    continue
+                p.download.append(m)
+                p.needed_bytes += m["size"]
+            elif st in ("SYNCED", "DIRTY", "NEW") and c["locked"] and m["type"] == "file":
+                # step 6: a present file is re-hashed against the manifest before it is trusted
+                path = os.path.join(c["path"], rel) if is_dir else c["path"]
+                with window(c["path"]) if is_dir else _Nullcm():
+                    try:
+                        ok = md5_file(path) == m["md5"]
+                    except OSError:
+                        ok = False
+                if not ok:
+                    if st == "SYNCED":
+                        e = live.get(rel)
+                        if e is not None and e.md5 == m["md5"]:
+                            p.corrupt.append(rel)
+                            p.download.append(m)
+                            p.needed_bytes += m["size"]
+                        else:
+                            p.lost.append((rel, "local copy corrupt and no good copy on Drive"))
+                    else:
+                        p.kept_dirty.append(rel)                  # your unsynced edit wins
+        return p
+
+    def _where_in_trash(self, c, rel) -> str:
+        fn = getattr(self.ctx.remote, "find_in_trash", None)
+        if fn:
+            try:
+                hits = fn(self.ctx.store.p(f"{c['drive_path']}/{rel}"))
+                if hits:
+                    return "missing on Drive; found in the Drive trash (restore it there)"
+            except Exception:
+                pass
+        return "missing on Drive (and not found in the trash)"
+
+    # ---- steps 3-5 ---------------------------------------------------------------------------------------------------
+    def run(self, cid: str, prep: Prep, *, who: str, reason: str, cancel: CancelToken | None = None,
+            oplog_kind: str = "restore") -> dict:
+        ctx = self.ctx
+        cancel = cancel or CancelToken()
+        c = ctx.row(cid)
+        if cid in ctx.busy and ctx.busy[cid] != "restore":
+            raise Refused(f"{c['name']} is busy ({ctx.busy[cid]})", code="busy")
+        ctx.busy[cid] = "restore"
+        try:
+            return self._run(c, prep, who, reason, cancel, oplog_kind)
+        finally:
+            ctx.busy.pop(cid, None)
+
+    def _run(self, c, prep: Prep, who, reason, cancel, oplog_kind) -> dict:
+        ctx = self.ctx
+        cid, root = c["id"], c["path"]
+        is_dir = c["kind"] == "dir"
+        man = prep.manifest
+        # a restore that was interrupted earlier (network drop, crash): close its txn, we start from the DB truth
+        for t in ctx.journal.unfinished("RESTORE"):
+            if t["container_id"] == cid:
+                ctx.journal.cancel_rows(t["id"], [r["rel"] for r in ctx.journal.pending_rows(t["id"])], "superseded")
+                ctx.journal.finish(t["id"], "CANCELLED", "superseded by a new restore")
+                self._clean_stage(t["id"])
+        work = prep.download
+        plan = [(m["path"], m["size"], m["md5"]) for m in work]
+        if not work and not prep.symlinks and not prep.lost and not prep.corrupt:
+            return {"container": c["name"], "files": 0, "bytes": 0, "state": c["state"], "noop": True}
+        if is_dir and not os.path.isdir(root):
+            raise Refused("the container folder does not exist; cannot restore into nothing", code="root_missing")
+        if c["kind"] == "file" and os.path.lexists(root) and prep.download:
+            raise Refused(f"{root} already exists; a restore never overwrites an existing name", code="name_exists")
+        if ctx.dry_run:
+            ctx.oplog.record(who, oplog_kind, f"dry-run: would restore {len(work)} file(s), {prep.needed_bytes} bytes of "
+                             f"{c['name']}: {reason}", container_id=cid, after={"dry_run": True})
+            tid = ctx.journal.begin_txn("RESTORE", cid, who=who, reason=reason, rules="restore", rows=plan, dry_run=True)
+            return {"container": c["name"], "dry_run": True, "txn": tid, "files": len(work), "bytes": prep.needed_bytes}
+        tid = ctx.journal.begin_txn("RESTORE", cid, who=who, reason=reason, rules="restore", rows=plan)
+        ctx.journal.reserve(tid, prep.needed_bytes)                  # the cleaner may not take these bytes
+        was_locked = bool(c["locked"])
+        saved = c["saved_mode"] or man.get("root_mode") or 0o755
+        with ctx.db.tx():
+            for m in work:
+                r = ctx.db.one("SELECT id,state FROM files WHERE container_id=? AND rel=?", (cid, m["path"]))
+                if r["state"] in ("EVICTED", "USER_DELETED", "SYNCED"):
+                    ctx.journal.set_file_state(r["id"], "RESTORING")
+            ctx.db.update("containers", "id", cid, state="RESTORING", restore_progress_at=ctx.clock.now(),
+                          **({"saved_mode": saved} if was_locked else {}))
+        crashpoint("restore.after_plan_marks")
+        stage = os.path.join(ctx.stage_dir, str(tid))
+        os.makedirs(stage, exist_ok=True)
+        done = 0
+        done_bytes = 0
+        try:
+            for i, m in enumerate(work):
+                if cancel.cancelled:
+                    return self._cancelled(c, tid, work[i:], done)
+                tmp = os.path.join(stage, f"{i}.part")
+                self._fetch(c, m, tmp)
+                crashpoint("restore.after_verify")
+                final = os.path.join(root, m["path"]) if is_dir else root
+                with window(root) if is_dir else _Nullcm():
+                    os.makedirs(os.path.dirname(final), exist_ok=True)
+                    os.replace(tmp, final)                           # invariant 4: final name only after the hash matched
+                    fsync_dir(os.path.dirname(final))
+                    st = os.lstat(final)
+                crashpoint("restore.after_rename")
+                row = ctx.db.one("SELECT id FROM files WHERE container_id=? AND rel=?", (cid, m["path"]))
+                now = ctx.clock.now()
+                with ctx.db.tx():
+                    ctx.journal.set_file_state(row["id"], "SYNCED", size=st.st_size, mtime_ns=st.st_mtime_ns,
+                                               inode=st.st_ino, local_md5=m["md5"], drive_md5=m["md5"], verified_at=now,
+                                               error=None, deleted_at=None)
+                    ctx.journal.mark_done(tid, [m["path"]])
+                    ctx.db.update("containers", "id", cid, restore_progress_at=now)
+                crashpoint("restore.after_done_mark")
+                done += 1
+                done_bytes += m["size"]
+                ctx.events.emit("progress", op="restore", container=cid, done=done, total=len(work),
+                                bytes_done=done_bytes, bytes_total=prep.needed_bytes)
+        except (Offline, RemoteError) as e:
+            # network dropped (or Drive failed): finished files stay, the container stays locked; caller parks the job
+            self._park(c, tid)
+            raise
+        except OSError as e:
+            self._park(c, tid, failed=True)
+            if e.errno == errno.ENOSPC:
+                ctx.notice("disk_full", "urgent", f"{c['name']}: the area is full during the restore", container_id=cid)
+                raise DiskFull(f"no space left while restoring {c['name']}") from e
+            raise
+        except BaseException:
+            raise
+        # ---- step 5: folders, modes, symlinks, then unlock last ----------------------------------------------------
+        crashpoint("restore.before_finish")
+        with window(root) if is_dir else _Nullcm():
+            if is_dir:
+                self._rebuild_tree(c, man, prep)
+        for m in prep.symlinks:
+            r = ctx.db.one("SELECT id,state FROM files WHERE container_id=? AND rel=?", (cid, m["path"]))
+            if r and r["state"] in ("EVICTED", "USER_DELETED"):
+                ctx.journal.set_file_state(r["id"], "RESTORING")
+                ctx.journal.set_file_state(r["id"], "SYNCED", verified_at=ctx.clock.now())
+        for rel, note in prep.lost:
+            r = ctx.db.one("SELECT id,state FROM files WHERE container_id=? AND rel=?", (cid, rel))
+            if r and r["state"] == "EVICTED":
+                ctx.journal.set_file_state(r["id"], "LOST", error=note)
+        remaining = ctx.db.scalar("SELECT COUNT(*) FROM files WHERE container_id=? AND state IN "
+                                  "('EVICTED','RESTORING','LOST')", (cid,), 0)
+        ctx.db.update("containers", "id", cid, state="PARTIAL")        # not RESTORING any more; recomputed below
+        now = ctx.clock.now()
+        if remaining == 0 and not prep.lost:
+            if is_dir and was_locked:
+                unlock_dir(root, saved)
+                ctx.db.update("containers", "id", cid, locked=0)
+            ctx.db.update("containers", "id", cid, last_restore_end=now, restore_progress_at=None,
+                          last_error=None, **({"attention": None} if ctx.row(cid)["attention"] in
+                                              ("mass_delete", "root_missing", "lost_files") else {}))
+            ctx.journal.recompute_container_state(cid)
+            status = "DONE"
+        else:
+            ctx.journal.recompute_container_state(cid)
+            ctx.db.update("containers", "id", cid, attention="lost_files")
+            ctx.notice("lost_files", "urgent", f"{c['name']}: {len(prep.lost)} file(s) are missing on Drive (data loss): "
+                       f"{prep.lost[0][0]} - {prep.lost[0][1]}. Container stays locked.", container_id=cid,
+                       data={"lost": prep.lost})
+            status = "DONE"
+        ctx.journal.finish(tid, status, f"{done} file(s), {done_bytes} bytes restored")
+        self._clean_stage(tid)
+        ctx.oplog.record(who, oplog_kind, f"{c['name']}: {done} file(s), {done_bytes} bytes restored ({reason})",
+                         container_id=cid, txn_id=tid, undo={"op": "offload", "container": cid},
+                         before={"state": c["state"]}, after={"state": ctx.row(cid)["state"]})
+        ctx.events.emit("job", op="restore", container=cid, state="done", txn=tid)
+        ctx.state_changed(cid)
+        return {"container": c["name"], "txn": tid, "files": done, "bytes": done_bytes,
+                "state": ctx.effective_state(ctx.row(cid)), "lost": prep.lost}
+
+    # ---- pieces ---------------------------------------------------------------------------------------------------------
+    def _fetch(self, c, m, tmp) -> None:
+        """Download one file to `tmp` and verify size + MD5 against the manifest (one retry on a bad transfer)."""
+        ctx = self.ctx
+        src = f"{c['drive_path']}/{m['path']}"
+        last = None
+        for _attempt in range(2):
+            try:
+                ctx.store.download(src, tmp)
+            except OSError:
+                self._rm(tmp)
+                raise
+            except (Offline, RemoteError):
+                self._rm(tmp)
+                raise
+            crashpoint("restore.after_download")
+            try:
+                ok = os.path.getsize(tmp) == m["size"] and md5_file(tmp) == m["md5"]
+            except OSError:
+                ok = False
+            if ok:
+                fd = os.open(tmp, os.O_RDONLY)
+                try:
+                    os.fsync(fd)
+                finally:
+                    os.close(fd)
+                try:
+                    os.chmod(tmp, m.get("mode") or 0o644)
+                except OSError:
+                    pass
+                return
+            last = VerifyMismatch(f"downloaded {m['path']} does not match the manifest MD5", data={"rel": m["path"]})
+            self._rm(tmp)
+        raise last
+
+    @staticmethod
+    def _rm(p: str) -> None:
+        try:
+            os.unlink(p)
+        except OSError:
+            pass
+
+    def _clean_stage(self, tid: int) -> None:
+        shutil.rmtree(os.path.join(self.ctx.stage_dir, str(tid)), ignore_errors=True)
+
+    def _park(self, c, tid, failed: bool = False) -> None:
+        """Interrupted restore: unfinished files back to EVICTED (finished ones stay), container stays locked."""
+        ctx = self.ctx
+        with ctx.db.tx():
+            for r in ctx.db.q("SELECT id FROM files WHERE container_id=? AND state='RESTORING'", (c["id"],)):
+                ctx.journal.set_file_state(r["id"], "EVICTED")
+            ctx.journal.cancel_rows(tid, [p["rel"] for p in ctx.journal.pending_rows(tid)], "interrupted")
+            ctx.journal.finish(tid, "FAILED" if failed else "CANCELLED", "interrupted; finished files stay, container stays locked")
+            ctx.db.update("containers", "id", c["id"], state="PARTIAL")
+            ctx.journal.recompute_container_state(c["id"])
+        self._clean_stage(tid)
+        ctx.state_changed(c["id"])
+
+    def _cancelled(self, c, tid, rest, done) -> dict:
+        ctx = self.ctx
+        self._park(c, tid)
+        ctx.oplog.record("auto", "restore", f"{c['name']}: restore cancelled after {done} file(s); the container stays "
+                         "PARTIAL and locked", container_id=c["id"], txn_id=tid)
+        return {"container": c["name"], "cancelled": True, "files": done, "txn": tid, "state": ctx.row(c["id"])["state"]}
+
+    def _rebuild_tree(self, c, man, prep) -> None:
+        root = c["path"]
+        for d in sorted(man.get("dirs", []), key=lambda d: d["path"].count("/")):
+            p = os.path.join(root, d["path"])
+            os.makedirs(p, exist_ok=True)
+        for m in prep.symlinks:
+            p = os.path.join(root, m["path"])
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            if os.path.islink(p) and os.readlink(p) == m.get("target"):
+                continue
+            if not os.path.lexists(p):
+                os.symlink(m.get("target") or "", p)
+        for d in sorted(man.get("dirs", []), key=lambda d: -d["path"].count("/")):
+            try:
+                os.chmod(os.path.join(root, d["path"]), d.get("mode") or 0o755)
+            except OSError:
+                pass

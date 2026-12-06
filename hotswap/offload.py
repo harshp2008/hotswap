@@ -1,0 +1,304 @@
+"""The offload transaction (DESIGN.md "Offload transaction, in order").
+
+ 1. choose container + files (policy or the user)           -> caller
+ 2. write txn + every plan row in ONE commit (+ plan file)   -> journal.begin_txn           [invariant 1, 8]
+ 3. take the suspend/shutdown delay inhibitor
+ 4. lock the container root (0000), no open handle allowed   -> else cancel + unlock
+ 5. per file re-verify: stat equal to the record, local MD5 recomputed, LIVE Drive size + MD5 equal,
+    stat read again after hashing; any difference -> DIRTY and out of the plan          [invariant 2]
+ 6. delete in batches; after each batch commit DONE + EVICTED                           [invariant 3]
+ 7. remove empty folders, keep the locked root, set PARTIAL/OFFLOADED, log, notify
+
+A crash at any point is repaired by recovery.py (the crash-recovery table).
+"""
+from __future__ import annotations
+
+import os
+import shutil
+import stat
+
+from .errors import AreaUnmounted, Cancelled, HotswapError, Offline, RemoteError, Refused
+from .events import CancelToken
+from .faults import crashpoint
+from .lock import is_locked, lock_dir, unlock_dir, window
+from .util import md5_file
+
+
+def remove_empty_dirs(root: str, dirs: list) -> None:
+    for rel in sorted((d for d in dirs), key=lambda d: -d.count("/")):
+        p = os.path.join(root, rel)
+        try:
+            os.rmdir(p)
+        except OSError:
+            pass
+
+
+class OffloadEngine:
+    batch_files = 50
+
+    def __init__(self, ctx, sync):
+        self.ctx = ctx
+        self.sync = sync
+
+    # ---- entry point ---------------------------------------------------------------------------------------
+    def offload(self, cid: str, files=None, *, who: str, reason: str, rules: str,
+                cancel: CancelToken | None = None, oplog_kind: str = "offload") -> dict:
+        ctx = self.ctx
+        cancel = cancel or CancelToken()
+        c = ctx.row(cid)
+        if not ctx.area.check().ok:
+            raise AreaUnmounted("the area is not mounted/identified: refusing to touch anything")
+        if c["attention"]:
+            raise Refused(f"{c['name']} needs attention ({c['attention']})", code="attention")
+        if c["state"] in ("RESTORING", "OFFLOADED"):
+            raise Refused(f"{c['name']} is {c['state']}", code="bad_state")
+        if cid in ctx.busy:
+            raise Refused(f"{c['name']} is busy ({ctx.busy[cid]})", code="busy")
+        if not ctx.store.reachable():
+            raise Offline("Drive is unreachable: no copy can be proven, nothing is offloaded")
+        ctx.busy[cid] = "offload"
+        try:
+            return self._run(c, files, who, reason, rules, cancel, oplog_kind)
+        finally:
+            ctx.busy.pop(cid, None)
+
+    # ---- the transaction ---------------------------------------------------------------------------------------
+    def _plan_rows(self, c, files):
+        ctx = self.ctx
+        if files is None:
+            rows = ctx.file_rows(c["id"], ("SYNCED",))
+        else:
+            want = {r for r, _s in files}
+            rows = [r for r in ctx.file_rows(c["id"], ("SYNCED",)) if r["rel"] in want]
+        return rows
+
+    def _run(self, c, files, who, reason, rules, cancel, oplog_kind) -> dict:
+        ctx = self.ctx
+        cid, root = c["id"], c["path"]
+        is_dir = c["kind"] == "dir"
+        rows = self._plan_rows(c, files)
+        if not rows:
+            return {"container": c["name"], "files": 0, "bytes": 0, "skipped": "nothing_evictable"}
+        # the manifest on Drive must already describe every file we are about to remove (restore depends on it)
+        man = self.sync.live_manifest(c)
+        mfiles = {m["path"]: m for m in (man or {}).get("files", [])}
+        bad = [r["rel"] for r in rows if r["rel"] not in mfiles or (r["type"] == "file" and mfiles[r["rel"]].get("md5") != r["drive_md5"])]
+        if man is None or bad:
+            ctx.db.update("containers", "id", cid, generation=c["generation"] + 1)
+            raise Refused("the manifest on Drive does not describe these files yet; syncing first",
+                          code="manifest_stale", data={"files": bad[:10]})
+        plan = [(r["rel"], r["size"], r["drive_md5"]) for r in rows]
+        tid = ctx.journal.begin_txn("EVICT", cid, who=who, reason=reason, rules=rules, rows=plan, dry_run=ctx.dry_run)
+        total = sum(p[1] for p in plan)
+        if ctx.dry_run:
+            ctx.oplog.record(who, oplog_kind, f"dry-run: would offload {len(plan)} file(s), {total} bytes of {c['name']}: {reason}",
+                             container_id=cid, txn_id=tid, after={"dry_run": True})
+            ctx.events.emit("job", op="offload", container=cid, state="dry_run", txn=tid)
+            return {"container": c["name"], "dry_run": True, "txn": tid, "files": len(plan), "bytes": total, "reason": reason}
+        ctx.inhibitor.take(f"offload {c['name']}")
+        done_rels: list[str] = []
+        cancelled: list[tuple] = []
+        try:
+            saved = None
+            if is_dir:
+                saved = c["saved_mode"] if c["locked"] and c["saved_mode"] else lock_dir(root)
+                ctx.db.update("containers", "id", cid, locked=1, saved_mode=saved)
+            crashpoint("evict.after_lock")
+            hits = [h for h in ctx.handles_fn(root)] if is_dir else []
+            if hits:
+                self._cancel_all(tid, rows, f"open handle (pid {hits[0].pid}, {hits[0].kind}) after locking")
+                self._finish_lock_state(c, saved, tid, "cancelled: container in use")
+                return {"container": c["name"], "refused": "active", "txn": tid, "handles": [h.__dict__ for h in hits[:5]]}
+            with ctx.db.tx():
+                for r in rows:
+                    ctx.journal.set_file_state(r["id"], "EVICTING")
+            crashpoint("evict.after_evicting_marks")
+            pending = list(rows)
+            while pending:
+                if cancel.cancelled:
+                    break
+                batch, pending = pending[:self.batch_files], pending[self.batch_files:]
+                if is_dir and ctx.handles_fn(root):
+                    self._cancel_rows_back(tid, batch + pending, "a process opened the container")
+                    cancelled += [(r["rel"], "a process opened the container") for r in batch + pending]
+                    pending = []
+                    break
+                live = self._live_listing(c)
+                outcomes = []
+                for r in batch:
+                    outcomes.append((r, self._one(c, r, live)))
+                with ctx.db.tx():
+                    ok = [r["rel"] for r, o in outcomes if o[0] == "done"]
+                    for r, o in outcomes:
+                        if o[0] == "done":
+                            ctx.journal.set_file_state(r["id"], "EVICTED")
+                        else:
+                            self._cancel_row(tid, r, o)
+                            cancelled.append((r["rel"], o[1]))
+                    ctx.journal.mark_done(tid, ok)                       # invariant 3: after the files are gone
+                done_rels += ok
+                crashpoint("evict.after_batch_done")
+                ctx.events.emit("progress", op="offload", container=cid, done=len(done_rels), total=len(rows))
+            if pending:                                                  # cancelled at a batch boundary
+                self._cancel_rows_back(tid, pending, "cancelled")
+                cancelled += [(r["rel"], "cancelled") for r in pending]
+            return self._finish(c, tid, saved, rows, done_rels, cancelled, who, reason, oplog_kind)
+        except HotswapError:
+            self._abort(c, tid, rows)
+            raise
+        except Exception:
+            self._abort(c, tid, rows)
+            raise
+        finally:
+            ctx.inhibitor.release()
+
+    def _live_listing(self, c) -> dict:
+        es = self.ctx.store.lsjson(c["drive_path"], recursive=True)
+        seen: dict = {}
+        for e in es:
+            if e.is_dir:
+                continue
+            if e.path in seen:
+                self.ctx.db.update("containers", "id", c["id"], attention="duplicate_names")
+                self.ctx.notice("duplicate_names", "urgent", f"{c['name']}: duplicate names on Drive", container_id=c["id"])
+                raise Refused("duplicate names on Drive", code="duplicate_names")
+            seen[e.path] = e
+        return seen
+
+    def _one(self, c, f, live) -> tuple:
+        """Re-verify and delete one file. Returns ('done',) or (cancel_kind, note)."""
+        ctx = self.ctx
+        root, is_dir = c["path"], c["kind"] == "dir"
+        path = os.path.join(root, f["rel"]) if is_dir else root
+        with window(root) if is_dir else _nullcm():
+            try:
+                st1 = os.lstat(path)
+            except FileNotFoundError:
+                e = live.get(f["rel"])
+                if f["type"] == "file" and e is not None and e.md5 == f["drive_md5"] and e.size == f["size"]:
+                    return ("done",)                                  # already gone and Drive holds it: nothing lost
+                return ("to_synced", "vanished before it could be verified")
+            if f["type"] == "symlink":
+                if not stat.S_ISLNK(st1.st_mode) or os.readlink(path) != f["link_target"]:
+                    return ("to_dirty", "symlink changed")
+                os.unlink(path)
+                crashpoint("evict.after_unlink")
+                return ("done",)
+            if not stat.S_ISREG(st1.st_mode):
+                return ("to_dirty", "replaced by a different kind of file")
+            if (st1.st_size, st1.st_mtime_ns, st1.st_ino) != (f["size"], f["mtime_ns"], f["inode"]):
+                return ("to_dirty", "changed since the last verification")
+            e = live.get(f["rel"])
+            if e is None:
+                return ("to_dirty", "missing on Drive: will be uploaded again")
+            if e.size != f["size"] or e.md5 != f["drive_md5"]:
+                ctx.db.update("containers", "id", c["id"], attention="drive_changed")
+                ctx.notice("drive_changed", "urgent", f"{c['name']}: the Drive copy of {f['rel']} differs from what was "
+                           "verified (changed on Drive?). Nothing was deleted.", container_id=c["id"])
+                return ("to_synced", "Drive copy differs from the verified one")
+            md5 = md5_file(path)                                       # recomputed locally, never trusted from the DB
+            if md5 != e.md5:                                           # invariant 2: local MD5 == live Drive MD5
+                return ("to_dirty", "local MD5 differs from the live Drive MD5")
+            st2 = os.lstat(path)
+            if (st2.st_size, st2.st_mtime_ns, st2.st_ino) != (st1.st_size, st1.st_mtime_ns, st1.st_ino):
+                return ("to_dirty", "changed while it was being hashed")
+            crashpoint("evict.before_unlink")
+            os.unlink(path)
+            crashpoint("evict.after_unlink")
+            return ("done",)
+
+    # ---- row bookkeeping --------------------------------------------------------------------------------------
+    def _cancel_row(self, tid, r, outcome) -> None:
+        kind, note = outcome
+        j = self.ctx.journal
+        if kind == "to_dirty":
+            j.set_file_state(r["id"], "DIRTY", error=note)
+        else:
+            j.set_file_state(r["id"], "SYNCED", error=note)
+        j.cancel_rows(tid, [r["rel"]], note)
+
+    def _cancel_rows_back(self, tid, rows, note) -> None:
+        with self.ctx.db.tx():
+            for r in rows:
+                cur = self.ctx.db.one("SELECT state FROM files WHERE id=?", (r["id"],))
+                if cur and cur["state"] == "EVICTING":
+                    self.ctx.journal.set_file_state(r["id"], "SYNCED")
+            self.ctx.journal.cancel_rows(tid, [r["rel"] for r in rows], note)
+
+    def _cancel_all(self, tid, rows, note) -> None:
+        self.ctx.journal.cancel_rows(tid, [r["rel"] for r in rows], note)
+
+    def _abort(self, c, tid, rows) -> None:
+        """Unexpected failure: cancel what is left, put EVICTING back to SYNCED, fix the lock, close the txn."""
+        ctx = self.ctx
+        try:
+            left = [r for r in ctx.journal.pending_rows(tid)]
+            with ctx.db.tx():
+                for p in left:
+                    f = ctx.db.one("SELECT id,state FROM files WHERE container_id=? AND rel=?", (c["id"], p["rel"]))
+                    if f and f["state"] == "EVICTING":
+                        ctx.journal.set_file_state(f["id"], "SYNCED")
+                ctx.journal.cancel_rows(tid, [p["rel"] for p in left], "aborted")
+            self._finish_lock_state(ctx.row(c["id"]), None, tid, "aborted by an error", status="FAILED")
+        except Exception:
+            pass
+
+    def _finish_lock_state(self, c, saved, tid, summary, status="CANCELLED") -> None:
+        ctx = self.ctx
+        c = ctx.row(c["id"])
+        st = ctx.journal.recompute_container_state(c["id"])
+        if c["kind"] == "dir" and os.path.isdir(c["path"]):
+            if st == "LOCAL":
+                unlock_dir(c["path"], c["saved_mode"] or saved)
+                ctx.db.update("containers", "id", c["id"], locked=0)
+            elif not is_locked(c["path"]):
+                lock_dir(c["path"])
+        ctx.journal.finish(tid, status, summary)
+        ctx.state_changed(c["id"])
+
+    def _finish(self, c, tid, saved, rows, done_rels, cancelled, who, reason, oplog_kind) -> dict:
+        ctx = self.ctx
+        cid = c["id"]
+        root = c["path"]
+        c = ctx.row(cid)
+        st = ctx.journal.recompute_container_state(cid)
+        if c["kind"] == "dir" and done_rels:
+            import json
+            dirs = [d[0] for d in json.loads(c["dirs_json"] or "[]")]
+            with window(root):
+                remove_empty_dirs(root, dirs)
+                if st == "OFFLOADED" and not ctx.handles_fn(root):
+                    self._delete_disposables(c)
+        freed = sum(r["size"] for r in rows if r["rel"] in set(done_rels))
+        summary = f"{len(done_rels)} of {len(rows)} file(s) removed locally, {freed} bytes freed"
+        if cancelled:
+            summary += f"; {len(cancelled)} left in place ({cancelled[0][1]})"
+        self._finish_lock_state(ctx.row(cid), saved, tid, summary, status="DONE" if done_rels or not cancelled else "CANCELLED")
+        st = ctx.row(cid)["state"]
+        if done_rels:
+            ctx.oplog.record(who, oplog_kind, f"{c['name']}: {summary} ({reason})", container_id=cid, txn_id=tid,
+                             before={"state": c["state"]}, after={"state": st},
+                             undo={"op": "restore", "container": cid})
+            ctx.notice("offloaded", "info", f"{c['name']}: {summary}", container_id=cid)
+        ctx.events.emit("job", op="offload", container=cid, state="done", txn=tid)
+        return {"container": c["name"], "txn": tid, "files": len(done_rels), "bytes": freed, "state": st,
+                "cancelled": cancelled, "summary": summary}
+
+    def _delete_disposables(self, c) -> None:
+        import json
+        root = os.path.realpath(c["path"])
+        for rel, _b in json.loads(c["disp_json"] or "[]"):
+            p = os.path.join(root, rel)
+            real = os.path.realpath(p)
+            if os.path.islink(p) or not real.startswith(root + os.sep) or not os.path.isdir(p):
+                continue
+            shutil.rmtree(p, ignore_errors=True)
+        self.ctx.db.update("containers", "id", c["id"], disp_bytes=0, disp_json="[]")
+
+
+class _nullcm:
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False

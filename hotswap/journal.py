@@ -23,7 +23,7 @@ FILE_STATES = (NEW, DIRTY, SYNCED, EVICTING, EVICTED, RESTORING, USER_DELETED, L
 ALLOWED: dict[str, frozenset[str]] = {
     NEW: frozenset({SYNCED, USER_DELETED}),                       # NEW deleted before upload simply loses its row
     DIRTY: frozenset({SYNCED, USER_DELETED}),
-    SYNCED: frozenset({DIRTY, EVICTING, USER_DELETED}),
+    SYNCED: frozenset({DIRTY, EVICTING, USER_DELETED, RESTORING}),   # RESTORING: present file failed its re-hash
     EVICTING: frozenset({EVICTED, SYNCED, DIRTY}),
     EVICTED: frozenset({RESTORING, LOST, USER_DELETED}),
     RESTORING: frozenset({SYNCED, EVICTED, LOST}),

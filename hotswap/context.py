@@ -1,0 +1,207 @@
+"""Shared context handed to every engine: config, DB, clock, remote, helpers. No business rules live here."""
+from __future__ import annotations
+
+import json
+import os
+
+from .area import STAGE_DIR, AreaGuard
+from .db import Database
+from .errors import Refused
+from .events import EventBus
+from .history import DriveStore
+from .journal import Journal
+from .lock import open_handles
+from .oplog import OpLog
+from .rclone import Remote
+from .util import DAY, Clock, gb, real_space
+
+
+class NullInhibitor:
+    """Stand-in for the systemd delay inhibitor (suspend/shutdown wait for the batch). Records use for tests."""
+
+    def __init__(self):
+        self.held = 0
+        self.taken = 0
+
+    def take(self, why: str = "") -> None:
+        self.held += 1
+        self.taken += 1
+
+    def release(self) -> None:
+        self.held = max(0, self.held - 1)
+
+
+class Ctx:
+    def __init__(self, cfg, paths, db: Database, clock: Clock, remote: Remote, *, space_fn=None, handles_fn=None,
+                 inhibitor=None, ismount_fn=None, notifier=None):
+        self.cfg = cfg
+        self.paths = paths
+        self.db = db
+        self.clock = clock
+        self.remote = remote
+        self.space_fn = space_fn or real_space
+        self.handles_fn = handles_fn or open_handles
+        self.inhibitor = inhibitor or NullInhibitor()
+        self.notifier = notifier
+        self.journal = Journal(db, clock, paths.plans_dir)
+        self.oplog = OpLog(db, clock)
+        self.events = EventBus()
+        kw = {"ismount_fn": ismount_fn} if ismount_fn else {}
+        self.area = AreaGuard(cfg, db, **kw)
+        self._store: DriveStore | None = None
+        self._store_key = None
+        self.busy: dict[str, str] = {}                  # container id -> what is running on it
+
+    # ---- config-derived ---------------------------------------------------------------------------------------
+    def set_config(self, cfg) -> None:
+        self.cfg = cfg
+        self.area.cfg = cfg
+        self._store = None
+
+    @property
+    def dry_run(self) -> bool:
+        return self.cfg.mode.mode != "live"
+
+    @property
+    def mount(self) -> str:
+        return self.cfg.area.mount
+
+    @property
+    def stage_dir(self) -> str:
+        return os.path.join(self.mount, STAGE_DIR)
+
+    @property
+    def area_id(self) -> str:
+        return self.db.get_meta("area_id") or ""
+
+    @property
+    def store(self) -> DriveStore:
+        key = (self.area_id, id(self.cfg))
+        if self._store is None or self._store_key != key:
+            self._store = DriveStore(self.remote, self.db, self.cfg, self.clock, self.area_id)
+            self._store_key = key
+        return self._store
+
+    # ---- space ------------------------------------------------------------------------------------------------
+    def space(self) -> tuple[int, int]:
+        size, free = self.space_fn(self.mount)
+        return size, free
+
+    def free_bytes(self) -> int:
+        """Free space minus bytes reserved by running restores (so the cleaner cannot take them)."""
+        return self.space()[1] - self.journal.reserved_bytes()
+
+    # ---- containers ---------------------------------------------------------------------------------------------
+    def row(self, cid: str):
+        r = self.db.one("SELECT * FROM containers WHERE id=?", (cid,))
+        if r is None:
+            raise Refused(f"unknown container {cid}", code="not_found")
+        return r
+
+    def resolve(self, ref: str, *, managed: bool = True):
+        """Container by id, unique id prefix, name, or path."""
+        if not ref:
+            raise Refused("a container is required", code="bad_request")
+        m = " AND managed=1" if managed else ""
+        r = self.db.one(f"SELECT * FROM containers WHERE id=?{m}", (ref,))
+        if r:
+            return r
+        rows = self.db.q(f"SELECT * FROM containers WHERE (path=? OR path=?){m}", (ref, os.path.realpath(ref)))
+        if not rows:
+            rows = self.db.q(f"SELECT * FROM containers WHERE name=?{m}", (ref,))
+        if not rows:
+            rows = self.db.q(f"SELECT * FROM containers WHERE id LIKE ?{m}", (ref + "%",))
+        if not rows:
+            raise Refused(f"no container matches '{ref}'", code="not_found")
+        if len(rows) > 1:
+            raise Refused(f"'{ref}' is ambiguous: {', '.join(r['path'] for r in rows)}", code="ambiguous")
+        return rows[0]
+
+    @staticmethod
+    def effective_state(r) -> str:
+        return "ATTENTION" if r["attention"] else r["state"]
+
+    def idle_days(self, r) -> float:
+        now = self.clock.now()
+        sig = [r["registered_at"], r["last_launch"], r["last_active"], r["last_edit"], r["last_git"],
+               r["last_touch"], r["last_restore_end"]]
+        # a restore that stalls for 24 h stops counting as activity (design: Edge cases)
+        if r["state"] == "RESTORING" and r["restore_progress_at"] and now - r["restore_progress_at"] < DAY:
+            sig.append(r["restore_progress_at"])
+        newest = max((min(s, now) for s in sig if s is not None), default=now)
+        return max(0.0, (now - newest) / DAY)
+
+    def settle_s(self) -> float:
+        return self.cfg.activity.settle_minutes * 60
+
+    def is_active(self, r, handles=None) -> bool:
+        """Active: process handle inside, changed within settle_minutes, git lock, or a transfer is running."""
+        if r["id"] in self.busy:
+            return True
+        now = self.clock.now()
+        if r["last_change_seen"] and now - r["last_change_seen"] < self.settle_s():
+            return True
+        if r["kind"] == "dir" and os.path.isdir(r["path"]) and not r["locked"]:
+            for n in ("index.lock", "HEAD.lock", "config.lock", "shallow.lock", "packed-refs.lock"):
+                if os.path.exists(os.path.join(r["path"], ".git", n)):
+                    return True
+        if r["locked"]:
+            return False                     # nobody can have it open when it is closed (handles checked at lock time)
+        h = handles if handles is not None else self.handles_fn(r["path"])
+        return bool(h)
+
+    def file_rows(self, cid: str, states: tuple | None = None):
+        if states:
+            ph = ",".join("?" * len(states))
+            return self.db.q(f"SELECT * FROM files WHERE container_id=? AND state IN ({ph}) ORDER BY rel", (cid, *states))
+        return self.db.q("SELECT * FROM files WHERE container_id=? ORDER BY rel", (cid,))
+
+    def container_dict(self, r, *, detail: bool = False) -> dict:
+        counts = self.journal.file_counts(r["id"])
+        size = int(self.db.scalar("SELECT COALESCE(SUM(size),0) FROM files WHERE container_id=?", (r["id"],), 0))
+        local = int(self.db.scalar("SELECT COALESCE(SUM(size),0) FROM files WHERE container_id=? AND state IN "
+                                   "('NEW','DIRTY','SYNCED','EVICTING')", (r["id"],), 0))
+        col = self.db.one("SELECT name FROM collections WHERE id=?", (r["collection_id"],))
+        d = {"id": r["id"], "name": r["name"], "collection": col["name"] if col else None, "path": r["path"],
+             "kind": r["kind"], "state": self.effective_state(r), "base_state": r["state"], "attention": r["attention"],
+             "pinned": bool(r["pinned"]), "pin_source": r["pin_source"], "locked": bool(r["locked"]),
+             "size_bytes": size, "local_bytes": local, "files": counts, "idle_days": round(self.idle_days(r), 3),
+             "drive_path": r["drive_path"], "busy": self.busy.get(r["id"]), "managed": bool(r["managed"]),
+             "unsynced": counts.get("NEW", 0) + counts.get("DIRTY", 0), "last_error": r["last_error"],
+             "registered_at": r["registered_at"], "last_restore_end": r["last_restore_end"],
+             "last_verified": r["last_verified"]}
+        if detail:
+            d["signals"] = {k: r[k] for k in ("last_launch", "last_active", "last_edit", "last_git", "last_touch",
+                                              "last_restore_end", "registered_at")}
+            d["journal"] = [dict(t) for t in self.db.q(
+                "SELECT id,kind,who,reason,rules,planned_bytes,status,created_at,finished_at,summary FROM txns "
+                "WHERE container_id=? ORDER BY id DESC LIMIT 20", (r["id"],))]
+        return d
+
+    # ---- notices ----------------------------------------------------------------------------------------------
+    def notice(self, kind: str, severity: str, message: str, *, container_id: str | None = None, data=None) -> None:
+        """Stored (so they survive until someone logs in), streamed, and sent to the desktop notifier if any.
+        An identical unread notice is refreshed instead of duplicated (one loud notification, not a flood)."""
+        now = self.clock.now()
+        ex = self.db.one("SELECT id FROM notices WHERE kind=? AND delivered=0 AND COALESCE(container_id,'')=?",
+                         (kind, container_id or ""))
+        if ex:
+            self.db.exec("UPDATE notices SET ts=?, message=?, data_json=? WHERE id=?",
+                         (now, message, json.dumps(data) if data is not None else None, ex["id"]))
+            return
+        self.db.exec("INSERT INTO notices(ts,kind,severity,message,container_id,data_json) VALUES(?,?,?,?,?,?)",
+                     (now, kind, severity, message, container_id, json.dumps(data) if data is not None else None))
+        self.events.emit("notice", kind=kind, severity=severity, message=message, container=container_id, data=data)
+        if self.notifier:
+            try:
+                self.notifier(kind, severity, message)
+            except Exception:
+                pass
+
+    def clear_notice(self, kind: str, container_id: str | None = None) -> None:
+        self.db.exec("UPDATE notices SET delivered=1 WHERE kind=? AND COALESCE(container_id,'')=?", (kind, container_id or ""))
+
+    def state_changed(self, cid: str) -> None:
+        r = self.db.one("SELECT * FROM containers WHERE id=?", (cid,))
+        if r:
+            self.events.emit("state", container=cid, name=r["name"], state=self.effective_state(r))
