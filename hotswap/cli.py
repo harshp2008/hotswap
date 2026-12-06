@@ -75,7 +75,42 @@ def _parser() -> argparse.ArgumentParser:
     add("doctor", "self-checks")
     add("reload", "reload the config file")
     add("watch", "print the event stream")
+    add("setup-area", "create the area identity and the Games/Projects/Files folders (asks first)",
+        flag("--config", help="config file (default: the usual one)"))
     return ap
+
+
+def setup_area(cfg, *, ismount_fn=os.path.ismount, uuid_fn=None, input_fn=input, out=sys.stdout) -> int:
+    """Runs locally (no daemon): show exactly what would be created, ask y/n, then create only that."""
+    from .area import SetupRefused, fs_uuid, setup_apply, setup_plan
+    try:
+        plan = setup_plan(cfg, ismount_fn=ismount_fn, uuid_fn=uuid_fn or fs_uuid)
+    except SetupRefused as e:
+        print(f"hotswap setup-area: refused: {e}", file=sys.stderr)
+        return 1
+    if not plan:
+        print(f"{cfg.area.mount} is already set up (identity {cfg.area.area_id!r}, all folders present). Nothing to do.",
+              file=out)
+        return 0
+    print(f"hotswap setup-area would create in {cfg.area.mount}:", file=out)
+    for what, path, note in plan:
+        print(f"  {what:<6} {path}   ({note})", file=out)
+    print("Nothing else is written. Registering the collections is a separate step (hotswap register --collection).",
+          file=out)
+    try:
+        ans = input_fn("Create these? [y/N] ").strip().lower()
+    except EOFError:
+        ans = ""
+    if ans not in ("y", "yes"):
+        print("nothing created", file=out)
+        return 1
+    try:
+        for p in setup_apply(plan, cfg.area.area_id):
+            print(f"created {p}", file=out)
+    except FileExistsError as e:
+        print(f"hotswap setup-area: stopped, {e.filename} appeared meanwhile; nothing was replaced", file=sys.stderr)
+        return 1
+    return 0
 
 
 def _args_for(a) -> dict:
@@ -144,6 +179,13 @@ def _human(cmd: str, r: dict) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = _parser()
     a = ap.parse_args(argv)
+    if a.cmd == "setup-area":
+        try:
+            cfg = load_config(a.config or default_config_path(), live_allowed=True)
+        except ConfigError as e:
+            print(f"hotswap setup-area: config error: {e}", file=sys.stderr)
+            return 1
+        return setup_area(cfg)
     path = socket_path(a)
     try:
         cl = Client(path, timeout=7200)

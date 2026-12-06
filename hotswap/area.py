@@ -5,8 +5,8 @@ database (and the config's area_id when set), and (3) the filesystem UUID matche
 Otherwise it enters AREA_UNMOUNTED: one notification, nothing else. The immutable-empty-mountpoint guard
 (`chattr +i`) is done once by the human with sudo; the daemon only reports whether it can see the marker.
 
-The daemon never writes `.hotswap-area-id` on its own. `init_area` exists for the test harness and the future
-`hotswap setup-area`.
+The daemon never writes `.hotswap-area-id` on its own. `init_area` exists for the test harness; the human runs
+`hotswap setup-area` (setup_plan / setup_apply below), which shows its plan and asks before writing anything.
 """
 from __future__ import annotations
 
@@ -91,3 +91,72 @@ def init_area(mount: str, area_id: str | None = None) -> str:
         fh.flush()
         os.fsync(fh.fileno())
     return aid
+
+
+# ---- hotswap setup-area ------------------------------------------------------------------------------------------------
+SETUP_COLLECTIONS = (("Games", "dir"), ("Projects", "dir"), ("Files", "file"))
+
+
+class SetupRefused(Exception):
+    pass
+
+
+def setup_plan(cfg, *, ismount_fn=os.path.ismount, uuid_fn=fs_uuid) -> list[tuple[str, str, str]]:
+    """What `hotswap setup-area` would create in the real area: [(what, path, note)]. Nothing is written here.
+    Refuses unless the configured mount is a real mount point (not a symlink), [area] area_id is set and valid, the
+    filesystem UUID matches when [area] uuid is set, and any existing identity file holds the configured id."""
+    m = cfg.area.mount
+    aid = cfg.area.area_id
+    if not aid:
+        raise SetupRefused("[area] area_id is not set in the config: set it first, it is what the area will be called")
+    if not all(ch.isalnum() or ch in "-_" for ch in aid) or len(aid) > 64:
+        raise SetupRefused(f"[area] area_id {aid!r} may only hold letters, digits, '-' and '_' (at most 64)")
+    if os.path.islink(m):
+        raise SetupRefused(f"{m} is a symlink; give the real mount point")
+    if not os.path.isdir(m):
+        raise SetupRefused(f"{m} does not exist")
+    if not ismount_fn(m):
+        raise SetupRefused(f"{m} is not a mount point: mount the partition first (setup-area never writes to the "
+                           "empty folder under it)")
+    if cfg.area.uuid:
+        got = uuid_fn(m)
+        if got != cfg.area.uuid:
+            raise SetupRefused(f"filesystem UUID at {m} is {got or 'unknown'!r}, the config expects {cfg.area.uuid!r}")
+    plan: list[tuple[str, str, str]] = []
+    mk = os.path.join(m, MARKER)
+    if os.path.lexists(mk):
+        if os.path.islink(mk) or not os.path.isfile(mk):
+            raise SetupRefused(f"{mk} exists but is not a regular file")
+        with open(mk, "r", encoding="utf-8") as fh:
+            have = fh.read().strip()
+        if have != aid:
+            raise SetupRefused(f"{mk} already holds area id {have!r}, the config says {aid!r}: this is not the area "
+                               "the config describes")
+    else:
+        plan.append(("file", mk, f"area identity {aid!r}"))
+    for name, mode in SETUP_COLLECTIONS:
+        p = os.path.join(m, name)
+        note = "collection (each subfolder is one container)" if mode == "dir" else \
+            "collection in file mode (each file is one container); register it with --mode file"
+        if os.path.lexists(p):
+            if os.path.islink(p) or not os.path.isdir(p):
+                raise SetupRefused(f"{p} exists but is not a plain folder")
+            continue
+        plan.append(("folder", p, note))
+    return plan
+
+
+def setup_apply(plan: list[tuple[str, str, str]], area_id: str) -> list[str]:
+    """Create exactly what the plan lists, never replacing anything (O_EXCL / mkdir fail if it appeared since)."""
+    done = []
+    for what, path, _note in plan:
+        if what == "file":
+            fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644)
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(area_id + "\n")
+                fh.flush()
+                os.fsync(fh.fileno())
+        else:
+            os.mkdir(path, 0o755)
+        done.append(path)
+    return done
