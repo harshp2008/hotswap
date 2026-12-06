@@ -70,15 +70,19 @@ class FakeHandles:
 
 class Env:
     def __init__(self, *, live: bool = True, capacity_mb: int = 64, cfg: dict | None = None, area_id: str = "testarea1",
-                 name: str = "t", strict_drive: bool = True):
+                 name: str = "t", strict_drive: bool = True, root: str | None = None):
         base = sandbox_root()
-        self.root = tempfile.mkdtemp(prefix=f"{name[:6]}-", dir=base)
-        assert self.root.startswith(base)
+        if root is None:
+            self.root = tempfile.mkdtemp(prefix=f"{name[:6]}-", dir=base)
+        else:
+            self.root = root                              # re-opening an existing throwaway tree (crash tests)
+        assert os.path.realpath(self.root).startswith(os.path.realpath(base))
+        self._kw = dict(live=live, capacity_mb=capacity_mb, cfg=cfg, area_id=area_id, name=name, strict_drive=strict_drive)
         self.area = os.path.join(self.root, "area")
         self.drive_dir = os.path.join(self.root, "drive")
         self.state = os.path.join(self.root, "st")
-        os.makedirs(self.area)
-        os.makedirs(self.state)
+        os.makedirs(self.area, exist_ok=True)
+        os.makedirs(self.state, exist_ok=True)
         assert os.path.realpath(self.area) != REAL_AREA and not os.path.realpath(self.area).startswith(REAL_AREA + "/")
         self.area_id = init_area(self.area, area_id)
         self.capacity = capacity_mb * MB
@@ -99,11 +103,33 @@ class Env:
         self.cfg = build(base_cfg, live_allowed=True)
         self.paths = resolve_paths(self.cfg)
         self.fd = FakeDrive(self.drive_dir, strict=strict_drive)
-        self.clock = FakeClock(time.time())
+        self.clock = FakeClock(max(time.time(), self._saved_clock()))
         self.space = FakeSpace(self.capacity, os.path.join(self.area, ".hotswap-stage"))
         self.handles = FakeHandles()
         self._rnd = random.Random(1234)
         self.svc = self._new_service()
+
+    # ---- re-opening from another process ------------------------------------------------------------------------
+    def save_meta(self) -> None:
+        """Persist what a child process needs to rebuild this Env: constructor args and the fake clock."""
+        import json
+        with open(os.path.join(self.root, "env.json"), "w") as fh:
+            json.dump({"kw": self._kw, "clock": self.clock.now()}, fh)
+
+    def _saved_clock(self) -> float:
+        import json
+        try:
+            with open(os.path.join(self.root, "env.json")) as fh:
+                return float(json.load(fh)["clock"])
+        except (OSError, KeyError, ValueError):
+            return 0.0
+
+    @classmethod
+    def open(cls, root: str) -> "Env":
+        import json
+        with open(os.path.join(root, "env.json")) as fh:
+            kw = json.load(fh)["kw"]
+        return cls(root=root, **kw)
 
     # ---- service lifecycle ------------------------------------------------------------------------------------
     def _new_service(self, cfg=None) -> Service:
