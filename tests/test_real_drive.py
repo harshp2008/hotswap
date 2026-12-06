@@ -21,6 +21,7 @@ import time
 
 import pytest
 
+from hotswap.config import default_config
 from hotswap.errors import DuplicateName, Offline, RateLimited, RemoteError
 from hotswap.history import DriveStore
 from hotswap.rclone import RcloneRemote, _classify
@@ -124,7 +125,10 @@ RUN_ID = os.urandom(3).hex()        # every run uses its own sub-folders, so lef
 
 def remote(sub: str, **kw) -> Counting:
     assert BASE.split(":", 1)[1].startswith("HotSwap-TEST-")
-    return Counting(f"{BASE}/{sub}-{RUN_ID}", tpslimit=4, transfers=1, **kw)
+    # the daemon's own default transfer settings, so that the recorded timings are the ones a user would see
+    s = default_config().sync
+    return Counting(f"{BASE}/{sub}-{RUN_ID}", tpslimit=s.tpslimit, transfers=s.transfers, checkers=s.checkers,
+                    bwlimit=s.bwlimit_while_active, **kw)
 
 
 def rclone(*args, timeout=300) -> subprocess.CompletedProcess:
@@ -442,6 +446,7 @@ def listing(e, ref):
 def test_batch_of_200_files_timed_end_to_end(world):
     e = world
     files = small_files()
+    rec("batch settings", 0, transfers=e.fd.transfers, checkers=e.fd.checkers, tpslimit=e.fd.tpslimit, bwlimit=e.fd.bwlimit)
     c = e.make("Games", "b200", files, idle=40, sync=False)
     before = e.snapshot_tree(c["path"])
     t = time.time()
