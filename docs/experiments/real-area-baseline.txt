@@ -1,0 +1,5 @@
+mount: /mnt/hotswap /dev/nvme0n1p3 ext4   rw,noatime
+root-stat: 2 harsh 755 mtime=1796569362 ctime=1796569362
+entries: lost+found 
+lost+found-stat: 11 root 700 mtime=1796566672 ctime=1796566672
+used-bytes: 24576
