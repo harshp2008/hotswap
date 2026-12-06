@@ -16,8 +16,8 @@ from .catalog import Catalog
 from .config import load_config, resolve_paths
 from .context import Ctx
 from .db import Database
-from .errors import (AreaUnmounted, AuthBroken, Cancelled, ConfigError, DiskFull, HotswapError, Offline, Refused,
-                     RemoteError, VerifyMismatch)
+from .errors import (AreaUnmounted, AuthBroken, Cancelled, ConfigError, DiskFull, DuplicateName, HotswapError, Offline,
+                     RateLimited, Refused, RemoteError, VerifyMismatch)
 from .events import CancelToken
 from .lock import window
 from .offload import MARKERS, OffloadEngine
@@ -32,6 +32,7 @@ from .sync import SyncEngine, manifest_rel
 from .util import DAY, atomic_write, gb, human, md5_file
 
 TRANSFER_KINDS = ("offload", "restore")
+NETWORK_JOBS = ("offload", "restore", "sync")      # probed before they start; cleaner/quota probe in each offload
 # D8: commands that write into the area (markers, files, modes) or to Drive by themselves; refused in observe mode.
 # offload / restore / make-room stay allowed: in observe (as in dry-run) they only plan and log.
 OBSERVE_REFUSED = ("register", "unregister", "keep", "unkeep", "resolve", "undo", "history-restore")
@@ -45,6 +46,7 @@ class Job:
     who: str
     args: dict = field(default_factory=dict)
     state: str = "queued"           # queued running waiting_network done failed cancelled
+    parked: bool = False            # it has waited for the network: conditions are re-checked before it runs
     created: float = 0.0
     started: float | None = None
     finished: float | None = None
@@ -513,9 +515,10 @@ class Service:
         with self._jl:
             if cid and kind in TRANSFER_KINDS:
                 self._dup_check(cid)
-            if kind in ("cleaner", "quota") and any(j.kind == kind and j.state in ("queued", "running") for j in self.jobs):
+            alive = ("queued", "running", "waiting_network")
+            if kind in ("cleaner", "quota") and any(j.kind == kind and j.state in alive for j in self.jobs):
                 raise Refused("a cleaner run is already queued or running", code="already_queued")
-            if kind == "sync" and any(j.kind == "sync" and j.container_id == cid and j.state in ("queued", "running") for j in self.jobs):
+            if kind == "sync" and any(j.kind == "sync" and j.container_id == cid and j.state in alive for j in self.jobs):
                 raise Refused("already queued", code="already_queued")
             self._job_seq += 1
             j = Job(self._job_seq, kind, cid, who, args or {}, created=self.clock.now())
@@ -543,13 +546,44 @@ class Service:
                     j.state = "running"
                     j.started = self.clock.now()
                     return j
-                if j.state == "waiting_network" and self.clock.now() >= j.wake_at:
+            due = [j for j in self.jobs if j.state == "waiting_network" and self.clock.now() >= j.wake_at]
+        if not due:
+            return None
+        up = self._drive_up()                   # one probe for all of them, outside the lock: commands stay responsive
+        with self._jl:
+            for j in due:
+                if j.state != "waiting_network":
+                    continue
+                if not up:
                     j.wake_at = self.clock.now() + 30
-                    if self.ctx.store.reachable():
-                        j.state = "running"
-                        j.started = self.clock.now()
-                        return j
+                    continue
+                j.state = "running"
+                j.started = self.clock.now()
+                return j
         return None
+
+    def _park_offline(self, job: Job, err: dict) -> None:
+        """No network: the job stays queued and runs later. Nothing is failed or undone."""
+        job.state = "waiting_network"
+        job.parked = True
+        job.wake_at = self.clock.now() + 30
+        job.error = err
+        self.ctx.notice("restore_waiting" if job.kind == "restore" else "job_waiting", "info",
+                        f"{job.kind} waits for the network: {err.get('message', '')[:200]}", container_id=job.container_id)
+        self.events.emit("job", op=job.kind, container=job.container_id, state="waiting_network", job=job.id)
+        with self._cv:
+            self._cv.notify_all()
+
+    def _used_since(self, job: Job) -> bool:
+        """A manual offload that waited for the network is dropped if the container was used in the meantime."""
+        ctx = self.ctx
+        try:
+            scan_container(ctx.db, ctx.journal, ctx.cfg, ctx.clock, ctx.row(job.container_id))
+        except OSError:
+            pass
+        c = ctx.row(job.container_id)
+        touched = max(c["last_active"] or 0, c["last_change_seen"] or 0, c["last_launch"] or 0)
+        return touched > job.created or bool(ctx.handles_fn(c["path"]))
 
     def serve_jobs(self, stop: threading.Event, tick_every: float = 5.0) -> None:
         """Worker thread body."""
@@ -572,26 +606,33 @@ class Service:
     def _execute(self, job: Job) -> None:
         ctx = self.ctx
         self.events.emit("job", op=job.kind, container=job.container_id, state="running", job=job.id)
+        job.error = None
         try:
-            if job.kind == "offload":
+            if job.kind in NETWORK_JOBS and not self._drive_up():
+                raise Offline("Drive does not answer")
+            if job.parked and job.kind == "offload" and job.who != "auto" and self._used_since(job):
+                job.result = {"cancelled": True, "reason": "used since the offload was asked for"}
+                ctx.notice("offload_dropped", "info", f"{ctx.row(job.container_id)['name']} was used while its offload waited "
+                           "for the network; it was not offloaded", container_id=job.container_id)
+            elif job.kind == "offload":
                 job.result = self._job_offload(job)
             elif job.kind == "restore":
                 job.result = self._job_restore(job)
             elif job.kind == "sync":
+                if job.parked:
+                    ctx.db.update("containers", "id", job.container_id, next_retry_at=None)      # the wait is over
                 job.result = self.sync.sync_container(job.container_id, force=job.args.get("force", False)).to_dict()
+                if job.result.get("deferred") == "offline":
+                    raise Offline("; ".join(job.result.get("errors") or ["connection lost during the sync"])[-300:])
             elif job.kind in ("cleaner", "quota"):
                 job.result = self._job_cleaner(job)
             job.state = "cancelled" if (job.result or {}).get("cancelled") else "done"
-        except Offline as e:
-            if job.kind == "restore":                                 # D10: finished files stay, resume when the net is back
-                job.state = "waiting_network"
-                job.wake_at = self.clock.now() + 30
-                job.error = e.to_dict()
-                ctx.notice("restore_waiting", "info", f"restore waits for the network: {e.message}",
-                           container_id=job.container_id)
-                self.events.emit("job", op=job.kind, container=job.container_id, state="waiting_network", job=job.id)
-                with self._cv:
-                    self._cv.notify_all()
+        except Offline as e:                                          # D10, D31: finished files stay, the job waits
+            self._park_offline(job, e.to_dict())
+            return
+        except RemoteError as e:
+            if not isinstance(e, (RateLimited, AuthBroken, DuplicateName)) and not self._drive_up():
+                self._park_offline(job, e.to_dict())                  # it looked like the network and it was
                 return
             job.state, job.error = "failed", e.to_dict()
         except HotswapError as e:
@@ -622,7 +663,9 @@ class Service:
                 pass
             unsynced = ctx.journal.file_counts(cid)
             if unsynced.get("NEW", 0) or unsynced.get("DIRTY", 0):     # the same transaction as auto offload: sync first
-                self.sync.sync_container(cid, force=True)
+                synced = self.sync.sync_container(cid, force=True)
+                if synced.deferred == "offline":
+                    raise Offline("connection lost while syncing before the offload")
                 unsynced = ctx.journal.file_counts(cid)
                 if (unsynced.get("NEW", 0) or unsynced.get("DIRTY", 0)) and not ctx.dry_run:
                     raise Refused("some files could not be uploaded and verified; nothing was offloaded", code="unsynced",
@@ -678,6 +721,14 @@ class Service:
             reason = "collection quota exceeded"
         else:
             need = job.args["need"]
+            if job.parked:                      # it waited: free what is needed NOW, never what was needed then
+                free = ctx.free_bytes()
+                if "want" in job.args:
+                    need = max(0, job.args["want"] - free)
+                elif job.who == "auto":
+                    need = cleaner_need(free, gb(self.cfg.eviction.low_free_gb), gb(self.cfg.eviction.target_free_gb))
+                if need <= 0:
+                    return {"actions": [], "notices": [], "freed_bytes": 0, "shortfall_bytes": 0, "not_needed": True}
             plan = plan_eviction(self.views(), need, self.params())
             reason = job.args.get("reason", f"free space low, need {human(need)}")
         for n in plan.notices:
@@ -740,7 +791,9 @@ class Service:
         self._need_area()
         need = int(args.get("bytes") or gb(float(args["gb"])))
         free = self.ctx.free_bytes()
-        job = self._submit("cleaner", None, who, {"need": max(0, need - free) if args.get("absolute", True) else need,
+        absolute = args.get("absolute", True)
+        job = self._submit("cleaner", None, who, {"need": max(0, need - free) if absolute else need,
+                                                  **({"want": need} if absolute else {}),
                                                   "reason": f"make-room {human(need)} requested (free {human(free)})"})
         return self._job_reply(job, args)
 

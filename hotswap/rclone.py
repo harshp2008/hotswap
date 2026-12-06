@@ -13,6 +13,7 @@ import json
 import os
 import re
 import subprocess
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
@@ -74,14 +75,20 @@ _NAME_IN_LOG = re.compile(r"((?:ERROR|NOTICE|INFO|DEBUG) *: ).*?(?=: (?:Failed|f
 _QUOTED = re.compile(r'"[^"\n]*"')
 
 
+_NETWORK = ("no such host", "dial tcp", "i/o timeout", "network is unreachable", "connection refused", "context deadline exceeded",
+            "tls handshake", "proxyconnect", "no route to host", "connection reset by peer", "awaiting response headers",
+            "client.timeout exceeded", "failure in name resolution")
+
+
 def _classify(stderr: str, rc: int) -> RemoteError | Offline:
     s = _QUOTED.sub('""', _NAME_IN_LOG.sub(r"\1<file>", stderr)).lower()
-    if any(k in s for k in ("invalid_grant", "couldn't fetch token", "token expired", "oauth2: cannot fetch")):
+    network = any(k in s for k in _NETWORK)
+    # a token that cannot be refreshed because there is no network is "offline", not a broken login (B30)
+    if "invalid_grant" in s or (not network and any(k in s for k in ("couldn't fetch token", "token expired", "oauth2: cannot fetch"))):
         return AuthBroken(stderr.strip()[-400:])
     if any(k in s for k in ("ratelimitexceeded", "rate limit", "userratelimit")) or re.search(r"\b429\b", s):
         return RateLimited(stderr.strip()[-400:])
-    if any(k in s for k in ("no such host", "dial tcp", "i/o timeout", "network is unreachable",
-                            "connection refused", "context deadline exceeded", "tls handshake")):
+    if network:
         return Offline(stderr.strip()[-400:])
     if "duplicate" in s:
         return DuplicateName(stderr.strip()[-400:])
@@ -91,7 +98,8 @@ def _classify(stderr: str, rc: int) -> RemoteError | Offline:
 class RcloneRemote(Remote):
     def __init__(self, base: str, *, binary: str = "rclone", config: str = "", tpslimit: float = 4,
                  transfers: int = 4, checkers: int = 8, bwlimit: str = "", timeout_s: float = 3600,
-                 probe_timeout_s: float = 10, extra: list[str] | None = None):
+                 probe_timeout_s: float = 10, contimeout_s: float = 5, io_timeout_s: float = 60, retries: int = 2,
+                 low_level_retries: int = 3, watch_after_s: float = 20, extra: list[str] | None = None):
         self.base = base.rstrip("/")
         self.binary = binary
         self.config = config
@@ -101,6 +109,11 @@ class RcloneRemote(Remote):
         self.bwlimit = bwlimit
         self.timeout_s = timeout_s
         self.probe_timeout_s = probe_timeout_s
+        self.contimeout_s = contimeout_s
+        self.io_timeout_s = io_timeout_s
+        self.retries = retries
+        self.low_level_retries = low_level_retries
+        self.watch_after_s = watch_after_s
         self.extra = extra or []
 
     # ---- plumbing --------------------------------------------------------------------------------------------
@@ -108,32 +121,59 @@ class RcloneRemote(Remote):
         path = path.strip("/")
         return self.base if not path else f"{self.base}/{path}"
 
-    def _common(self) -> list[str]:
-        a = ["--retries", "3", "--low-level-retries", "10", "--tpslimit", str(self.tpslimit)]
+    def _common(self, own: list[str] = ()) -> list[str]:
+        """Flags for every call. One that the call sets itself is left out: rclone would take the later value (B29)."""
+        flags = {"--retries": str(self.retries), "--low-level-retries": str(self.low_level_retries),
+                 "--contimeout": f"{self.contimeout_s:g}s", "--timeout": f"{self.io_timeout_s:g}s", "--tpslimit": str(self.tpslimit)}
         if self.config:
-            a += ["--config", self.config]
-        return a + self.extra
+            flags["--config"] = self.config
+        return [x for k, v in flags.items() if k not in own for x in (k, v)] + self.extra
 
     def _run(self, args: list[str], *, stdin: bytes | None = None, timeout: float | None = None,
-             ok_codes=(0,)) -> subprocess.CompletedProcess:
-        cmd = [self.binary, *args, *self._common()]
+             ok_codes=(0,), watch: bool = True) -> subprocess.CompletedProcess:
+        cmd = [self.binary, *args, *self._common(args)]
         try:
-            r = subprocess.run(cmd, input=stdin, capture_output=True, timeout=timeout or self.timeout_s)
-        except subprocess.TimeoutExpired as e:
-            raise Offline(f"rclone timed out: {' '.join(args[:2])}") from e
+            p = subprocess.Popen(cmd, stdin=subprocess.PIPE if stdin is not None else subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except FileNotFoundError as e:
             raise RemoteError(f"rclone binary not found: {self.binary}") from e
+        r = self._wait(p, args, stdin, timeout or self.timeout_s, watch)
         if r.returncode not in ok_codes:
             raise _classify(r.stderr.decode("utf-8", "replace"), r.returncode)
         return r
 
+    def _wait(self, p, args, stdin, limit: float, watch: bool) -> subprocess.CompletedProcess:
+        """Wait for rclone. A call that runs long is checked with the probe: if the remote stops answering (twice in a
+        row) the call is ended as Offline. rclone alone can take a minute or more to give up, for example while it
+        retries a token refresh; a healthy slow transfer is left alone."""
+        what = " ".join(args[:2])
+        end = time.monotonic() + limit
+        try:
+            while True:
+                left = end - time.monotonic()
+                if left <= 0:
+                    raise Offline(f"rclone timed out: {what}")
+                try:
+                    out, err = p.communicate(stdin, timeout=min(left, self.watch_after_s) if watch else left)
+                    return subprocess.CompletedProcess(p.args, p.returncode, out, err)
+                except subprocess.TimeoutExpired:
+                    stdin = None                           # already handed over
+                    if watch and end > time.monotonic() and not self.reachable() and not self.reachable():
+                        raise Offline(f"the remote stopped answering during: {what}") from None
+        finally:
+            if p.poll() is None:
+                p.kill()
+                p.communicate()
+
     # ---- interface -------------------------------------------------------------------------------------------
     def reachable(self) -> bool:
+        """One bounded question to the remote: at most `probe_timeout_s` in total, whatever the network does."""
         remote_root = self.base.split(":", 1)[0] + ":" if ":" in self.base else self.base
+        t = self.probe_timeout_s
         try:
-            self._run(["lsf", remote_root, "--max-depth", "1", "--dirs-only", "--timeout", f"{int(self.probe_timeout_s)}s",
-                       "--contimeout", f"{int(self.probe_timeout_s)}s", "--retries", "1", "--low-level-retries", "1"],
-                      timeout=self.probe_timeout_s + 5, ok_codes=(0, 3))   # 3 = folder missing: the service still answered
+            self._run(["lsf", remote_root, "--max-depth", "1", "--dirs-only", "--timeout", f"{t:g}s",
+                       "--contimeout", f"{t * 0.8:g}s", "--retries", "1", "--low-level-retries", "1"],
+                      timeout=t, ok_codes=(0, 3), watch=False)         # 3 = folder missing: the service still answered
             return True
         except (Offline, RemoteError):
             return False
@@ -141,7 +181,6 @@ class RcloneRemote(Remote):
     @staticmethod
     def _entry(j: dict) -> RemoteEntry:
         import calendar
-        import time
         mt = 0.0
         try:
             mt = calendar.timegm(time.strptime(j["ModTime"][:19], "%Y-%m-%dT%H:%M:%S"))

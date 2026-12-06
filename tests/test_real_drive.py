@@ -10,6 +10,7 @@ uploads). Timings go to the JSON-lines file named by HOTSWAP_REAL_DRIVE_OUT.
 The folder is created beforehand and removed afterwards by scripts/real_drive_cleanup.py (verified listing).
 Local side: the usual sandbox area; nothing here can reach /mnt/hotswap.
 """
+import hashlib
 import json
 import os
 import re
@@ -50,6 +51,42 @@ def rec(label: str, secs: float, **extra) -> None:
 
 class Counting(RcloneRemote):
     """RcloneRemote that adds up the bytes it uploads (the 50 MB budget) and times every call."""
+
+    kill_after = None                 # seconds: the next batch `rclone copy` is SIGKILLed after this long
+
+    def _run(self, args, **kw):
+        if args[0] == "copy" and self.kill_after:
+            secs, self.kill_after = self.kill_after, None
+            p = subprocess.Popen([self.binary, *args, *self._common()], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                                 stderr=subprocess.DEVNULL)
+            try:
+                p.communicate(kw.get("stdin"), timeout=secs)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                p.wait()
+                rec("batch rclone killed", secs)
+                raise Offline("connection lost (the test killed rclone mid-batch)")
+            raise AssertionError("the batch finished before it could be killed")
+        return super()._run(args, **kw)
+
+    def upload_many(self, local_root, prefix, rels, *, nbytes=0):
+        UPLOADED[0] += nbytes
+        assert UPLOADED[0] < LIMIT, "real-Drive test budget (50 MB of uploads) exceeded"
+        t = time.time()
+        super().upload_many(local_root, prefix, rels, nbytes=nbytes)
+        rec("upload batch", time.time() - t, files=len(rels), bytes=nbytes)
+
+    def download_many(self, prefix, local_root, rels, *, nbytes=0):
+        t = time.time()
+        super().download_many(prefix, local_root, rels, nbytes=nbytes)
+        rec("download batch", time.time() - t, files=len(rels), bytes=nbytes)
+
+    def lsjson(self, path="", recursive=False):
+        t = time.time()
+        out = super().lsjson(path, recursive)
+        if recursive:
+            rec("recursive listing", time.time() - t, entries=len(out))
+        return out
 
     def upload(self, local, path):
         UPLOADED[0] += os.path.getsize(local)
@@ -179,18 +216,20 @@ def test_offline_by_bad_remote_name_and_by_dead_proxy(monkeypatch):
     with pytest.raises(RemoteError) as ei:
         bad.stat("a.txt")
     rec("error class for an unknown remote", 0, cls=type(ei.value).__name__, text=str(ei.value)[:120])
-    # a real network failure: every HTTPS request goes to a closed local port
-    for k in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
-        monkeypatch.setenv(k, "http://127.0.0.1:9")
-    rem = remote("t3")
-    t = time.time()
-    assert rem.reachable() is False
-    rec("reachable() through a dead proxy", time.time() - t)
-    t = time.time()
-    with pytest.raises(Offline) as ei2:
-        rem.stat("a.txt")
-    rec("stat through a dead proxy raises Offline", time.time() - t, text=str(ei2.value)[:120])
-    assert time.time() - t < 120, "an offline Drive must fail in a bounded time, never hang"
+    # a real network failure: every HTTPS request goes to a proxy that is closed (refused) or unroutable (silence)
+    for label, proxy in (("closed port", "http://127.0.0.1:9"), ("unroutable", "http://192.0.2.1:3128")):
+        for k in ("HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+            monkeypatch.setenv(k, proxy)
+        rem = remote("t3")
+        t = time.time()
+        assert rem.reachable() is False
+        rec(f"reachable() through a dead proxy ({label})", time.time() - t)
+        assert time.time() - t < 11.5, "the probe is bounded by probe_timeout_s (10 s)"
+        t = time.time()
+        with pytest.raises(Offline) as ei2:
+            rem.stat("a.txt")
+        rec(f"stat through a dead proxy raises Offline ({label})", time.time() - t, text=str(ei2.value)[:120])
+        assert time.time() - t < 45, "watchdog: about watch_after_s + two probes at worst"
 
 
 # ---- 3. an upload that is killed half way, then resumed ----------------------------------------------------------------------
@@ -388,6 +427,89 @@ def test_error_text_classification_and_sequential_call_cost():
     rec("12 sequential stat calls", sum(times), min=round(min(times), 2), max=round(max(times), 2),
         avg=round(sum(times) / len(times), 2))
     assert max(times) < 60
+
+
+# ---- 7. batches: 200 small files, interrupted and resumed (phase 6b) ------------------------------------------------------------
+def small_files(n=200):
+    return {f"d{i % 4}/f{i:03d}.bin": os.urandom(2000 + i * 31) for i in range(n)}
+
+
+def listing(e, ref):
+    prefix = f"{e.area_id}/{e.svc.ctx.resolve(ref)['drive_path']}"
+    return {x.path: x for x in e.fd.lsjson(prefix, recursive=True) if not x.is_dir}
+
+
+def test_batch_of_200_files_timed_end_to_end(world):
+    e = world
+    files = small_files()
+    c = e.make("Games", "b200", files, idle=40, sync=False)
+    before = e.snapshot_tree(c["path"])
+    t = time.time()
+    e.sync(c["id"])
+    rec("BATCH sync 200 files (upload + verify + manifest)", time.time() - t, files=200)
+    assert set(e.files("b200").values()) == {"SYNCED"}, e.files("b200")
+    drive = listing(e, "b200")
+    for rel, data in files.items():
+        assert drive[rel].md5 == hashlib.md5(data).hexdigest(), rel
+    t = time.time()
+    assert e.offload("b200")["state"] == "done"
+    rec("BATCH offload 200 files (verify all, then delete)", time.time() - t)
+    t = time.time()
+    assert e.restore("b200")["state"] == "done"
+    rec("BATCH restore 200 files (download + verify)", time.time() - t)
+    assert e.snapshot_tree(c["path"]) == before
+
+
+def test_batch_interrupted_mid_upload_and_mid_download_resumes(world):
+    e = world
+    files = small_files()
+    c = e.make("Games", "b200x", files, idle=40, sync=False)
+    before = e.snapshot_tree(c["path"])
+    e.fd.kill_after = 30
+    assert "offline" in str(e.sync(c["id"]))
+    there = {r: x for r, x in listing(e, "b200x").items() if r in files}
+    rec("files complete on Drive after the upload was killed", 0, complete=len(there), of=len(files))
+    assert 0 < len(there) < len(files), len(there)
+    for rel, x in there.items():
+        assert x.md5 == hashlib.md5(files[rel]).hexdigest(), f"a partial object under a final name: {rel}"
+    sent = UPLOADED[0]
+    t = time.time()
+    e.sync(c["id"])
+    rec("resume sync after the kill", time.time() - t, already=len(there))
+    assert set(e.files("b200x").values()) == {"SYNCED"}
+    missing = sum(len(d) for r, d in files.items() if r not in there)
+    assert UPLOADED[0] - sent < missing + 100_000, "only what was missing (plus the manifest) is uploaded again"
+    assert e.offload("b200x")["state"] == "done"
+    e.fd.kill_after = 25
+    r = e.restore("b200x")
+    assert r["state"] == "waiting_network", r
+    st = e.files("b200x")
+    placed = sum(1 for k, v in st.items() if k in files and v == "SYNCED")
+    rec("files restored before the download was killed", 0, placed=placed, of=len(files))
+    assert placed < len(files)
+    assert os.stat(c["path"]).st_mode & 0o777 == 0, "a half restored container stays locked"
+    e.clock.advance(seconds=31)
+    t = time.time()
+    e.svc.run_jobs()
+    rec("resume restore after the kill", time.time() - t, remaining=len(files) - placed)
+    assert e.snapshot_tree(c["path"]) == before
+
+
+def test_old_per_file_path_on_ten_files_for_comparison():
+    from hotswap.config import build
+    from hotswap.db import Database
+    cfg = build({"mode": {"mode": "live"}}, live_allowed=True)
+    store = DriveStore(remote("old"), Database(":memory:"), cfg, FakeClock(1_800_000_000.0), "area1")
+    d = tmpdir()
+    srcs = [put(d, f"o{i}.bin", os.urandom(5000)) for i in range(10)]
+    t = time.time()
+    for i, p in enumerate(srcs):
+        store.put_file(p, f"G/o{i}.bin", md5=md5_file(p), size=5000)
+    rec("OLD per-file put_file x10", time.time() - t, files=10)
+    t = time.time()
+    for i in range(10):
+        store.download(f"G/o{i}.bin", os.path.join(d, f"back{i}"))
+    rec("OLD per-file download x10", time.time() - t, files=10)
 
 
 def test_zz_the_budget_was_respected():

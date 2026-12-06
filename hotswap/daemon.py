@@ -27,7 +27,9 @@ def build_remote(cfg, paths):
     base = os.environ.get("HOTSWAP_REMOTE_BASE") or cfg.area.drive_remote
     return RcloneRemote(base, binary=paths.rclone_binary, config=paths.rclone_config, tpslimit=cfg.sync.tpslimit,
                         transfers=cfg.sync.transfers, checkers=cfg.sync.checkers,
-                        bwlimit=cfg.sync.bwlimit_while_active)
+                        bwlimit=cfg.sync.bwlimit_while_active, probe_timeout_s=cfg.sync.probe_timeout_s,
+                        contimeout_s=cfg.sync.contimeout_s, io_timeout_s=cfg.sync.io_timeout_s, retries=cfg.sync.retries,
+                        low_level_retries=cfg.sync.low_level_retries, watch_after_s=cfg.sync.watch_after_s)
 
 
 def sd_notify(msg: str) -> None:

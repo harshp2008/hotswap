@@ -71,6 +71,12 @@ SCHEMA: dict[str, dict[str, tuple]] = {
         "checkers": (INT, 8, lambda v: v >= 1, "must be >= 1"),
         "batch_files": (INT, 1000, lambda v: v >= 1, "must be >= 1"),      # one rclone call moves at most this many files
         "batch_gb": (FLT, 2.0, _pos, "must be > 0"),                      # ... and about this many bytes (D29)
+        "probe_timeout_s": (FLT, 10.0, _pos, "must be > 0"),             # total time of one "is Drive there?" check
+        "contimeout_s": (FLT, 5.0, _pos, "must be > 0"),                 # rclone --contimeout
+        "io_timeout_s": (FLT, 60.0, _pos, "must be > 0"),                # rclone --timeout (idle connection)
+        "retries": (INT, 2, lambda v: v >= 1, "must be >= 1"),
+        "low_level_retries": (INT, 3, lambda v: v >= 1, "must be >= 1"),
+        "watch_after_s": (FLT, 20.0, _pos, "must be > 0"),               # a longer call is checked with the probe
         "bwlimit_while_active": (STR, "5M", None, ""),
         "bwlimit_idle": (STR, "", None, ""),
         "delete_grace_hours": (FLT, 24.0, _nonneg, "must be >= 0"),
