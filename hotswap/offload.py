@@ -30,6 +30,15 @@ from .safepath import UnsafePath, lstat_at, md5_at, open_dir, rmdir_at, split_re
 MARKERS = (".hotswap-id", ".hotswap-keep")
 
 
+# walk problems that mean "there is something here the database does not describe and no sync can upload" (B33):
+# locking the container would hide it, and the container would show as offloaded
+UNSYNCABLE = ("bad_name", "unreadable", "depth", "mountpoint")
+
+
+def _unsyncable(problems: dict) -> list[str]:
+    return [f"{k}: {d}" for k in UNSYNCABLE for d in (problems or {}).get(k, [])]
+
+
 def remove_empty_dirs(root: str, dirs: list) -> None:
     for rel in sorted((d for d in dirs), key=lambda d: -d.count("/")):
         rmdir_at(root, rel)                      # never through a symlinked component (B8)
@@ -87,13 +96,18 @@ class OffloadEngine:
             # B19: a locked container is never scanned or synced, so everything in it must be known and synced
             # BEFORE it is locked: pick up what changed since the last scan, then refuse while anything is unsynced
             from .scan import scan_container
+            problems = {}
             try:
-                scan_container(ctx.db, ctx.journal, ctx.cfg, ctx.clock, c)
+                problems = scan_container(ctx.db, ctx.journal, ctx.cfg, ctx.clock, c).problems or {}
             except OSError:
                 pass
             c = ctx.row(cid)
             if c["attention"]:
                 raise Refused(f"{c['name']} needs attention ({c['attention']})", code="attention")
+            hidden = _unsyncable(problems)
+            if hidden:                                   # B33: the lock would hide entries that can never be synced
+                raise Refused(f"{c['name']} holds entries that cannot be put on Drive ({hidden[0]}); nothing is "
+                              "offloaded while they are there", code="unsyncable", data={"entries": hidden[:10]})
             if not ctx.dry_run:
                 n = ctx.db.scalar("SELECT COUNT(*) FROM files WHERE container_id=? AND state IN ('NEW','DIRTY')", (cid,), 0)
                 if n:
@@ -160,7 +174,7 @@ class OffloadEngine:
                 live = self._live_listing(c)
                 outcomes = []
                 for r in batch:
-                    outcomes.append((r, ("to_synced", "no longer in live mode") if ctx.dry_run else self._one(c, r, live)))
+                    outcomes.append((r, ("to_synced", "no longer in live mode") if ctx.dry_run else self._one_guarded(c, r, live)))
                 with ctx.db.tx():
                     ok = [r["rel"] for r, o in outcomes if o[0] == "done"]
                     for r, o in outcomes:
@@ -195,7 +209,7 @@ class OffloadEngine:
         for r in rows:
             if cancel.cancelled:
                 break
-            o = self._one(c, r, live, delete=False)
+            o = self._one_guarded(c, r, live, delete=False)
             if o[0] == "done":
                 passed.append(r)
             else:
@@ -223,6 +237,48 @@ class OffloadEngine:
                 raise Refused("duplicate names on Drive", code="duplicate_names")
             seen[e.path] = e
         return seen
+
+    def _one_guarded(self, c, f, live, *, delete: bool = True) -> tuple:
+        """`_one`, but an OSError (a read error, the file vanishing between its lstat and its open...) becomes this
+        file's outcome instead of aborting the batch (B32): the files already unlinked in this batch are then still
+        committed as EVICTED with the others, never put back to SYNCED while they are gone."""
+        try:
+            return self._one(c, f, live, delete=delete)
+        except OSError as e:
+            return self._after_error(c, f, live, e)
+
+    def _after_error(self, c, f, live, err: OSError) -> tuple:
+        """Where does a file stand after `_one` failed on it? Present (or unknown): it stays, nothing was deleted.
+        Absent: done only when the live Drive copy is the verified one, exactly like a file that vanished by itself."""
+        present = self._present(c, f["rel"])
+        note = f"{err.strerror or err}; nothing deleted"
+        if present is not False:
+            return ("to_synced", note)
+        e = live.get(f["rel"])
+        if f["type"] == "symlink" or (e is not None and e.md5 == f["drive_md5"] and e.size == f["size"]):
+            return ("done",)
+        return ("to_synced", "vanished, and Drive cannot vouch for it")
+
+    def _present(self, c, rel: str):
+        """True / False, or None when it cannot be told (then the caller must assume the file is still there)."""
+        root, is_dir = c["path"], c["kind"] == "dir"
+        base, rel = (root, rel) if is_dir else (os.path.dirname(root), os.path.basename(root))
+        try:
+            with window(root) if is_dir else _nullcm():
+                parts = split_rel(rel)
+                try:
+                    pfd = open_dir(base, parts[:-1])
+                except FileNotFoundError:
+                    return False
+                try:
+                    lstat_at(pfd, parts[-1])
+                    return True
+                except FileNotFoundError:
+                    return False
+                finally:
+                    os.close(pfd)
+        except (OSError, UnsafePath):
+            return None
 
     def _one(self, c, f, live, *, delete: bool = True) -> tuple:
         """Re-verify and delete one file (delete=False: verify only). Returns ('done',) or (cancel_kind, note).
@@ -317,7 +373,7 @@ class OffloadEngine:
         with window(c["path"]):
             lc = read_local_cfg(c["path"], self.ctx.cfg.eviction.idle_days)
             w = walk_container(c["path"], lc, count_problems=False)
-        bad = []
+        bad = _unsyncable(w.problems)                    # B33: a name, folder or depth the walk cannot represent
         for e in w.files:
             r = rows.get(e.rel)
             if r is None or r["state"] not in ("SYNCED", "EVICTING") or r["type"] != e.type or \
@@ -329,16 +385,37 @@ class OffloadEngine:
         self.ctx.journal.cancel_rows(tid, [r["rel"] for r in rows], note)
 
     def _abort(self, c, tid, rows) -> None:
-        """Unexpected failure: cancel what is left, put EVICTING back to SYNCED, fix the lock, close the txn."""
+        """Unexpected failure: cancel what is left, put EVICTING back to SYNCED, fix the lock, close the txn.
+
+        B32: a row goes back to SYNCED only when its file is still there. A file that is gone (unlinked by this
+        transaction before the error, its batch not committed yet) keeps EVICTING and its plan row stays PLANNED; the
+        transaction is then left open for crash recovery, which marks it EVICTED once Drive vouches for it. Never
+        SYNCED-but-absent: the scan would call that a user deletion and move the Drive copy out of the live path."""
         ctx = self.ctx
         try:
             left = [r for r in ctx.journal.pending_rows(tid)]
+            open_rows = []
             with ctx.db.tx():
+                back = []
                 for p in left:
                     f = ctx.db.one("SELECT id,state FROM files WHERE container_id=? AND rel=?", (c["id"], p["rel"]))
                     if f and f["state"] == "EVICTING":
+                        if self._present(c, p["rel"]) is False:
+                            open_rows.append(p["rel"])
+                            continue
                         ctx.journal.set_file_state(f["id"], "SYNCED")
-                ctx.journal.cancel_rows(tid, [p["rel"] for p in left], "aborted")
+                    back.append(p["rel"])
+                ctx.journal.cancel_rows(tid, back, "aborted")
+            if open_rows:                                # recovery finishes it (at the next start)
+                ctx.journal.recompute_container_state(c["id"])
+                cur = ctx.row(c["id"])
+                if cur["kind"] == "dir" and os.path.isdir(cur["path"]) and not is_locked(cur["path"]):
+                    lock_dir(cur["path"])
+                ctx.notice("offload_interrupted", "urgent", f"{cur['name']}: an offload stopped on an error after "
+                           f"{len(open_rows)} file(s) were removed; they are checked against Drive at the next start",
+                           container_id=c["id"], data={"files": open_rows[:20]})
+                ctx.state_changed(c["id"])
+                return
             self._finish_lock_state(ctx.row(c["id"]), None, tid, "aborted by an error", status="FAILED")
         except Exception:
             pass
