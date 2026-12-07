@@ -169,6 +169,9 @@ class Catalog:
                 pass
             ctx.db.exec("DELETE FROM files WHERE container_id=? AND rel=?", (c["id"], ID_MARKER))
         ctx.db.update("containers", "id", c["id"], managed=0)
+        if c["attention"] == BAD_NAME:                    # an unmarked folder must not hold up go-live
+            ctx.db.update("containers", "id", c["id"], attention=None, last_error=None)
+            ctx.clear_notice(BAD_NAME, c["id"])
         pending = None
         if delete_from_drive:
             due = ctx.clock.now() + ctx.cfg.sync.delete_grace_hours * 3600

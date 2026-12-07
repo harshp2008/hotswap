@@ -124,6 +124,8 @@ def test_a_container_registered_before_b37_can_be_unregistered_and_registered_ag
     assert code(e.svc.handle, "unregister", {"container": c["id"], "delete_from_drive": True}) == "not_local_synced"
     e.svc.handle("unregister", {"container": c["id"]})
     assert os.path.getsize(os.path.join(good, "a.bin")) == 5000
+    assert e.svc.db.q("SELECT name FROM containers WHERE attention IS NOT NULL") == [], "go-live would refuse for ever"
+    assert flag_notices(e) == []
     e.svc.handle("scan", {})                          # an unmarked folder stays unmarked until `register` (D13)
     e.svc.handle("register", {"path": good})
     again = e.svc.ctx.resolve("new-name")
