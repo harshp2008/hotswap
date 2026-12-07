@@ -776,14 +776,14 @@ target = "bin/metro.sh"
 
 **What happens to the entry when the container is offloaded (`on_offload`)**
 
-- `remove` (the default, as you asked): the entry is deleted, so a half-broken app can never be launched. When the container returns, the daemon writes it again.
+- `remove` (the default for generated entries; never for adopted ones): the entry is deleted, so a half-broken app can never be launched. When the container returns, the daemon writes it again.
 - `park`: the entry is moved to `~/.local/share/hotswap/parked/<id>/` and moved back on restore. This is the right choice for an entry that an installer wrote itself, so nothing is lost and no regeneration is needed. It also keeps the app in the same slot if you pinned it to the dock, since GNOME remembers favorites by file name.
 - `restore_on_launch`: the entry stays, but its `Exec` goes through `hotswap run <container> -- ...`, so clicking it restores the container first. This is the real "hot swap" behavior and is worth trying later.
 
 **Finding entries automatically.** Three helpers, none of which changes anything without your approval:
 
 1. **At registration** the preflight looks inside a container for `.desktop` files, executables (ELF, AppImage, `.sh`) and `.exe` files, and offers a suggested `.hotswap.toml`.
-2. **A watcher** on `~/.local/share/applications` notices any new `.desktop` file whose `Exec`, `Path` or `Icon` points inside the area and offers to adopt it as a managed, parked entry. This catches launchers that an installer created on its own.
+2. **A watcher** on `~/.local/share/applications` notices any new `.desktop` file whose `Exec`, `Path` or `Icon` points inside the area and offers to adopt it as a managed, parked entry. This catches launchers that an installer created on its own. An adopted entry can only be parked: `remove` and `restore_on_launch` are for entries hotswap generates, because an installer's file cannot be regenerated (D38).
 3. **A dangling check** during every scan lists entries that point into the area but whose container is locked or offloaded.
 
 **What cannot be managed (be honest about it)**

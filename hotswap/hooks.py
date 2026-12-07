@@ -562,6 +562,22 @@ class HookManager:
             ctx.notice("hook_failed", "info", f"hook error for {cid}: {e!r}", container_id=cid)
             return {"ran": False, "skipped": "error", "error": repr(e)}
 
+    def migrate_adopted_policies(self) -> None:
+        """D38: adoptions stored with `remove` (or anything else) become `park`."""
+        ctx = self.ctx
+        rows = ctx.db.q("SELECT * FROM hook_artifacts WHERE kind='desktop_entry' AND source='adopted' AND on_offload!='park'")
+        said: dict[str, list] = {}
+        for a in rows:
+            ctx.db.update("hook_artifacts", "id", a["id"], on_offload="park")
+            here = any(p and os.path.lexists(p) for p in (a["path"], a["parked_path"]))
+            file = os.path.basename(a["path"])
+            said.setdefault(a["container_id"], []).append(
+                f"{file} is now parked at offload instead of removed" if here else
+                f"{file} was already deleted by an earlier offload and cannot be recreated; reinstall to get it back")
+        for cid, lines in said.items():
+            ctx.notice("adopt_policy_migrated", "info", "adopted launchers can only be parked: " + "; ".join(lines),
+                       container_id=cid)
+
     def unpark_adopted(self, c) -> None:
         """A launcher the user adopted (written by an installer, not by a script) has no script that recreates it, so
         on the way back to local it is moved back exactly as it was (B27)."""
@@ -733,6 +749,8 @@ class HookManager:
             pass
         ours = text is not None and parse_desktop(text).get(KEY) == c["id"]
         policy = a["on_offload"]
+        if a["source"] == "adopted":
+            policy = "park"                                  # D38: whatever is stored, an installer's file is never deleted
         if final:
             for p in (path, a["parked_path"]):
                 if p and (p != path or ours) and os.path.lexists(p):
@@ -941,8 +959,9 @@ class HookManager:
         planned = self._check_write_allowed("adopting a launcher")
         if planned:
             return planned
-        if on_offload not in ("park", "remove"):
-            raise Refused("an adopted launcher is parked or removed (it cannot be rewritten)", code="bad_request")
+        if on_offload != "park":                             # D38
+            raise Refused("an adopted launcher can only be parked: only park is allowed because an installer's file "
+                          "cannot be regenerated once it is deleted", code="bad_request")
         p = os.path.abspath(file)
         if os.path.dirname(p) != os.path.abspath(self.paths.applications_dir) or not p.endswith(".desktop"):
             raise Refused("only a .desktop file in the applications folder can be adopted", code="bad_request")

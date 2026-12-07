@@ -118,7 +118,8 @@ def test_unregister_never_parks_or_removes_a_present_adopted_launcher_on_the_way
     """The offboard safety net runs before the cleanup: with on_offload=remove it deleted the installer's file."""
     c = metro(w, form=False)
     p, data = installer(w, c)
-    adopt(w, p, on_offload="remove")
+    adopt(w, p)
+    w.e.svc.db.exec("UPDATE hook_artifacts SET on_offload='remove'")       # stored before D38
     write_script(w, c, "offboard", "#!/usr/bin/env bash\ntrue\n")
     hook(w, c, "approve")
     unregister(w)

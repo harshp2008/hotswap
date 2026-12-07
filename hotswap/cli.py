@@ -126,7 +126,8 @@ def _parser() -> argparse.ArgumentParser:
     hf.add_argument("--file", required=True, help="form JSON file, or - for stdin")
     ha = hs.add_parser("adopt", help="adopt a launcher an installer wrote into a container")
     ha.add_argument("file")
-    ha.add_argument("--on-offload", choices=["park", "remove"], default="park")
+    ha.add_argument("--on-offload", choices=["park", "remove"], default="park",
+                    help="only park is allowed: an installer's file cannot be regenerated ('remove' is refused)")
     hs.add_parser("dismiss", help="stop offering a launcher").add_argument("file")
     hs.add_parser("offers", help="launchers waiting to be adopted")
     hs.add_parser("watch", help="look for new launchers now")

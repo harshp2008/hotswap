@@ -110,6 +110,7 @@ class Service:
     def start(self) -> dict:
         """Recovery pass first, then READY (or AREA_UNMOUNTED)."""
         self.ctx.check_live()
+        self.ctx.hooks.migrate_adopted_policies()           # D38: before any job can act on a launcher
         rep = self.recovery.run()
         self.recovery_report = rep
         self.catalog.check_names()                           # B42: before any job can offload them
