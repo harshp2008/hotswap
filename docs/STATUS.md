@@ -1,8 +1,8 @@
 # Status
 
-Last updated 2026-12-07, after decisions-tuning. Final suite `docs/experiments/2026-12-07-1213-decisions-tuning-final2.md` (764 run, 748 passed, 0 failed,
-16 skipped). Branch `decisions-tuning` off `review2` (not pushed); report: `docs/REPORT-decisions-tuning.md`. Revert
-point: `f5e84fc`.
+Last updated 2026-12-07, after phase7-prep. Final suite `docs/experiments/2026-12-07-1242-phase7-prep-final.md` (775 run,
+759 passed, 0 failed, 16 skipped). Branch `phase7-prep` off `main` (not pushed); report: `docs/REPORT-phase7-prep.md`.
+Revert point: `57cf12c`.
 
 ## Done
 
@@ -20,6 +20,7 @@ point: `f5e84fc`.
 | 6b | Batched transfers, bounded offline detection, `hotswap go-live` / `--check` / `--revoke` (D29 to D33) | `tests/test_batching.py`, `test_offline.py`, `test_golive.py` |
 | review2 | Second adversarial review (verify-before-delete, offline, go-live, hooks): 8 bugs fixed (B32 to B39), seeded random verify-before-delete test, random names through the real rclone binary, 150 x 60 random crash/fault run; two open questions | `docs/REPORT-review2.md`, `tests/test_review2.py`, `docs/experiments/2026-12-07-review2-summary.md` |
 | decisions-tuning | Q1 and Q2 decided and built (D34, D35); bad folder names re-checked, form name clashes refused, restores stop on revoke (B40 to B45); `hotswap scan-stats` (D36); real-Drive transfer sweep, `transfers` stays 4 (D37) | `docs/REPORT-decisions-tuning.md`, `tests/test_decisions_*.py`, `test_scan_stats.py`, `docs/experiments/2026-12-07-decisions-tuning-summary.md` |
+| phase7-prep | `phase6b`, `review2`, `decisions-tuning` merged into `main`; adopted launchers park only (D38); a revoke stops a restore within seconds (B46); tests held back to dry-run fail (D39); phase 7 runbook written, not run | `docs/REPORT-phase7-prep.md`, `docs/PHASE7-RUNBOOK.md` |
 
 ## Not built on purpose
 
@@ -31,12 +32,12 @@ point: `f5e84fc`.
 
 ## To do next
 
-1. Decide whether `hook adopt --on-offload remove` should stay: it deletes an installer's launcher at offload.
-2. Your steps to go live (end of `docs/REPORT-phase6b.md`): config, install, a dry-run, then `hotswap go-live`. Not done.
-   Run `hotswap scan-stats` on the folders you plan to manage.
-3. Merge `decisions-tuning` (which contains `review2` and `phase6b`) into `main` when you are happy with it.
-4. Decide the open points in `docs/REPORT-review.md`.
-5. A GUI over the hook form (phase 7).
+1. Fix B47 (a failed re-download of a corrupt file can leave it marked SYNCED).
+2. Your steps: follow `docs/PHASE7-RUNBOOK.md` and paste the outputs back.
+3. Merge `phase7-prep` into `main` when you are happy with it.
+4. Phase 8: the systemd unit and linger.
+5. Decide the open points in `docs/REPORT-review.md`.
+6. A GUI over the hook form.
 
 ## Known limitations of the tests
 
@@ -54,5 +55,4 @@ point: `f5e84fc`.
 
 ## Bugs
 
-See `docs/BUGS.md`: 45 found and fixed (B1 to B27 earlier, B28 to B31 in phase 6b, B32 to B39 in review2, B40 to B45 in
-decisions-tuning). None open. Review2's two design questions are decided (D34, D35).
+See `docs/BUGS.md`: 47 found, 46 fixed. Open: B47.
