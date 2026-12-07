@@ -724,3 +724,46 @@ def test_b39_an_offload_that_removed_files_is_not_reported_as_cancelled(e, monke
     r = e.offload("g1")
     assert r["result"]["files"] == 4
     assert r["state"] == "done", r["state"]
+
+
+# ---- scope 2: the connection is lost in the delete phase, after a batch was already deleted -------------------------------
+def test_connection_lost_between_delete_batches_keeps_every_file_and_the_job():
+    """The probe and the verification succeed, batch 1 is deleted, then Drive goes away before batch 2's live listing.
+    Batch 1 must stay EVICTED (its Drive copies were verified), the rest must stay on the disk as SYNCED, the job must
+    wait (not fail, not vanish), and finish once the network is back."""
+    e = Env(name="rv2off")
+    e.start()
+    e.add_collection("Games")
+    e.svc.offload_engine.batch_files = 4
+    try:
+        c = e.make("Games", "g", {f"f{i:02d}.bin": 10_000 + i for i in range(10)})
+        r = e.svc.handle("offload", {"container": "g", "force": True})
+        job = e.svc._job(r["job"])
+        batches = []
+
+        def hook(name):
+            if name == "evict.after_batch_done":
+                batches.append(name)
+                if len(batches) == 1:
+                    e.fd.offline = True
+        faults.set_hook(hook)
+        e.svc.run_jobs()
+        faults.set_hook(None)
+        st = e.files("g")
+        gone = sorted(k for k, v in st.items() if v == "EVICTED")
+        assert len(gone) == 4, st
+        with _window(c["path"]):
+            for rel, s in st.items():
+                on_disk = os.path.lexists(os.path.join(c["path"], rel))
+                assert on_disk == (s != "EVICTED"), (rel, s)
+                assert s in ("EVICTED", "SYNCED"), (rel, s)
+        assert job.state == "waiting_network", job
+        assert not e.svc.ctx.db.q("SELECT * FROM txns WHERE status='PLANNED' AND kind='EVICT'")
+        e.fd.offline = False
+        assert all(drive_has(e, c["id"], rel) for rel in st if rel != ".hotswap-id")
+        e.clock.advance(seconds=31)
+        e.svc.run_jobs()
+        assert job.state == "done", job
+        assert {v for k, v in e.files("g").items() if k != ".hotswap-id"} == {"EVICTED"} and e.container("g")["state"] == "OFFLOADED"
+    finally:
+        faults.set_hook(None)
