@@ -448,6 +448,7 @@ def test_a_restart_stays_live(w):
     assert daemon_mode(w) == ("live", [])
 
 
+@pytest.mark.expects_dry_run
 def test_a_restart_after_pointing_the_config_elsewhere_is_dry_run(w):
     dry_run(w)
     go(w)
@@ -465,6 +466,7 @@ def test_reload_refuses_live_for_a_different_remote_and_keeps_the_old_settings(w
     assert x.value.code == "bad_config" and w.e.svc.cfg.area.drive_remote == "fake:HotSwap"
 
 
+@pytest.mark.expects_dry_run
 def test_a_hand_written_live_line_without_a_record_is_refused(w):
     write_config(w, mode="live")
     with pytest.raises(HotswapError):

@@ -259,7 +259,7 @@ def test_revoke_stops_a_running_restore_at_the_next_batch(monkeypatch, remote):
     assert_all_back(e, c, want)
 
 
-@pytest.mark.parametrize("change", [{"mode": "dry-run"}, {"mode": "live", "sync": {"delete_grace_hours": 0.0}}])
+@pytest.mark.parametrize("change", [{"mode": "dry-run"}, pytest.param({"mode": "live", "sync": {"delete_grace_hours": 0.0}}, marks=pytest.mark.expects_dry_run)])
 def test_a_reload_that_drops_to_dry_run_stops_a_running_restore(w, monkeypatch, change):
     write_config(w, sync={"batch_files": 2})
     w.e.svc.handle("reload", {})

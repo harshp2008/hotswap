@@ -10,6 +10,8 @@ import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+from hotswap.context import Ctx  # noqa: E402
+from tests.harness import gate as _gate  # noqa: E402
 from tests.harness import sandbox as _sb  # noqa: E402
 
 SANDBOX_MARKER = _sb.MARKER
@@ -29,6 +31,8 @@ def sandbox_root() -> str:
 
 
 def pytest_configure(config):
+    config.addinivalue_line("markers", f"{_gate.MARK}: the go-live gate is meant to hold this test back to dry-run")
+    _gate.install(Ctx)
     # pytest's own tmp_path directories go inside the sandbox too (instead of /tmp/pytest-of-<user>)
     if not config.option.basetemp:
         config.option.basetemp = os.path.join(sandbox_root(), "pytest-tmp")
@@ -40,6 +44,19 @@ def pytest_configure(config):
         d = os.path.join(sb, sub)
         os.makedirs(d, mode=0o700, exist_ok=True)
         os.environ[var] = d
+
+
+def pytest_runtest_logstart(nodeid, location):
+    _gate.DROPS.clear()
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    outcome = yield
+    report = outcome.get_result()
+    if report.when == "call" and report.passed and _gate.DROPS and item.get_closest_marker(_gate.MARK) is None:
+        report.outcome = "failed"
+        report.longrepr = _gate.complaint(_gate.DROPS)
 
 
 def pytest_sessionfinish(session, exitstatus):

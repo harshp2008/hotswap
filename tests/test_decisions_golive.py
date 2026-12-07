@@ -39,6 +39,7 @@ def test_go_live_records_the_bound_values(w):
         "sync.delete_grace_hours": 24.0, "sync.max_user_delete_pct": 20.0, "sync.max_user_delete_files": 500}
 
 
+@pytest.mark.expects_dry_run
 @pytest.mark.parametrize("sec,key,value,old,new", BOUND)
 def test_reload_with_a_changed_bound_setting_drops_to_dry_run(w, sec, key, value, old, new):
     live(w)
@@ -51,6 +52,7 @@ def test_reload_with_a_changed_bound_setting_drops_to_dry_run(w, sec, key, value
     assert w.e.svc.handle("status", {})["mode"] == "dry-run"
 
 
+@pytest.mark.expects_dry_run
 @pytest.mark.parametrize("sec,key,value,old,new", BOUND)
 def test_restart_with_a_changed_bound_setting_is_dry_run(w, sec, key, value, old, new):
     live(w)
@@ -59,6 +61,7 @@ def test_restart_with_a_changed_bound_setting_is_dry_run(w, sec, key, value, old
     assert mode == "dry-run" and f"{sec}.{key} changed from {old} to {new}" in why[0]
 
 
+@pytest.mark.expects_dry_run
 def test_it_stays_dry_run_until_go_live_is_run_again(w):
     live(w)
     write_config(w, mode="live", sync={"delete_grace_hours": 0.0})
@@ -69,6 +72,7 @@ def test_it_stays_dry_run_until_go_live_is_run_again(w):
     assert daemon_mode(w)[0] == "dry-run"
 
 
+@pytest.mark.expects_dry_run
 def test_go_live_again_binds_the_new_values(w):
     live(w)
     write_config(w, mode="live", sync={"delete_grace_hours": 2.0})
@@ -91,6 +95,7 @@ def test_a_setting_that_is_not_bound_can_change_while_live(w):
     assert daemon_mode(w) == ("live", [])
 
 
+@pytest.mark.expects_dry_run
 def test_revoke_works_after_a_bound_setting_changed(w):
     live(w)
     write_config(w, mode="live", history={"enabled": False})
@@ -109,6 +114,7 @@ def test_dry_run_and_observe_are_not_affected(w, mode):
     assert w.e.svc.handle("reload", {})["mode"] == "live"
 
 
+@pytest.mark.expects_dry_run
 def test_a_record_without_the_safety_values_does_not_allow_live(w):
     live(w)
     rec = record(w)
@@ -118,6 +124,7 @@ def test_a_record_without_the_safety_values_does_not_allow_live(w):
     assert mode == "dry-run" and "safety settings" in why[0]
 
 
+@pytest.mark.expects_dry_run
 @pytest.mark.parametrize("cmd", ["status", "list", "offload"])
 def test_every_command_checks_the_record_before_it_uses_the_mode(w, cmd):
     """The config object in use and the record are compared on the way into every command, not only at start/reload."""
@@ -131,12 +138,14 @@ def test_every_command_checks_the_record_before_it_uses_the_mode(w, cmd):
     assert "sync.delete_grace_hours changed from 99 to 24" in refused_notices(w)[0]
 
 
+@pytest.mark.expects_dry_run
 def test_a_config_object_swapped_in_without_a_reload_is_checked_too(w):
     live(w)
     w.e.svc.ctx.set_config(w.e.svc.cfg.with_changes(history={"enabled": False}))
     assert w.e.svc.ctx.dry_run and w.e.svc.cfg.mode.mode == "dry-run"
 
 
+@pytest.mark.expects_dry_run
 def test_reload_with_a_bound_change_stops_a_running_offload(w, monkeypatch):
     live(w)
     real = w.e.svc.offload_engine._one
