@@ -624,6 +624,7 @@ class Service:
                 job.result = self._job_offload(job)
             elif job.kind == "restore":
                 job.result = self._job_restore(job)
+                self.catalog.check_names()                   # B42: a restore clears some reasons
             elif job.kind == "sync":
                 if job.parked:
                     ctx.db.update("containers", "id", job.container_id, next_retry_at=None)      # the wait is over
@@ -1236,6 +1237,12 @@ class Service:
         return self.rebuilder.rebuild(apply=not args.get("dry", False), who=who)
 
     def cmd_resolve(self, args, who) -> dict:
+        try:
+            return self._resolve(args, who)
+        finally:
+            self.catalog.check_names()                       # B42: a cleared reason must not leave a bad name unflagged
+
+    def _resolve(self, args, who) -> dict:
         ctx = self.ctx
         c = ctx.resolve(args.get("container", ""))
         action = args.get("action")

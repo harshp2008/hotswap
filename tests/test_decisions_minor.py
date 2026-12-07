@@ -63,6 +63,23 @@ def test_a_bad_folder_name_is_flagged_at_start_and_cannot_be_offloaded(new, word
     assert r["result"]["actions"] == [] and sorted(os.listdir(os.path.join(os.path.dirname(c["path"]), new)))[-2:] == ["a.bin", "b.bin"]
 
 
+@pytest.mark.parametrize("how", ["offload", "make-room"])
+def test_clearing_another_attention_reason_does_not_make_a_bad_name_offloadable(how):
+    e = new_env()
+    c = e.make("Games", "g1", {"a.bin": 5000})
+    bad = rename(e, c, "bad\nname")
+    e.svc.db.update("containers", "id", c["id"], attention="mass_delete")      # one flag at a time: this one is older
+    restart(e)
+    e.svc.handle("resolve", {"container": c["id"], "action": "clear"})
+    if how == "offload":
+        assert code(e.offload, c["id"]) == "attention"
+    else:
+        assert e.svc.handle("make-room", {"gb": 1, "absolute": False, "wait": 30})["result"]["actions"] == []
+    assert detail(e, c["id"])["attention"] == "bad_folder_name"
+    with window(bad):
+        assert "a.bin" in os.listdir(bad)
+
+
 def test_renaming_it_clears_the_flag_at_the_next_scan():
     e = new_env()
     c = e.make("Games", "g1", {"a.bin": 5000})
