@@ -29,7 +29,8 @@ from .recovery import Recovery
 from .restore import RestoreEngine
 from .safepath import UnsafePath, place, split_rel
 from .scan import KEEP_MARKER, preflight, scan_container
-from .sync import SyncEngine, manifest_rel
+from .rclone import SCRATCH_SUFFIX
+from .sync import MANIFEST, SyncEngine, manifest_rel
 from .util import DAY, atomic_write, gb, human, md5_file
 
 TRANSFER_KINDS = ("offload", "restore")
@@ -89,6 +90,7 @@ class Service:
         self.state = "STARTING"
         self.recovery_report: dict = {}
         self.clock_hold = False
+        self._hold_why = ""
         self._last_scan = 0.0
         self._last_pscan = 0.0
         self._last_cleaner = 0.0
@@ -112,6 +114,7 @@ class Service:
     # ---- start ---------------------------------------------------------------------------------------------------------
     def start(self) -> dict:
         """Recovery pass first, then READY (or AREA_UNMOUNTED)."""
+        self.claim_area()                                    # Q2: before recovery touches anything
         self.ctx.check_live()
         self.ctx.hooks.migrate_adopted_policies()           # D38: before any job can act on a launcher
         rep = self.recovery.run()
@@ -136,6 +139,16 @@ class Service:
                     pass
             self.hooks_reconcile(force_watch=True)              # hooks never run inside crash recovery; only after it
         return rep
+
+    def claim_area(self) -> None:
+        """Q2: refuse to work on an area where a daemon with another database was alive in the last 3 minutes; else
+        write our own heartbeat."""
+        found = self.ctx.heartbeat.beat()
+        if found and "db" in found:
+            raise Refused(f"another hotswap daemon is using the area {self.ctx.mount}: "
+                          f"{self.ctx.heartbeat.describe(found)}. Two daemons with different databases are refused on one "
+                          "area. Stop that daemon; its heartbeat stops counting 3 minutes after its last beat.",
+                          code="other_daemon", data=found)
 
     def _transfer_busy(self) -> set:
         return {j.container_id for j in self.jobs if j.container_id and j.kind in TRANSFER_KINDS
@@ -267,7 +280,8 @@ class Service:
                 warnings.append({"kind": "loose_files", "message": f"{c['name']}: {len(c['loose_files'])} loose file(s) ignored "
                                  f"({', '.join(c['loose_files'][:3])})"})
         if self.clock_hold:
-            warnings.append({"kind": "clock_hold", "message": "the system clock moved backwards: the cleaner is paused"})
+            warnings.append({"kind": "clock_hold", "message": f"{self._hold_why}: the cleaner and automatic offloads are "
+                             "paused"})
         notices = [dict(n) for n in ctx.db.q("SELECT id,ts,kind,severity,message,container_id FROM notices WHERE delivered=0 ORDER BY id")]
         return {
             "daemon_state": self.state, "mode": self.cfg.mode.mode, "dry_run": ctx.dry_run,
@@ -398,6 +412,10 @@ class Service:
         if hs:                                       # D45: never overridden, not by --force, not by --trial
             raise Refused(f"{c['name']} is in use by {describe(hs)}: close it first (--force does not change this)",
                           code="in_use", data={"handles": [h.__dict__ for h in hs[:5]]})
+        other = ctx.other_daemon()
+        if other:                                    # Q2: said at once (the engine asks again before every delete)
+            raise Refused(f"another hotswap daemon is using this area ({other}): nothing is offloaded",
+                          code="other_daemon")
         trial = bool(args.get("trial"))
         if trial and not ctx.dry_run and c["name"] != TRIAL_CONTAINER:
             raise Refused(f"--trial skips the quiet window only in dry-run, or for the container named "
@@ -440,7 +458,9 @@ class Service:
         c = ctx.resolve(args.get("container", ""))
         if c["attention"] and c["attention"] not in ("mass_delete", "root_missing", "lost_files", "bad_folder_name",
                                                      "unverified_files"):
-            raise Refused(f"{c['name']} needs attention ({c['attention']}): see details", code="attention")
+            hint = (f". If it was deleted on Drive, `hotswap resolve {c['name']} --action rewrite_manifest` writes it "
+                    "again from the database") if c["attention"] == "manifest_missing" else ""
+            raise Refused(f"{c['name']} needs attention ({c['attention']}): see details{hint}", code="attention")
         self._dup_check(c["id"])
         counts = ctx.journal.file_counts(c["id"])
         missing = sum(counts.get(s, 0) for s in ("EVICTED", "RESTORING", "LOST", "UNVERIFIED"))   # B61: LOST is retried
@@ -714,6 +734,8 @@ class Service:
         who = job.who if job.who in ("user", "app", "auto") else "user"
         kind = "undo" if a.get("undo_of") else ("auto_offload" if who == "auto" else "offload")
         sync_errors: list = []
+        if who == "auto" and self._auto_paused():            # Q4
+            raise Refused(self.PAUSED, code="clock_hold")
         if a.get("manual") or a.get("files") is None:
             try:                                           # B19: files added since the last scan are synced first
                 scan_container(ctx.db, ctx.journal, ctx.cfg, ctx.clock, c)
@@ -761,6 +783,8 @@ class Service:
             if plan is None or n["could_free_bytes"] < n["shortfall_bytes"]:
                 raise Refused("area full: not enough room and nothing eligible to offload", code="area_full",
                               data={k: v for k, v in n.items() if k != "plan"})
+            if self._auto_paused():                          # Q4: making room is an automatic offload
+                raise Refused(f"this restore needs room first. {self.PAUSED}", code="clock_hold")
             self._execute_plan(plan, who="auto", reason=f"restore of {c['name']} needs {human(prep.needed_bytes)}, "
                                f"{human(n['free_bytes'])} free", cancel=job.cancel)
             if ctx.free_bytes() < prep.needed_bytes:
@@ -779,6 +803,8 @@ class Service:
 
     def _job_cleaner(self, job: Job) -> dict:
         ctx = self.ctx
+        if self._auto_paused():                              # Q4: also a job queued or parked before the jump
+            return {"actions": [], "notices": [], "freed_bytes": 0, "shortfall_bytes": 0, "skipped": "clock_hold"}
         if job.kind == "quota":
             plan = plan_quota(self.views(), self.params())
             reason = "collection quota exceeded"
@@ -841,6 +867,8 @@ class Service:
         hs = ctx.handles_fn(c["path"])
         if hs:
             return {"container": c["name"], "skipped": "in use"}
+        if ctx.other_daemon():                       # Q2
+            return {"container": c["name"], "skipped": "another daemon is using the area"}
         import shutil
         root = os.path.realpath(c["path"])
         freed = 0
@@ -858,6 +886,8 @@ class Service:
 
     def cmd_make_room(self, args, who) -> dict:
         self._need_area()
+        if self._auto_paused():                              # Q4: it picks by idle time, like the cleaner
+            raise Refused(self.PAUSED, code="clock_hold")
         need = int(args.get("bytes") or gb(float(args["gb"])))
         free = self.ctx.free_bytes()
         absolute = args.get("absolute", True)
@@ -896,23 +926,75 @@ class Service:
                 "problems": sum(r["problems"] for r in reps)}
 
     # ---- the tick -----------------------------------------------------------------------------------------------------------------------
+    PAUSED = ("the system clock jumped: the cleaner and automatic offloads are paused until the daemon has seen a sane "
+              "clock (a few seconds). Offloading a container by hand still works.")
+
+    def _clock_jump(self) -> tuple[str, float, float] | None:
+        """Compare the clock with the last tick's: None when sane, else (what, then, now). Writes nothing.
+
+        CLOCK_BOOTTIME runs through suspend and cannot be set, so on the same boot it says how much time really passed:
+        only the wall clock running further than that is a fault (Q4). Across a reboot, or without CLOCK_BOOTTIME,
+        there is nothing to compare with: "forward_unknown" (it may well be real time)."""
+        db = self.ctx.db
+        now = self.clock.now()
+        last = float(db.get_meta("clock_last", "0") or 0)
+        if not last:
+            return None
+        if now < last - 120:
+            return ("backwards", last, now)
+        limit = self.cfg.activity.clock_jump_hours * 3600
+        if now - last <= limit:
+            return None
+        boot, before = self.clock.boottime(), db.get_meta("clock_last_boot", "") or ""
+        bid = self.clock.boot_id()
+        if boot is not None and before and bid and db.get_meta("clock_boot_id", "") == bid and boot >= float(before):
+            return ("forward", last, now) if (now - last) - (boot - float(before)) > limit else None
+        return ("forward_unknown", last, now)
+
+    def _auto_paused(self) -> bool:
+        """Asked by every automatic job when it runs: the jump may be newer than the last tick."""
+        return self.clock_hold or self._clock_jump() is not None
+
     def _clock_check(self) -> None:
         ctx = self.ctx
+        jump = self._clock_jump()
         now = self.clock.now()
-        last = float(ctx.db.get_meta("clock_last", "0"))
-        if now < last - 120:
+        last = float(ctx.db.get_meta("clock_last", "0") or 0)
+        boot = self.clock.boottime()
+        with ctx.db.tx():                                    # new reference: the NEXT sane tick lifts the hold
+            ctx.db.set_meta("clock_last", now)
+            ctx.db.set_meta("clock_last_boot", "" if boot is None else boot)
+            ctx.db.set_meta("clock_boot_id", self.clock.boot_id())
+        if jump is None:
+            if self.clock_hold:
+                self.clock_hold = False
+                ctx.clear_notice("clock_backwards")          # "clock_forward" stays until it has been read
+            elif last and now - last > 2 * DAY:
+                ctx.oplog.record("auto", "touch", f"clock moved forward by {(now - last) / DAY:.1f} days (suspend)")
+            return
+        what, then, now = jump
+        old, new = (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t)) for t in (then, now))
+        if what == "backwards":
+            self._hold_why = "the system clock moved backwards"
             if not self.clock_hold:
                 ctx.notice("clock_backwards", "urgent", "the system clock moved backwards: the cleaner is paused until it "
                            "has run once with a sane clock")
-            self.clock_hold = True
-            ctx.db.set_meta("clock_last", now)             # new reference: the NEXT sane tick lifts the hold
-            return
-        if self.clock_hold:
-            self.clock_hold = False
-            ctx.clear_notice("clock_backwards")
-        elif last and now - last > 2 * DAY:
-            ctx.oplog.record("auto", "touch", f"clock moved forward by {(now - last) / DAY:.1f} days (suspend or clock set)")
-        ctx.db.set_meta("clock_last", now)
+        else:
+            self._hold_why = "the system clock jumped forward"
+            if what == "forward":
+                ctx.clear_notice("clock_forward")
+                ctx.notice("clock_forward", "urgent", f"the system clock jumped forward from {old} to {new} without that "
+                           "time having passed. The cleaner and automatic offloads paused for this one check and resume "
+                           "at the next. If the date is wrong, correct it now or stop the daemon: while it is wrong, folders "
+                           "look unused for longer than they were.")
+            else:
+                ctx.notice("clock_forward", "info", f"the system clock is far ahead of the last check ({old} to {new}) "
+                           "after a reboot, or on a system without CLOCK_BOOTTIME, so a wrong clock cannot be told from "
+                           "time really passed. The cleaner and automatic offloads paused for one check. If the date is "
+                           "wrong, correct it.")
+        ctx.oplog.record("auto", "touch", f"{self._hold_why}: from {old} to {new}"
+                         + (" (cannot tell a wrong clock from real time)" if what == "forward_unknown" else ""))
+        self.clock_hold = True
 
     def tick(self, *, force_scan: bool = False) -> dict:
         """One pass of the loop: scan, sync jobs, user-delete grace, cleaner check, daily chores."""
@@ -928,6 +1010,9 @@ class Service:
         self.state = "READY"
         self._area_notified = False
         ctx.clear_notice("area_unmounted")
+        ctx.heartbeat.beat()                                 # Q2
+        if not ctx.other_daemon():
+            ctx.clear_notice("other_daemon")
         now = self.clock.now()
         if force_scan or now - self._last_scan >= self.cfg.activity.scan_interval_min * 60:
             self._last_scan = now
@@ -1323,6 +1408,8 @@ class Service:
         reason = c["attention"]
         if reason == "bad_folder_name":
             raise Refused(c["last_error"] or "rename the folder or unregister it", code="bad_request")
+        if action == "rewrite_manifest":
+            return self._rewrite_manifest(c, who)
         if action == "restore":
             if reason not in ("mass_delete", "root_missing", "lost_files", "unverified_files"):
                 raise Refused(f"'restore' does not apply to {reason}", code="bad_request")
@@ -1358,7 +1445,92 @@ class Service:
             ctx.db.update("containers", "id", c["id"], attention=None)
             ctx.oplog.record(who, "resolve", f"{c['name']}: {action} ({reason})", container_id=c["id"])
             return {"container": c["name"], "action": action}
-        raise Refused("action must be restore, confirm_delete, reupload or clear", code="bad_request")
+        raise Refused("action must be restore, confirm_delete, reupload, clear or rewrite_manifest", code="bad_request")
+
+    def _rewrite_manifest(self, c, who: str) -> dict:
+        """Q5: the manifest of an offloaded container is gone from Drive (deleted there by hand): write it again from the
+        database. Only ever on request. Files that really are missing become LOST at the next restore."""
+        ctx = self.ctx
+        cid, name = c["id"], c["name"]
+        if c["state"] not in ("OFFLOADED", "PARTIAL"):
+            raise Refused(f"{name} is {c['state']}: rewrite_manifest is for an offloaded or partly offloaded container "
+                          "(a local one gets its manifest from the next sync)", code="bad_state")
+        if c["attention"] != "manifest_missing":
+            raise Refused(f"'rewrite_manifest' does not apply to {c['attention']}", code="bad_request")
+        self._need_area()
+        if ctx.dry_run:                                      # dry-run may add Drive objects: not this one
+            raise Refused("dry-run: the manifest is not written. Run this in live mode (see `hotswap go-live`).",
+                          code="dry_run")
+        hs = ctx.handles_fn(c["path"]) or self.handles_index().get(cid)
+        if hs:
+            raise Refused(f"{name} is in use by {describe(hs)}", code="in_use")
+        if not ctx.store.reachable():
+            raise Offline("Drive is unreachable: the manifest cannot be written and checked")
+        ctx.busy[cid] = "resolve"
+        try:
+            missing, differs = self._check_listing(c)
+            md5 = self.sync.write_manifest(c, verify=True)
+        finally:
+            ctx.busy.pop(cid, None)
+        now_c = ctx.row(cid)
+        rows = [r for r in ctx.file_rows(cid) if r["type"] == "file"]
+        ctx.oplog.record(who, "resolve", f"{name}: manifest written again from the database and checked on Drive "
+                         f"({len(missing)} file(s) missing there, {len(differs)} different)", container_id=cid,
+                         after={"md5": md5, "missing": missing[:50], "differs": differs[:50]})
+        return {"container": name, "action": "rewrite_manifest", "files": len(rows), "md5": md5,
+                "missing_on_drive": missing, "differs_on_drive": differs, "state": now_c["state"],
+                "attention": now_c["attention"],
+                "next": f"run `hotswap restore {name}`" + ("; the files listed as missing will be marked LOST"
+                                                           if missing or differs else "")}
+
+    def _check_listing(self, c) -> tuple[list, list]:
+        """Does the database describe what is in this container's Drive folder? Refuse with the reason when it does not:
+        a manifest written from the wrong database (or for the wrong folder) would be worse than none. Returns the
+        offloaded files that are not on Drive, and those that are there with other content."""
+        ctx = self.ctx
+
+        def no(why: str):
+            raise Refused(f"{c['name']}: not writing the manifest: {why}", code="listing_mismatch")
+
+        live: dict = {}
+        for e in ctx.store.lsjson(c["drive_path"], recursive=True):
+            if e.is_dir or e.path.endswith(SCRATCH_SUFFIX):
+                continue
+            if e.path in live:
+                no(f"two objects on Drive have the name {e.path}")
+            live[e.path] = e
+        old = live.pop(MANIFEST, None)
+        rows = {r["rel"]: r for r in ctx.file_rows(c["id"])}
+        if not rows:
+            no("the database has no files for this container")
+        unknown = sorted(set(live) - set(rows))
+        if unknown:                                          # a leftover upload, or a file this database forgot
+            no(f"Drive holds {len(unknown)} object(s) the database does not know: {', '.join(unknown[:5])}. Look at "
+               f"them in {ctx.store.p(c['drive_path'])}; if you do not need them, move them out of that folder and run "
+               "this again")
+
+        def same(r) -> bool:
+            e = live.get(r["rel"])
+            return e is not None and e.size == r["size"] and e.md5 == r["drive_md5"]
+
+        expected = [r for r in rows.values() if r["type"] == "file" and r["drive_md5"] and r["rel"] not in MARKERS
+                    and r["state"] in ("SYNCED", "EVICTING", "EVICTED", "RESTORING", "LOST", "UNVERIFIED")]
+        if expected and not any(same(r) for r in expected):
+            no(f"none of the {len(expected)} file(s) the database expects on Drive is there as recorded")
+        if old is not None:                                  # unreadable, or put back by hand since the flag
+            try:
+                man = ctx.store.read_json(manifest_rel(c["drive_path"]))
+            except ValueError:
+                man = None
+            if isinstance(man, dict):
+                if man.get("container_id") != c["id"]:
+                    no("the manifest now on Drive belongs to another container")
+                if isinstance(man.get("generation"), int) and man["generation"] > c["generation"]:
+                    no(f"the manifest now on Drive is newer than the database (generation {man['generation']} against "
+                       f"{c['generation']})")
+        gone = [r for r in rows.values() if r["type"] == "file" and r["state"] in ("EVICTED", "RESTORING", "LOST")]
+        return (sorted(r["rel"] for r in gone if r["rel"] not in live),
+                sorted(r["rel"] for r in gone if r["rel"] in live and not same(r)))
 
     def cmd_notices(self, args, who) -> dict:
         rows = self.db.q("SELECT * FROM notices WHERE delivered=0 ORDER BY id")

@@ -65,6 +65,8 @@ SCHEMA: dict[str, dict[str, tuple]] = {
         "settle_minutes": (FLT, 10.0, _nonneg, "must be >= 0"),
         "scan_interval_min": (FLT, 5.0, _pos, "must be > 0"),
         "process_scan_sec": (FLT, 60.0, _pos, "must be > 0"),
+        # Q4: the wall clock running this far ahead of the time that really passed is a clock fault: pause
+        "clock_jump_hours": (FLT, 24.0, lambda v: v >= 1, "must be at least 1"),
         # integrity campaign, Stage 4 (D44): a container changed within this window is "active": never offloaded,
         # automatically or by hand (`--trial` aside). settle_minutes stays the sync's wait for writes to settle.
         "recent_change_minutes": (FLT, 360.0, lambda v: v >= 10, "must be at least 10"),

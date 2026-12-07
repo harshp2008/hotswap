@@ -238,6 +238,8 @@ One number, `idle_days = 30`, decides who may be offloaded; five rules decide wh
 
 If the system clock moves backwards, the cleaner does nothing until it has run once with a sane clock.
 
+**Clock jumping forward** (D51 to D53). Idle time is measured with the wall clock, so a clock set far ahead makes everything look unused. At each tick the daemon compares how far the wall clock moved with how far `CLOCK_BOOTTIME` moved, which counts suspend and cannot be set. More than `clock_jump_hours` (24) of difference is a clock fault: the cleaner, quota offloads, `make-room`, a restore that would need room made and the continuation of a crashed offload all pause, the jump is logged with the old and new time, and an urgent notice is raised. A long suspend moves both clocks and does not trigger it. Across a reboot there is nothing to compare with, so any gap over the limit pauses, with an info notice. Manual offload keeps working. The pause ends at the next tick that sees a sane clock, a few seconds later. **It does not protect against a clock that stays wrong**: after the pause the cleaner goes by the wrong date. A wrong date that arrives across a suspend or a reboot cannot be told from real time.
+
 **When the cleaner runs**
 
 | Trigger | Behaviour |
@@ -327,6 +329,10 @@ An upload that is interrupted starts that file again; the file stays DIRTY until
 
 **The area must be the real area.** If the image fails to mount, `/mnt/hotswap` is an empty folder on the main disk, and a scan of it would show every file as deleted. Three guards prevent that. The daemon refuses to scan unless `/mnt/hotswap` is a mount point backed by the expected loop file. The image root holds `.hotswap-area-id`, which must match the database. And the empty mount point is made immutable (`chattr +i`, one sudo command) so nothing can be written there while the image is unmounted. When a guard fails, the daemon enters AREA\_UNMOUNTED: it sends one notification and does nothing else.
 
+**One daemon per area** (D49, D50). A lock file beside the database stops a second daemon on the same database. A daemon with another database is stopped by a heartbeat on the area itself, `/mnt/hotswap/.hotswap-daemon`: database path, pid, hostname and time, rewritten at every tick and every 20 seconds by a thread. Nothing is held open, so unmounting works. A daemon refuses to start while another database's heartbeat is under 3 minutes old, and every offload reads it again before its first delete and before each later batch. Observe mode writes none. Two daemons started in the same instant can both pass the start check; the per-batch read narrows that window but does not close it.
+
+**A manifest deleted on Drive by hand** (D54). A restore that finds no manifest flags the container `manifest_missing` and refuses. `hotswap resolve <container> --action rewrite_manifest` writes it again from the database, only in live mode and only when the database accounts for what is in the Drive folder, and checks the written object against Drive's MD5. Files that really are gone are marked LOST by the next restore. It never runs by itself.
+
 **Offline and degraded behaviour**
 
 | Situation | What happens |
@@ -342,6 +348,7 @@ An upload that is interrupted starts that file again; the file stays DIRTY until
 | Suspend or resume | A delay inhibitor holds suspend while a batch finishes. On resume the daemon rechecks the network and the mount before doing anything |
 | Laptop on battery under 20 percent | Optional setting `pause_below_battery_pct`: uploads pause, restores for a launch still run |
 | Clock jumps backwards | Cleaner pauses until a normal clock reading is seen |
+| Clock jumps forward by more than `clock_jump_hours` | Automatic offloads pause until the next tick; logged, with a notice (see above) |
 
 **Invariants** (a test must break each one on purpose to show the system holds)
 
@@ -350,7 +357,7 @@ An upload that is interrupted starts that file again; the file stays DIRTY until
 3. A DONE mark is written only after the file is gone.
 4. A restored file appears under its final name only after its hash matches.
 5. A container is unlocked only after the last file is verified.
-6. Only one daemon runs and only it writes to Drive.
+6. Only one daemon runs and only it writes to Drive (a lock beside the database, and the area heartbeat for a different database).
 7. Every Drive removal goes to the Drive trash, never a permanent delete.
 8. Every transaction records why it ran and which rule chose each container.
 
@@ -842,6 +849,7 @@ max_container_gb = 70             # a container bigger than this is refused at r
 settle_minutes   = 10             # a file must be unchanged this long before it counts as stable
 scan_interval_min = 5             # how often the full scan runs
 process_scan_sec = 60             # how often running processes are checked against containers
+clock_jump_hours = 24             # wall clock this far ahead of the time that passed: pause (minimum 1)
 
 [sync]
 tpslimit         = 4              # Drive API calls per second
@@ -968,6 +976,12 @@ Everything here is either unverified or a decision for later. Items marked **blo
 | 4 | Your real internet speed | Restore time is the main user-visible cost. 20 GB takes 17 minutes at 20 MB/s, 6.7 at 50, 3.3 at 100. A 50 GB upload at 10 MB/s takes 83 minutes. | Phase 0 measurement. It also sets sensible defaults for `restore_wait_minutes`. |
 | 5 | Does Nautilus show the mount in the sidebar? | Cosmetic only; a bookmark covers it. | Phase 9. |
 | 6 | Do any of your indexers or backup tools open files in the area? | They would count as activity and keep containers from going idle. | `hotswap doctor` lists processes that touched the area in the last day. |
+
+**Accepted limits** (decided by the owner, December 7)
+
+- **An edit that keeps size and modification time is treated as bit rot** (D55): the Drive copy is the good one, and the local bytes are kept in `.hotswap-kept/`.
+- **An edit inside a locked PARTIAL folder stays local only** until the container is restored (D56).
+- **No quarantine** (D57): an offload deletes a verified file at once. The design is in `REPORT-integrity-campaign.md`, Stage 6. **Build it before the first container that holds irreplaceable data.**
 
 **B. Google Drive risks**
 

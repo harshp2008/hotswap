@@ -2,7 +2,9 @@
 
 Built on tests/test_random_ops.py (its model, its crash children killed with kill -9 at crash points, its Drive faults).
 Added here: bit rot that keeps size, time and inode; a program holding a file open while an offload is asked for;
-the clock jumping back; a stale Drive listing during a restore; `hotswap verify`.
+the clock jumping back; a stale Drive listing during a restore; `hotswap verify`; a second daemon with another
+database (Q2: nothing local is deleted while its heartbeat is fresh); the clock jumping forward (Q4: no automatic
+offload in the pause); the manifest deleted by hand and rewritten (Q5).
 
   I1  Drive saw no overwrite or removal without a history move.
   I2  every file of the model is recoverable: present with the model's bytes (or, for a rotten file, with the rotten
@@ -31,7 +33,11 @@ import stat
 
 import pytest
 
+from hotswap import faults, golive, heartbeat
+from hotswap.config import resolve_paths
+from hotswap.errors import Refused
 from hotswap.lock import SAVED_MODE_XATTR, is_locked, window
+from hotswap.service import Service
 from tests.test_random_ops import Run, md5
 
 N_SEEDS = int(os.environ.get("HOTSWAP_IRANDOM_SEEDS", "4"))
@@ -49,7 +55,7 @@ class _Null:
 
 class IRun(Run):
     OPS = Run.OPS + [("op_rot", 2), ("op_inuse", 2), ("op_clock_back", 1), ("op_stale_restore", 1),
-                     ("op_verify", 1)]
+                     ("op_verify", 1), ("op_second_daemon", 1), ("op_clock_forward", 1), ("op_lose_manifest", 1)]
 
     def __init__(self, seed: int):
         super().__init__(seed)
@@ -161,6 +167,157 @@ class IRun(Run):
             missed = [k for k in rot if k not in bad and self._still_rotten(c["path"], k)]
             assert not missed, f"I6 verify did not report rotten files of {c['container']}: {missed}"
         return f"verify -> {res.get('refused') or (res.get('result') or {}).get('ok')}"
+
+    # ---- Q2: a second daemon with another database --------------------------------------------------------------
+    def _second(self) -> Service:
+        st = os.path.join(self.e.root, "second")
+        c = self.e.cfg.with_changes(paths={"db": os.path.join(st, "state.db"), "state_dir": os.path.join(st, "state")})
+        s = Service(c, resolve_paths(c), self.e.fd, clock=self.e.clock, space_fn=self.e.space,
+                    handles_fn=self.e.handles, ismount_fn=lambda p: self.e.mounted)
+        s.db.set_json(golive.RECORD_KEY, golive.make_record(c, self.e.clock.now()))
+        return s
+
+    def _evicted(self) -> set:
+        return {(r["container_id"], r["rel"]) for r in
+                self.e.svc.db.q("SELECT container_id, rel FROM files WHERE state IN ('EVICTED','EVICTING')")}
+
+    def _on_disk(self) -> set:
+        out = set()
+        for p, files in self.model.items():
+            cid = self.row(p)["id"]
+            with window(p) if is_locked(p) else _Null():
+                out |= {(cid, rel) for rel in files if os.path.lexists(os.path.join(p, rel))}
+        return out
+
+    def op_second_daemon(self):
+        self.settle()
+        beat = os.path.join(self.e.area, heartbeat.NAME)
+        assert self.e.svc.ctx.heartbeat.beat() is None, "Q2 our own daemon sees a foreign heartbeat"
+        s2 = self._second()
+        try:
+            how = self.rnd.choice(["start", "offload", "offload-mid", "make-room"])
+            if how == "start":
+                before = open(beat, "rb").read()
+                try:
+                    s2.start()
+                    raise AssertionError("Q2 a second daemon started next to a fresh heartbeat")
+                except Refused as x:
+                    assert x.code == "other_daemon", x
+                assert open(beat, "rb").read() == before, "Q2 the refused daemon changed the heartbeat"
+                return "second-daemon start -> refused"
+            here = self._on_disk()
+            gone: list = []                                 # what was already evicted when the heartbeat appeared
+
+            def takeover(point=None):
+                if not gone and (point is None or point == at):
+                    os.unlink(beat)
+                    assert s2.ctx.heartbeat.beat() is None
+                    gone.append(self._evicted())
+
+            p = self.some_container()
+            r = self.row(p)
+            at = self.rnd.choice(["evict.after_lock", "evict.after_verify_all", "evict.after_batch_done"])
+            batch = self.e.svc.offload_engine.batch_files
+            if how == "offload-mid":
+                self.e.svc.offload_engine.batch_files = 1
+                faults.set_hook(takeover)
+            else:
+                takeover()
+            try:
+                if how == "make-room":
+                    res = self.call("make-room", {"bytes": 10 ** 9, "absolute": False, "wait": 60})
+                else:
+                    res = self.call("offload", {"container": r["id"], "force": True, "wait": 60})
+                self.e.svc.run_jobs()
+            finally:
+                faults.set_hook(None)
+                self.e.svc.offload_engine.batch_files = batch
+            if gone:
+                deleted = (here - gone[0]) - self._on_disk()
+                assert not deleted, f"Q2 local files deleted while another daemon's heartbeat was fresh ({how}): {deleted}"
+                assert not self._evicted() - gone[0], f"Q2 rows evicted next to a foreign heartbeat ({how})"
+                self.e.clock.advance(seconds=181)           # the other one is gone: ours again
+                assert self.e.svc.ctx.heartbeat.beat() is None
+            where = f" at {at}" if how == "offload-mid" else ""
+            return f"second-daemon {how}{where} -> {res.get('refused') or res.get('state')} (took over: {bool(gone)})"
+        finally:
+            s2.close()
+
+    # ---- Q4: the clock jumps forward ----------------------------------------------------------------------------
+    def op_clock_forward(self):
+        self.e.svc.tick(force_scan=True)                    # a reference tick
+        self.e.svc.run_jobs()
+        jump = self.rnd.choice([2, 8, 40]) * 86400
+        evicted, here = self._evicted(), self._on_disk()
+        extra = self.e.space.extra
+        self.e.space.extra = self.e.capacity                # the cleaner would want everything it can get
+        try:
+            self.e.clock.step(seconds=jump)
+            rep = self.e.svc.tick(force_scan=True)
+            self.e.svc.run_jobs()
+            assert self.e.svc.clock_hold, "Q4 a forward jump did not pause"
+            assert rep.get("cleaner") in (None, {"skipped": "clock_hold"}), f"Q4 cleaner ran in the pause: {rep}"
+            res = self.call("make-room", {"bytes": 10 ** 9, "absolute": False, "wait": 60})
+            self.e.svc.run_jobs()
+            assert res.get("refused") == "clock_hold", f"Q4 make-room in the pause: {res}"
+            assert not self._evicted() - evicted, "Q4 an automatic offload ran during a clock-fault pause"
+            assert not here - self._on_disk(), "Q4 files deleted during a clock-fault pause"
+        finally:
+            self.e.space.extra = extra
+        back = self.rnd.random() < 0.5
+        if back:                                            # the user corrects the clock
+            self.e.clock.step(seconds=-jump)
+            self.clock_back_s = getattr(self, "clock_back_s", 0) + jump
+            self.e.svc.tick(force_scan=True)
+            self.e.svc.run_jobs()
+        self.e.clock.advance(seconds=61)
+        self.e.svc.tick(force_scan=True)
+        self.e.svc.run_jobs()
+        assert not self.e.svc.clock_hold, "Q4 the pause did not end at a sane tick"
+        return f"clock-forward {jump // 86400} d{' and back' if back else ''}"
+
+    # ---- Q5: the manifest is deleted on Drive by hand ------------------------------------------------------------
+    def _rewrite(self, r):
+        ask = {"container": r["id"], "action": "rewrite_manifest"}
+        res = self.call("resolve", ask)
+        left = ""
+        if res.get("refused") == "listing_mismatch":
+            # the one legitimate cause here: a leftover upload (a sync killed after the transfer, then the file renamed
+            # or deleted before the next scan). It must be no file of the user's; the user takes it out and runs again
+            prefix = f"{self.e.svc.ctx.area_id}/{r['drive_path']}/"
+            known = {f["rel"] for f in self.e.svc.ctx.file_rows(r["id"])} | {".hotswap-manifest.json"}
+            extra = [k for k in self.e.fd.all_objects() if k.startswith(prefix) and k[len(prefix):] not in known
+                     and not k.endswith(".hotswap-tmp")]
+            assert extra, f"Q5 rewrite_manifest of {r['name']} refused with nothing unknown on Drive: {res}"
+            mine = {k[len(prefix):] for k in extra} & set(self.model[r["path"]])
+            assert not mine, f"Q5 files of the user's are unknown to the database: {mine}"
+            for k in extra:
+                self.e.fd.delete_raw(k)
+            left = f" after {len(extra)} leftover(s)"
+            res = self.call("resolve", ask)
+        assert "refused" not in res, f"Q5 rewrite_manifest of {r['name']} ({r['state']}) refused: {res}"
+        return left
+
+    def op_lose_manifest(self):
+        cands = []
+        for p in self.model:
+            r = self.row(p)
+            if r["state"] in ("OFFLOADED", "PARTIAL") and not r["attention"]:
+                key = f"{self.e.svc.ctx.area_id}/{r['drive_path']}/.hotswap-manifest.json"
+                if key in self.e.fd.all_objects():
+                    cands.append((p, r, key))
+        if not cands:
+            return "manifest-delete: nothing"
+        p, r, key = self.rnd.choice(cands)
+        self.e.fd.delete_raw(key)
+        res = self.call("restore", {"container": r["id"], "wait": 60})
+        self.e.svc.run_jobs()
+        assert res.get("refused") == "manifest_missing", f"Q5 restore without a manifest: {res}"
+        assert key not in self.e.fd.all_objects(), "Q5 restore wrote the manifest on its own"
+        if self.rnd.random() < 0.3:
+            return f"manifest-delete {os.path.basename(p)}, left flagged"
+        left = self._rewrite(self.row(p))
+        return f"manifest-delete {os.path.basename(p)}, rewritten{left}"
 
     # ---- keep the model and the rot record in step with the base operations ------------------------------------
     def op_rename(self):
@@ -278,6 +435,10 @@ class IRun(Run):
         # past every clock jump back (a change "in the future" is active) and then past the idle threshold
         self.e.clock.advance(seconds=getattr(self, "clock_back_s", 0) + 2 * 86400)
         self._forget_healed()
+        for p in self.model:                              # Q5: the user writes the missing manifests again
+            r = self.row(p)
+            if r["attention"] == "manifest_missing":
+                self._rewrite(r)
         for p, rot in self.rotten.items():
             if not rot:
                 continue
@@ -310,6 +471,8 @@ class IRun(Run):
                 self.call("restore", {"container": r["id"], "wait": 60})
                 self.e.svc.run_jobs()
         super().finish()
+        left = [p for p in self.model if self.row(p)["attention"] == "manifest_missing"]
+        assert not left, f"Q5 containers stuck without a manifest: {left}"
 
 
 def run_seed(seed: int, steps: int = STEPS):

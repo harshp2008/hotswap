@@ -111,9 +111,10 @@ class RestoreEngine:
             if isinstance(e, (Offline,)) or getattr(e, "code", "") in ("offline", "auth_broken", "rate_limited"):
                 raise
             ctx.db.update("containers", "id", cid, attention="manifest_missing")
-            ctx.notice("manifest_missing", "urgent", f"{c['name']}: the manifest on Drive is missing or unreadable",
-                       container_id=cid, data={"error": str(e)})
-            raise Refused("the manifest on Drive is missing; cannot restore", code="manifest_missing")
+            hint = f"`hotswap resolve {c['name']} --action rewrite_manifest` writes it again from the database"
+            ctx.notice("manifest_missing", "urgent", f"{c['name']}: the manifest on Drive is missing or unreadable. If it "
+                       f"was deleted there, {hint}.", container_id=cid, data={"error": str(e)})
+            raise Refused(f"the manifest on Drive is missing; cannot restore. {hint}.", code="manifest_missing")
         if man.get("container_id") != cid:
             raise Refused("the manifest on Drive belongs to a different container", code="manifest_mismatch")
         p.manifest = man

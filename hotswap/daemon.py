@@ -13,6 +13,7 @@ import socket
 import sys
 import threading
 
+from . import heartbeat
 from .api import ApiServer
 from .config import default_config_path, load_config, resolve_paths
 from .errors import HotswapError
@@ -64,6 +65,7 @@ class Daemon:
         self.svc: Service | None = None
         self.api: ApiServer | None = None
         self.worker: threading.Thread | None = None
+        self.beater: threading.Thread | None = None
         self.service_kwargs = service_kwargs or {}
 
     def start(self) -> None:
@@ -82,16 +84,34 @@ class Daemon:
             why = self.svc.ctx.check_live()
             if why:
                 log.error("mode = live requested but %s: running in dry-run", why)
+            # Q2: claim the area first (this refuses when another database's daemon is on it), then keep the claim
+            # fresh from a thread of its own: recovery and long transfers leave no time for ticks
+            self.svc.claim_area()
+            self.beater = threading.Thread(target=self._beat, name="heartbeat", daemon=True)
+            self.beater.start()
             self.svc.start()
             self.api = ApiServer(self.svc, self.paths.socket)
             self.api.start()
             self.worker = threading.Thread(target=self.svc.serve_jobs, args=(self.stop_ev,), name="worker", daemon=True)
             self.worker.start()
         except Exception:
+            self._stop_beater()
             self.db_lock.release()
             self.lock.release()
             raise
         sd_notify("READY=1")
+
+    def _beat(self) -> None:
+        while not self.stop_ev.wait(heartbeat.BEAT_EVERY_S):
+            try:
+                self.svc.ctx.heartbeat.beat()
+            except Exception:                                # never let the heartbeat die with a passing error
+                log.exception("heartbeat failed")
+
+    def _stop_beater(self) -> None:
+        if self.beater:
+            self.stop_ev.set()
+            self.beater.join(10)
 
     def run(self) -> int:
         self.start()
@@ -107,6 +127,7 @@ class Daemon:
             self.api.stop()
         if self.worker:
             self.worker.join(10)
+        self._stop_beater()
         if self.svc:
             self.svc.close()
         self.db_lock.release()

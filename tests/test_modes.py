@@ -196,7 +196,9 @@ def test_dry_run_is_additive_only(world):
             assert now[rel][:2] == v[:2] and now[rel][4] == v[4], rel   # a folder may get a new marker (mtime)
         else:
             assert now.get(rel) == v, (rel, out)
-    assert all(os.path.basename(r) == ".hotswap-id" for r in set(now) - set(before_area)), set(now) - set(before_area)
+    # new: container markers, and the daemon's own heartbeat at the area root (Q2: dry-run claims the area as well)
+    added_here = set(now) - set(before_area) - {".hotswap-daemon"}
+    assert all(os.path.basename(r) == ".hotswap-id" for r in added_here), added_here
     assert stat.S_IMODE(os.lstat(b["path"]).st_mode) == 0
     assert out["offload_a"]["result"]["dry_run"] is True, out["offload_a"]
     assert e.fd.violations == []

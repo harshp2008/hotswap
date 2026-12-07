@@ -69,24 +69,61 @@ def atomic_write(path: str, data: bytes, mode: int = 0o644) -> None:
 
 
 class Clock:
-    """Wall clock. Tests replace it with a controllable one."""
+    """Wall clock, plus what tells real elapsed time from a changed wall clock. Tests replace it with a controllable
+    one."""
 
     def now(self) -> float:
         return time.time()
 
+    def boottime(self) -> float | None:
+        """Seconds since boot, counting time in suspend (CLOCK_BOOTTIME). Setting the wall clock does not move it."""
+        try:
+            return time.clock_gettime(time.CLOCK_BOOTTIME)
+        except (AttributeError, OSError):
+            return None
+
+    def boot_id(self) -> str:
+        """Which boot `boottime` counts from; "" when it cannot be told."""
+        try:
+            with open("/proc/sys/kernel/random/boot_id", encoding="ascii") as fh:
+                return fh.read().strip()
+        except (OSError, ValueError):
+            return ""
+
 
 class FakeClock(Clock):
-    def __init__(self, start: float = 1_800_000_000.0):
+    """`advance` is time that really passes (running or suspended: both clocks move). `step` and `set` change only the
+    wall clock (someone sets it, an RTC fault); a negative `advance` is the same thing. `reboot` starts a new boot."""
+
+    def __init__(self, start: float = 1_800_000_000.0, *, up: float = 1000.0, boot: int = 1):
         self.t = float(start)
+        self.up = float(up)
+        self.boot = int(boot)
 
     def now(self) -> float:
         return self.t
 
+    def boottime(self) -> float | None:
+        return self.up
+
+    def boot_id(self) -> str:
+        return f"fake-boot-{self.boot}"
+
     def advance(self, seconds: float = 0, *, days: float = 0, minutes: float = 0) -> None:
-        self.t += seconds + days * DAY + minutes * 60
+        d = seconds + days * DAY + minutes * 60
+        self.t += d
+        self.up += max(0.0, d)
+
+    def step(self, seconds: float = 0, *, days: float = 0) -> None:
+        self.t += seconds + days * DAY
 
     def set(self, t: float) -> None:
         self.t = float(t)
+
+    def reboot(self, off_seconds: float = 0) -> None:
+        self.t += off_seconds
+        self.up = 30.0
+        self.boot += 1
 
 
 def stat_sig(st: os.stat_result) -> tuple[int, int, int]:

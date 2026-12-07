@@ -6,6 +6,7 @@ not change during the upload; a container is evictable only when all of its file
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 from dataclasses import dataclass, field
@@ -67,17 +68,40 @@ class SyncEngine:
                      for d in json.loads(c["dirs_json"] or "[]")],
         }
 
-    def write_manifest(self, c) -> None:
+    def write_manifest(self, c, *, verify: bool = False) -> str:
+        """Write the manifest from the database; returns the MD5 of the bytes written. `verify` reads the object's size
+        and MD5 back from Drive and changes nothing in the database unless they match."""
         ctx = self.ctx
         c = ctx.row(c["id"])
         gen = c["generation"]
         data = json.dumps(self.build_manifest(c), indent=1, sort_keys=True).encode()
         ctx.store.put_bytes(manifest_rel(c["drive_path"]), data, container_id=c["id"])
+        md5 = hashlib.md5(data).hexdigest()
+        if verify:
+            e = ctx.store.stat(manifest_rel(c["drive_path"]))
+            if e is None or e.size != len(data) or e.md5 != md5:
+                raise VerifyMismatch(f"{c['name']}: the manifest on Drive does not match what was written "
+                                     f"({'missing' if e is None else f'{e.size} bytes, md5 {e.md5}'}; expected "
+                                     f"{len(data)} bytes, md5 {md5}). Nothing else was changed.")
         ctx.db.update("containers", "id", c["id"], manifest_gen=gen)
         if c["attention"] == "manifest_missing":           # B64: the flag's cause is gone once a manifest is written
             ctx.db.update("containers", "id", c["id"], attention=None)
             ctx.clear_notice("manifest_missing", c["id"])
+            self._reflag(c["id"], c["name"])
             ctx.state_changed(c["id"])
+        return md5
+
+    def _reflag(self, cid: str, name: str) -> None:
+        """One reason is shown at a time: clearing one must show what was standing behind it (B63's lesson)."""
+        ctx = self.ctx
+        rels = {s: [r["rel"] for r in ctx.db.q("SELECT rel FROM files WHERE container_id=? AND state=? ORDER BY rel",
+                                               (cid, s))] for s in ("LOST", "UNVERIFIED")}
+        if rels["LOST"]:
+            ctx.db.update("containers", "id", cid, attention="lost_files")
+            ctx.notice("lost_files", "urgent", f"{name}: {len(rels['LOST'])} file(s) are missing on Drive (data loss): "
+                       f"{rels['LOST'][0]}. Container stays locked.", container_id=cid, data={"lost": rels["LOST"][:50]})
+        if rels["UNVERIFIED"]:
+            ctx.flag_unverified(cid, rels["UNVERIFIED"], "still not repaired")
 
     def live_manifest(self, c) -> dict | None:
         try:

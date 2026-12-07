@@ -1,8 +1,8 @@
 # Status
 
-Last updated 2026-12-07, after the integrity campaign. Final suite `docs/experiments/2026-12-07-2231-integrity-final.md`
-(1517 run, 1499 passed, 0 failed, 18 skipped). Branch `integrity` off `main` (not pushed); report:
-`docs/REPORT-integrity-campaign.md`. Revert point: `47ee4de`.
+Last updated 2026-12-08, after run q2-q4-q5. Final suite `docs/experiments/2026-12-08-0018-q2q4q5-final.md`
+(1580 run, 1562 passed, 0 failed, 18 skipped). `main` holds `integrity` (fast-forwarded); branch `q2-q4-q5` off `main`
+(not pushed); report: `docs/REPORT-q2-q4-q5.md`. Revert point: `054265a`.
 
 ## Done
 
@@ -22,6 +22,7 @@ Last updated 2026-12-07, after the integrity campaign. Final suite `docs/experim
 | decisions-tuning | Q1 and Q2 decided and built (D34, D35); bad folder names re-checked, form name clashes refused, restores stop on revoke (B40 to B45); `hotswap scan-stats` (D36); real-Drive transfer sweep, `transfers` stays 4 (D37) | `docs/REPORT-decisions-tuning.md`, `tests/test_decisions_*.py`, `test_scan_stats.py`, `docs/experiments/2026-12-07-decisions-tuning-summary.md` |
 | phase7-prep | `phase6b`, `review2`, `decisions-tuning` merged into `main`; adopted launchers park only (D38); a revoke stops a restore within seconds (B46); tests held back to dry-run fail (D39); phase 7 runbook written, not run | `docs/REPORT-phase7-prep.md`, `docs/PHASE7-RUNBOOK.md` |
 | integrity | B47 fixed (UNVERIFIED state, D41) and B48 to B64; `hotswap verify`; fidelity round trips (mtimes, xattrs/ACLs, holes kept; hard links refused); fault table; kill after every write step (601 cases, kill / lost fsync / lost commit); real daemon kill -9 (46 cases); hard in-use check incl. other namespaces (D45 to D47); concurrency; random campaign 2000 x 60 with invariants I1 to I7 (0 failed on the final code); quarantine designed, not built; five open questions | `docs/REPORT-integrity-campaign.md`, `tests/test_integrity_*.py`, `docs/experiments/2026-12-07-integrity-campaign-summary.md` |
+| q2-q4-q5 | Area heartbeat against two daemons with different databases (D49, D50); pause and notice on a forward clock jump, told apart from suspend by CLOCK_BOOTTIME (D51 to D53, **weak: lasts one tick**); `hotswap resolve --action rewrite_manifest` (D54); owner's decisions on Q1, Q3 and the quarantine recorded (D55 to D57); B65 to B68; campaign 2000 x 60 with the new operations, 0 failed | `docs/REPORT-q2-q4-q5.md`, `tests/test_heartbeat.py`, `test_clock_jump.py`, `test_rewrite_manifest.py`, `docs/experiments/2026-12-08-q2q4q5-campaign-summary.md` |
 
 ## Not built on purpose
 
@@ -33,13 +34,14 @@ Last updated 2026-12-07, after the integrity campaign. Final suite `docs/experim
 
 ## To do next
 
-1. Decide Q1 to Q5 in `docs/REPORT-integrity-campaign.md` (and whether to build the Stage 6 quarantine).
-2. Merge `integrity` into `main` when you are happy with it.
-3. Your steps: follow `docs/PHASE7-RUNBOOK.md` (updated: `--force --trial`, step 4.6b `hotswap verify`) and paste the
+1. Decide the unresolved points in `docs/REPORT-q2-q4-q5.md`, first of all a stronger rule for forward clock jumps.
+2. Merge `q2-q4-q5` into `main` when you are happy with it.
+3. Your steps: follow `docs/PHASE7-RUNBOOK.md` (the heartbeat file and the clock notice are new in it) and paste the
    outputs back.
 4. Phase 8: the systemd unit and linger.
-5. Decide the open points in `docs/REPORT-review.md`.
-6. A GUI over the hook form.
+5. Build the quarantine before the first container that holds irreplaceable data (D57).
+6. Decide the open points in `docs/REPORT-review.md`.
+7. A GUI over the hook form.
 
 ## Known limitations of the tests
 
@@ -59,4 +61,5 @@ Last updated 2026-12-07, after the integrity campaign. Final suite `docs/experim
 
 ## Bugs
 
-See `docs/BUGS.md`: 64 found, 64 fixed. None open; five open questions in `docs/REPORT-integrity-campaign.md`.
+See `docs/BUGS.md`: 69 found, 67 fixed, 1 partly fixed (B66, forward clock jumps), 1 open (B69, an interrupted upload can
+leave an unnamed object on Drive; no user bytes affected).

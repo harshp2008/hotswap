@@ -74,6 +74,10 @@ class OffloadEngine:
         if cid in ctx.busy:
             raise Refused(f"{c['name']} is busy ({ctx.busy[cid]})", code="busy")
         self._refuse_in_use(c, "before anything is touched")
+        other = ctx.other_daemon()
+        if other:                              # Q2: never next to a daemon with another database
+            raise Refused(f"another hotswap daemon is using this area ({other}): nothing is offloaded",
+                          code="other_daemon")
         if not ctx.store.reachable():
             raise Offline("Drive is unreachable: no copy can be proven, nothing is offloaded")
         ctx.busy[cid] = "offload"
@@ -227,6 +231,7 @@ class OffloadEngine:
             crashpoint("evict.after_evicting_marks")
             pending = self._verify_all(c, tid, rows, cancel, cancelled)
             crashpoint("evict.after_verify_all")
+            other = None
             while pending:
                 if cancel.cancelled or ctx.dry_run:              # revoked or reloaded out of live: delete nothing more
                     break
@@ -237,6 +242,13 @@ class OffloadEngine:
                 hits = list(ctx.handles_fn(root))            # D45: before the first delete and every batch after it
                 if hits:
                     why = f"in use by {describe(hits)}"
+                    self._cancel_rows_back(tid, batch + pending, why)
+                    cancelled += [(r["rel"], why) for r in batch + pending]
+                    pending = []
+                    break
+                other = ctx.other_daemon()                   # Q2: before the first delete and every batch after it
+                if other:
+                    why = f"another daemon is using the area: {other}"
                     self._cancel_rows_back(tid, batch + pending, why)
                     cancelled += [(r["rel"], why) for r in batch + pending]
                     pending = []
@@ -260,7 +272,10 @@ class OffloadEngine:
             if pending:                                                  # cancelled at a batch boundary
                 self._cancel_rows_back(tid, pending, "cancelled")
                 cancelled += [(r["rel"], "cancelled") for r in pending]
-            return self._finish(c, tid, saved, rows, done_rels, cancelled, who, reason, oplog_kind)
+            res = self._finish(c, tid, saved, rows, done_rels, cancelled, who, reason, oplog_kind)
+            if other:
+                res["refused"] = "other_daemon"
+            return res
         except HotswapError:
             self._abort(c, tid, rows)
             raise
@@ -519,7 +534,7 @@ class OffloadEngine:
         root = c["path"]
         c = ctx.row(cid)
         st = ctx.journal.recompute_container_state(cid)
-        if c["kind"] == "dir" and done_rels:
+        if c["kind"] == "dir" and done_rels and not ctx.other_daemon():       # Q2: not a folder is removed either
             import json
             dirs = [d[0] for d in json.loads(c["dirs_json"] or "[]")]
             with window(root):

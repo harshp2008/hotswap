@@ -288,7 +288,7 @@ def preflight(svc, *, drive_up: bool, unit_file: str) -> list[Check]:
     if busy:
         problems.append(f"{len(busy)} job(s) queued or running: wait for them or `hotswap cancel`")
     if svc.clock_hold:
-        problems.append("the system clock moved backwards (cleaner paused)")
+        problems.append("the system clock jumped (cleaner paused)")
     add("journal", problems, "nothing unfinished")
 
     rows = db.q("SELECT name,attention FROM containers WHERE attention IS NOT NULL ORDER BY name")

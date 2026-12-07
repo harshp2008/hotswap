@@ -11,6 +11,7 @@ from .area import STAGE_DIR, AreaGuard
 from .db import Database
 from .errors import Refused
 from .events import EventBus
+from .heartbeat import Heartbeat
 from .history import DriveStore
 from .hooks import HookManager
 from .journal import Journal
@@ -60,6 +61,7 @@ class Ctx:
         self.history_lock = threading.RLock()
         self.open_history_restores: set[str] = set()
         self.hooks = HookManager(self)
+        self.heartbeat = Heartbeat(self)
 
     # ---- config-derived ---------------------------------------------------------------------------------------
     def set_config(self, cfg) -> None:
@@ -280,6 +282,19 @@ class Ctx:
                 self.notifier(kind, severity, message)
             except Exception:
                 pass
+
+    # ---- Q2: another database on this area -----------------------------------------------------------------------
+    def other_daemon(self) -> str | None:
+        """Read the area's heartbeat again. When another database's is fresh (or it cannot be read): say so urgently
+        and return what was found. Asked before every local delete of an offload."""
+        found = self.heartbeat.other()
+        if found is None:
+            return None
+        why = self.heartbeat.describe(found)
+        self.notice("other_daemon", "urgent", f"another hotswap daemon is using this area ({why}): nothing is deleted "
+                    "locally while it is. Run one daemon per area; its heartbeat stops counting 3 minutes after its last "
+                    "beat.", data=found)
+        return why
 
     # ---- B47: unverified bytes ---------------------------------------------------------------------------------
     def flag_unverified(self, cid: str, rels: list, why: str) -> None:

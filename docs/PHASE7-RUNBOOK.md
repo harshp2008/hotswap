@@ -80,6 +80,8 @@ ls -ld /mnt/hotswap && ls -A /mnt/hotswap
 
 **Expect:** the UUID and label above; owner `harsh harsh`; only `lost+found`. **Paste back:** both outputs.
 
+If you are repeating this after the daemon has run here, `.hotswap-daemon` is also listed: the daemon's heartbeat file.
+
 ### 2.2 Check the mount guard (the `chattr +i` on the empty mount point)
 
 **Does:** unmounts the partition, makes sure the empty folder under it cannot be written, mounts it again.
@@ -180,7 +182,7 @@ Create these? [y/N]
 Type `y`. Then four `created ...` lines. **Do not** do the "register collections" step it mentions.
 **Paste back:** the whole output.
 **Undo:** `rm /mnt/hotswap/.hotswap-area-id && rmdir /mnt/hotswap/Games /mnt/hotswap/Projects /mnt/hotswap/Files`
-(`rmdir` only removes empty folders).
+(`rmdir` only removes empty folders). If the daemon has run since, stop it and `rm /mnt/hotswap/.hotswap-daemon` too.
 
 ### 2.6 Check that the daemon notices an unmounted partition
 
@@ -214,6 +216,13 @@ sudo mount /mnt/hotswap
 
 Start the daemon again in terminal A (same command as above) and run `hotswap status` in B.
 **Expect:** `daemon READY  mode dry-run (dry-run)`. Leave the daemon running.
+
+**You will now see** a new file, `/mnt/hotswap/.hotswap-daemon` (`ls -A /mnt/hotswap`). It is the daemon's heartbeat: which
+database is working on this area, rewritten every few seconds, also in dry-run. It is not held open, it is never uploaded,
+and it stays after `Ctrl+C`. Leave it alone. It stops a second daemon with a **different** config database: that one
+exits with `another hotswap daemon is using the area ...`, naming the first one's database and pid. If you see that,
+stop the other daemon and wait 3 minutes. Restarting the same daemon needs no wait.
+
 **Undo:** `Ctrl+C` stops the daemon.
 
 ## 3. First trial in dry-run: one tiny throwaway container
@@ -517,6 +526,11 @@ hotswap go-live --revoke
 ```
 
 If the daemon is not running, open `~/.config/hotswap/config.toml` and set `mode = "dry-run"`.
+
+A notice that **the system clock jumped** means the date moved more than 24 hours without that time passing (or, as an
+info notice after a reboot, that this cannot be told). The automatic pause lasts only a few seconds. If the date on the
+laptop is wrong, run the revoke above (or stop the daemon) first, then correct the date: with a date weeks ahead, every
+folder looks unused.
 
 Then paste:
 

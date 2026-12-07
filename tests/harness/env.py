@@ -106,7 +106,9 @@ class Env:
         self.cfg = build(base_cfg, live_allowed=True)
         self.paths = resolve_paths(self.cfg)
         self.fd = FakeDrive(self.drive_dir, strict=strict_drive)
-        self.clock = FakeClock(max(time.time(), self._saved_clock()))
+        saved = self._saved_clock()                       # the same boot as the process that saved it
+        self.clock = FakeClock(max(time.time(), saved.get("clock", 0.0)), up=saved.get("up", 1000.0),
+                               boot=saved.get("boot", 1))
         self.space = FakeSpace(self.capacity, os.path.join(self.area, ".hotswap-stage"))
         self.handles = FakeHandles()
         self.mounted = True
@@ -118,15 +120,15 @@ class Env:
         """Persist what a child process needs to rebuild this Env: constructor args and the fake clock."""
         import json
         with open(os.path.join(self.root, "env.json"), "w") as fh:
-            json.dump({"kw": self._kw, "clock": self.clock.now()}, fh)
+            json.dump({"kw": self._kw, "clock": self.clock.now(), "up": self.clock.up, "boot": self.clock.boot}, fh)
 
-    def _saved_clock(self) -> float:
+    def _saved_clock(self) -> dict:
         import json
         try:
             with open(os.path.join(self.root, "env.json")) as fh:
-                return float(json.load(fh)["clock"])
-        except (OSError, KeyError, ValueError):
-            return 0.0
+                return json.load(fh)
+        except (OSError, ValueError):
+            return {}
 
     @classmethod
     def open(cls, root: str) -> "Env":
