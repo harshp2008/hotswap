@@ -256,12 +256,15 @@ def test_like_wildcards_do_not_select_a_container(e):
 
 
 def test_container_names_with_odd_characters_resolve_exactly(e):
-    names = ["100% done", "a_b", "-dash", "sp ace", "new\nline"]
+    names = ["100% done", "a_b", "-dash", "sp ace"]
     for n in names:
         e.make("Games", n, {"f.bin": 500})
     for n in names:
         assert e.svc.handle("detail", {"container": n})["container"]["name"] == n
         assert e.svc.handle("detail", {"container": f"Games/{n}"})["container"]["name"] == n
+    # B37: a control character in the folder's own name is refused at registration (every Drive path contains it)
+    os.makedirs(os.path.join(e.area, "Games", "new\nline"))
+    assert code(e.svc.handle, "register", {"path": os.path.join(e.area, "Games", "new\nline")}) == "preflight_failed"
 
 
 def test_collection_slash_name_does_not_reach_nested_paths(e):
