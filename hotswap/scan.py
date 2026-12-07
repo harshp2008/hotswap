@@ -362,6 +362,8 @@ def preflight(path: str, kind: str, cfg, db, *, drive_dupes=None, mode: str = "d
         pf.errors.append(".hotswap-skip is present: this folder is ignored completely")
     if os.path.basename(real).startswith("."):
         pf.errors.append("names starting with '.' are never containers")
+    if has_bad_name(os.path.basename(real)):     # B37: the own name is part of every Drive path of this container
+        pf.errors.append(f"{PROBLEM_TEXT['bad_name']}: the folder's own name {os.path.basename(real)!r}")
     pf.errors += nesting_errors(db, cfg.area.mount, real, kind)
     if kind == "collection":
         if not os.path.isdir(real):

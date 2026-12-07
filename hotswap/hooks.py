@@ -126,15 +126,21 @@ def _exec_quote(path: str) -> str:
     return f'"{s}"'
 
 
+def _esc(s: str) -> str:
+    """Desktop Entry spec, values of type string: backslash, newline, tab and carriage return are escaped, so a value
+    can never end its line and start another key (B37). Applied to Exec AFTER the quoting rule, as the spec says."""
+    return s.replace("\\", "\\\\").replace("\n", "\\n").replace("\t", "\\t").replace("\r", "\\r")
+
+
 def render_desktop(cid: str, name: str, spec: dict, container_path: str, *, lazy: bool = False, hotswap_bin: str = "hotswap") -> str:
     exe = os.path.join(container_path, spec["exec"])
     cmd = _exec_quote(exe)
     if lazy:
         cmd = f"{_exec_quote(hotswap_bin)} run {_exec_quote(cid)} -- {cmd}"
-    lines = ["[Desktop Entry]", "Type=Application", "Version=1.0", f"Name={name}", f"Exec={cmd}",
-             f"Path={container_path}", "Terminal=false"]
+    lines = ["[Desktop Entry]", "Type=Application", "Version=1.0", f"Name={_esc(name)}", f"Exec={_esc(cmd)}",
+             f"Path={_esc(container_path)}", "Terminal=false"]
     if spec.get("icon"):
-        lines.append("Icon=" + os.path.join(container_path, spec["icon"]))
+        lines.append("Icon=" + _esc(os.path.join(container_path, spec["icon"])))
     lines.append("Categories=" + (spec.get("categories") or "Game;"))
     lines += [f"{KEY}={cid}", f"X-Hotswap-Name={name}"]
     return "\n".join(lines) + "\n"

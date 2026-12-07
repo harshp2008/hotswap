@@ -609,3 +609,34 @@ def test_b36_unreadable_folder_is_not_a_user_deletion(e):
         os.chmod(saves, 0o755)
     e.svc.handle("scan", {})
     assert all(e.files("g1")[r] == "SYNCED" for r in files)
+
+
+# ---- B37: the container's (or collection's) own name -----------------------------------------------------------------------------
+
+@pytest.mark.parametrize("bad", ["tab\tname", "new\nExec=x", "quote‛name"])
+@pytest.mark.parametrize("kind", ["container", "collection"])
+def test_b37_own_folder_name_that_drive_cannot_keep_is_refused(e, bad, kind):
+    """The names INSIDE a container were checked (B24), its own name and its collection's were not, although both
+    are part of every Drive path (`<collection>/<name>--<id8>`): every upload of such a container could never be
+    verified (stuck for ever, no reason given), and a newline in the path went verbatim into the `Path=` line of a
+    generated launcher (an extra key in the .desktop file)."""
+    if kind == "container":
+        root = os.path.join(e.area, "Games", bad)
+        write(os.path.join(root, "f.bin"), b"x")
+        assert code(e.svc.handle, "register", {"path": root}) == "preflight_failed"
+    else:
+        root = os.path.join(e.area, bad)
+        os.makedirs(root)
+        assert code(e.svc.handle, "register", {"path": root, "kind": "collection", "mode": "dir"}) == "preflight_failed"
+
+
+def test_b37_a_launcher_value_can_never_start_a_new_line():
+    """A container renamed after registration keeps its Drive path, but its local path goes into the launcher: a
+    newline there must not end the `Path=` line and add a key; a backslash must survive the spec's two unescape steps."""
+    from hotswap.hooks import parse_desktop, render_desktop
+    text = render_desktop("0" * 32, "Game", {"exec": "bin/run.sh", "icon": "i.png"}, "/area/Games/odd\nExec=evil\\x")
+    lines = text.splitlines()
+    assert not any(ln.startswith("Exec=evil") for ln in lines), text
+    d = parse_desktop(text)
+    assert d["Path"] == "/area/Games/odd\\nExec=evil\\\\x"
+    assert d["Exec"] == '"/area/Games/odd\\nExec=evil\\\\\\\\x/bin/run.sh"'
