@@ -628,7 +628,11 @@ class Service:
                     raise Offline("; ".join(job.result.get("errors") or ["connection lost during the sync"])[-300:])
             elif job.kind in ("cleaner", "quota"):
                 job.result = self._job_cleaner(job)
-            job.state = "cancelled" if (job.result or {}).get("cancelled") else "done"
+            r = job.result or {}
+            # B39: an offload lists the files it left in place under "cancelled"; it is a cancelled job only when it
+            # removed nothing (a restore or a dropped job says cancelled=True)
+            left_only = isinstance(r.get("cancelled"), list) and r["cancelled"] and not r.get("files")
+            job.state = "cancelled" if (r.get("cancelled") is True or left_only) else "done"
         except Offline as e:                                          # D10, D31: finished files stay, the job waits
             self._park_offline(job, e.to_dict())
             return

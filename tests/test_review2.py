@@ -663,3 +663,64 @@ def test_b38_concurrent_runs_each_execute_the_bytes_they_hashed(hk):
     t.join(30)
     assert out["b"]["output"].strip() == "B"
     assert out["a"]["output"].strip() == "A-done", f"the first run executed other bytes: {out['a']}"
+
+
+# ---- Drive changes between the verification and the deletes ------------------------------------------------------------------------
+
+@pytest.mark.parametrize("change", ["duplicate", "changed_on_web", "deleted_on_web"])
+@pytest.mark.parametrize("batch", [1, 50])
+def test_drive_change_after_verification_never_deletes_the_unproven_file(e, change, batch):
+    """Invariant: a file is unlinked only against the live Drive state of ITS delete batch. Attack: after every file
+    was verified (D30), Drive changes behind the daemon's back for one file: a second object with the same name
+    appears (B25), the object is edited on the web, or it is deleted on the web. That file must stay, with its bytes."""
+    files = {f"f{i:02d}.bin": 3000 + i for i in range(6)}
+    c = e.make("Games", "g1", files)
+    e.svc.offload_engine.batch_files = batch
+    victim = "f03.bin"
+    obj = f"{e.area_id}/{e.svc.ctx.row(c['id'])['drive_path']}/{victim}"
+    with _window(c["path"]):
+        before = read(os.path.join(c["path"], victim))
+
+    def hook(point):
+        if point != "evict.after_verify_all":
+            return
+        if change == "duplicate":
+            e.fd.duplicates.add(obj)
+        elif change == "changed_on_web":
+            e.fd.put_raw(obj, b"edited on the web")
+        else:
+            e.fd.delete_raw(obj)
+    faults.set_hook(hook)
+    try:
+        e.offload("g1")
+    finally:
+        faults.set_hook(None)
+        e.fd.duplicates.discard(obj)
+    with _window(c["path"]):
+        assert os.path.exists(os.path.join(c["path"], victim)), f"{victim} was deleted after Drive changed ({change})"
+        assert read(os.path.join(c["path"], victim)) == before
+    assert e.files("g1")[victim] in ("SYNCED", "DIRTY"), e.files("g1")
+    for rel, s in e.files("g1").items():
+        if s == "EVICTED":
+            assert e.fd.exists(f"{e.area_id}/{e.svc.ctx.row(c['id'])['drive_path']}/{rel}")
+
+
+# ---- B39: a partial offload was reported as a cancelled job -------------------------------------------------------------------------
+
+def test_b39_an_offload_that_removed_files_is_not_reported_as_cancelled(e, monkeypatch):
+    """One file of five is left in place (here a read error), four are removed. The job said "cancelled", so the CLI
+    and the app told the user nothing happened while four local files had been deleted (and an undo of that offload
+    was never linked). Only an offload that removed nothing is "cancelled"."""
+    import hotswap.offload as off
+    files = {f"f{i:02d}.bin": 2000 + i for i in range(5)}
+    e.make("Games", "g1", files)
+    real = off.md5_at
+
+    def md5_at(dfd, name, *a, **k):
+        if name == "f02.bin":
+            raise PermissionError(13, "Permission denied")
+        return real(dfd, name, *a, **k)
+    monkeypatch.setattr(off, "md5_at", md5_at)
+    r = e.offload("g1")
+    assert r["result"]["files"] == 4
+    assert r["state"] == "done", r["state"]
