@@ -160,6 +160,29 @@ def parse_desktop(text: str) -> dict:
     return out
 
 
+# ---- adopted launchers: the installer's file, edited only by adding and removing our keys (B40) ----------------------------
+def _add_keys(data: bytes, keys: list[str]) -> bytes:
+    """`keys` inserted after the [Desktop Entry] header, with its line ending; every other byte stays."""
+    out = []
+    for ln in data.splitlines(keepends=True):
+        out.append(ln)
+        if ln.strip() == b"[Desktop Entry]":
+            eol = b"\r\n" if ln.endswith(b"\r\n") else b"\n"
+            if not ln.endswith((b"\n", b"\r")):
+                out[-1] = ln + eol
+            out += [k.encode("utf-8") + eol for k in keys]
+    return b"".join(out)
+
+
+def _strip_keys(data: bytes) -> bytes:
+    return b"".join(ln for ln in data.splitlines(keepends=True) if not ln.lstrip().startswith(b"X-Hotswap-"))
+
+
+def _rewrite(path: str, data: bytes, mode: int) -> None:
+    atomic_write(path, data, mode=mode)
+    os.chmod(path, mode)                                  # the umask does not get to change an installer's permissions
+
+
 AFTER_EXIT_S = 1.0          # how long output is still read after the script itself exited (B34)
 
 
@@ -538,7 +561,8 @@ class HookManager:
         return self.fire(cid, "offboard", reason)
 
     def on_unregister(self, c) -> dict:
-        """Offboard, then remove everything the primitives made for this container (parked copies included)."""
+        """Offboard, then remove everything the primitives made for this container (parked copies included). A launcher
+        that was adopted is not ours: it is given back instead (D35)."""
         res = self.fire(c["id"], "offboard", "unregister")
         self.remove_all_artifacts(c["id"])
         self._set(c["id"], applied=None)
@@ -633,6 +657,11 @@ class HookManager:
         spec = {"exec": exec_rel, "icon": icon, "categories": categories}
         path = os.path.join(self.paths.applications_dir, f"hotswap-{cid[:8]}-{_slug(name)}.desktop")
         art = self._artifact(cid, "desktop_entry", name)
+        if art is not None and art["source"] == "adopted" and art["path"] != path:
+            if any(x and os.path.lexists(x) for x in (art["path"], art["parked_path"])):
+                # B41: one launcher per name, and the adopted one is it (it follows the container by itself, B27);
+                # its record must not move to a generated file
+                return {"path": art["path"], "state": art["state"], "adopted_kept": True}
         existing = None
         try:
             with open(path, "r", encoding="utf-8", errors="replace") as fh:
@@ -644,11 +673,7 @@ class HookManager:
                        container_id=cid)
             raise Refused(f"{path} exists and was not made by hotswap; not overwritten", code="exists")
         edited = existing is not None and parse_desktop(existing).get("X-Hotswap-Edited", "").lower() == "true"
-        if art is not None and art["source"] == "adopted" and art["state"] == "parked" and art["parked_path"] \
-                and os.path.exists(art["parked_path"]) and not os.path.lexists(path):
-            os.makedirs(os.path.dirname(path), exist_ok=True)
-            shutil.move(art["parked_path"], path)                       # an adopted entry comes back as it was
-        elif not edited:
+        if not edited:
             os.makedirs(os.path.dirname(path), exist_ok=True)
             hs = shutil.which("hotswap") or "hotswap"
             atomic_write(path, render_desktop(cid, name, spec, c["path"], hotswap_bin=hs).encode("utf-8"))
@@ -656,9 +681,9 @@ class HookManager:
                 os.unlink(art["parked_path"])                           # the parked copy is stale now (B26)
         ctx.db.exec("INSERT INTO hook_artifacts(container_id,kind,name,path,spec_json,on_offload,source,state,created_at) "
                     "VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(container_id,kind,name) DO UPDATE SET path=excluded.path, "
-                    "spec_json=excluded.spec_json, on_offload=excluded.on_offload, state='present', parked_path=NULL",
-                    (cid, "desktop_entry", name, path, json.dumps(spec), on_offload, art["source"] if art else "script",
-                     "present", ctx.clock.now()))
+                    "spec_json=excluded.spec_json, on_offload=excluded.on_offload, source=excluded.source, "
+                    "state='present', parked_path=NULL",
+                    (cid, "desktop_entry", name, path, json.dumps(spec), on_offload, "script", "present", ctx.clock.now()))
         return {"path": path, "state": "present", "edited_kept": edited}
 
     def desktop_entry_remove(self, ref: str, name: str | None = None, *, reason: str = "offload", final: bool = False) -> dict:
@@ -676,6 +701,8 @@ class HookManager:
     def _leave(self, c, a, *, final: bool) -> dict:
         """The container is going away (or hooks are off): act on the entry by its on_offload policy."""
         ctx = self.ctx
+        if final and a["source"] == "adopted":
+            return self._unadopt(c, a)
         path = a["path"]
         text = None
         try:
@@ -724,6 +751,31 @@ class HookManager:
             os.unlink(path)
         ctx.db.update("hook_artifacts", "id", a["id"], state="removed")
         return {"name": a["name"], "state": "removed"}
+
+    def _unadopt(self, c, a) -> dict:
+        """D35: the container is unregistered. Give the adopted launcher back: where it was, as it was, without the
+        hotswap keys. Nothing is removed; if another file has taken its place, the parked copy stays where it is."""
+        ctx = self.ctx
+        path, parked = a["path"], a["parked_path"]
+        if parked and os.path.lexists(parked) and not os.path.lexists(path):
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            shutil.move(parked, path)
+        for p in (path, parked):
+            try:
+                if not p or not stat.S_ISREG(os.lstat(p).st_mode):
+                    continue
+                with open(p, "rb") as fh:
+                    data = fh.read()
+                if parse_desktop(data.decode("utf-8", "replace")).get(KEY) == c["id"]:
+                    _rewrite(p, _strip_keys(data), stat.S_IMODE(os.lstat(p).st_mode))
+            except FileNotFoundError:
+                continue
+        if parked and os.path.lexists(parked):
+            ctx.notice("launcher_left_parked", "info", f"{c['name']}: {path} is taken by another file, so the launcher "
+                       f"you had adopted stays at {parked}", container_id=c["id"])
+        ctx.db.exec("DELETE FROM hook_artifacts WHERE id=?", (a["id"],))
+        ctx.db.exec("DELETE FROM hook_offers WHERE path=?", (path,))          # it may be offered again later
+        return {"name": a["name"], "state": "unadopted"}
 
     def bin_link_ensure(self, ref: str, name: str, target_rel: str) -> dict:
         ctx = self.ctx
@@ -785,6 +837,8 @@ class HookManager:
         for a in self.ctx.db.q("SELECT * FROM hook_artifacts WHERE container_id=?", (c["id"],)):
             try:
                 if a["kind"] == "desktop_entry" and a["state"] == "present":
+                    if reason == "unregister" and a["source"] == "adopted":
+                        continue                              # D35: not parked or removed on the way out
                     self._leave(c, a, final=False)
                 elif a["kind"] == "bin_link" and a["state"] == "present":
                     self.bin_link_remove(c["id"], a["name"], reason=reason)
@@ -871,21 +925,22 @@ class HookManager:
         p = os.path.abspath(file)
         if os.path.dirname(p) != os.path.abspath(self.paths.applications_dir) or not p.endswith(".desktop"):
             raise Refused("only a .desktop file in the applications folder can be adopted", code="bad_request")
-        with open(p, "r", encoding="utf-8", errors="replace") as fh:
-            text = fh.read()
-        entry = parse_desktop(text)
+        st = os.lstat(p)
+        if not stat.S_ISREG(st.st_mode):
+            raise Refused("only a regular file can be adopted (not a symlink)", code="bad_request")
+        with open(p, "rb") as fh:
+            data = fh.read()
+        entry = parse_desktop(data.decode("utf-8", "replace"))
         if KEY in entry:
             raise Refused("that launcher is already managed", code="already_adopted")
         cont = next((c for c in ctx.db.q("SELECT * FROM containers WHERE managed=1") if self._points_into(entry, c["path"])), None)
         if cont is None:
             raise Refused("that launcher does not point into a registered container", code="not_found")
-        marked = []
-        for ln in text.splitlines():
-            marked.append(ln)
-            if ln.strip() == "[Desktop Entry]":
-                marked += [f"{KEY}={cont['id']}", "X-Hotswap-Adopted=true"]
-        atomic_write(p, ("\n".join(marked) + "\n").encode("utf-8"))
+        _rewrite(p, _add_keys(data, [f"{KEY}={cont['id']}", "X-Hotswap-Adopted=true"]), stat.S_IMODE(st.st_mode))
         name = entry.get("Name", os.path.basename(p))
+        other = self._artifact(cont["id"], "desktop_entry", name)
+        if other is not None and other["path"] != p:
+            name = f"{name} ({os.path.basename(p)})"          # B41: its own record; the other one keeps its file
         ctx.db.exec("INSERT INTO hook_artifacts(container_id,kind,name,path,spec_json,on_offload,source,state,created_at) "
                     "VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(container_id,kind,name) DO UPDATE SET path=excluded.path, "
                     "on_offload=excluded.on_offload, source='adopted', state='present'",

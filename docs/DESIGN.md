@@ -800,7 +800,7 @@ target = "bin/metro.sh"
 | A user edits a managed entry by hand | The reconciler keeps your edit if the key `X-Hotswap-Edited=true` is set; otherwise it rewrites from the config and logs it. |
 | Offload while the app is running | Refused by the existing open-handle and active-process checks. |
 | Hook script fails or times out | The container's state is unaffected; the failure is logged and shown as a notice, and the reconciler retries. A failed `on_offload` script never blocks an offload that only removes entries. |
-| Unregister a container | The entry, symlinks and parked files are removed. |
+| Unregister a container | Generated entries, symlinks and their parked copies are removed. An adopted entry is put back if it is parked, loses its `X-Hotswap-*` keys and stays (D35). |
 | The desktop folder is read-only or missing | Hooks are skipped and the container goes to a notice, never to a failure of the transaction. |
 | Daemon was off when you ran an installer | The watcher notices the new entry at its next start. |
 | Dock favorites after remove | A removed entry leaves a dead favorite; `park` and `restore_on_launch` avoid that. |
