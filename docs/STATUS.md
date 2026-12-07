@@ -1,8 +1,8 @@
 # Status
 
-Last updated 2026-12-07, after phase 6b. Final suite `docs/experiments/2026-12-07-0259-phase6b-final.md` (592 run, 576
-passed, 0 failed, 16 skipped); real Drive 15 of 15 (`docs/experiments/2026-12-07-0335-phase6b-real-drive.md`). Branch
-`phase6b` (not pushed); report: `docs/REPORT-phase6b.md`. Revert point: `105e580`.
+Last updated 2026-12-07, after review2. Final suite `docs/experiments/2026-12-07-1105-review2-final2.md` (685 run, 669
+passed, 0 failed, 16 skipped); wide random run `docs/experiments/2026-12-07-1110-review2-random-ops-150x60.md` (150 seeds x
+60 steps, all pass). Branch `review2` off `phase6b` (not pushed); report: `docs/REPORT-review2.md`. Revert point: `0ec409c`.
 
 ## Done
 
@@ -18,6 +18,7 @@ passed, 0 failed, 16 skipped); real Drive 15 of 15 (`docs/experiments/2026-12-07
 | 6 | Real Drive in one throwaway folder (25 MB, removed with a verified listing); model compared with the real remote, timings and quirks recorded | `tests/test_real_drive.py` (gated), `docs/experiments/2026-12-07-0139-stage2-real-drive.md` |
 | 5b | Onboarding/offboarding hooks, desktop entries, bin links, hash approval, reconciler, adoption watcher, `.meta` copy and rebuild (D28: automatic only in live mode) | `hotswap/hooks.py`, `tests/test_hooks.py` (40) |
 | 6b | Batched transfers, bounded offline detection, `hotswap go-live` / `--check` / `--revoke` (D29 to D33) | `tests/test_batching.py`, `test_offline.py`, `test_golive.py` |
+| review2 | Second adversarial review (verify-before-delete, offline, go-live, hooks): 8 bugs fixed (B32 to B39), seeded random verify-before-delete test, random names through the real rclone binary, 150 x 60 random crash/fault run; two open questions | `docs/REPORT-review2.md`, `tests/test_review2.py`, `docs/experiments/2026-12-07-review2-summary.md` |
 
 ## Not built on purpose
 
@@ -28,10 +29,13 @@ passed, 0 failed, 16 skipped); real Drive 15 of 15 (`docs/experiments/2026-12-07
 
 ## To do next
 
-1. Your steps to go live (end of `docs/REPORT-phase6b.md`): config, install, a dry-run, then `hotswap go-live`. Not done.
-2. Merge `phase6b` into `main` when you are happy with it.
-3. Decide the open points in `docs/REPORT-review.md`.
-4. A GUI over the hook form (phase 7).
+1. Decide the two open questions in `docs/REPORT-review2.md` before going live: Q1 (the go-live record does not cover
+   `require_mountpoint`, history or the grace period, so they can be weakened while live), Q2 (unregister deletes a
+   launcher an installer made and hotswap adopted).
+2. Your steps to go live (end of `docs/REPORT-phase6b.md`): config, install, a dry-run, then `hotswap go-live`. Not done.
+3. Merge `review2` (which contains `phase6b`) into `main` when you are happy with it.
+4. Decide the open points in `docs/REPORT-review.md`.
+5. A GUI over the hook form (phase 7).
 
 ## Known limitations of the tests
 
@@ -42,8 +46,12 @@ passed, 0 failed, 16 skipped); real Drive 15 of 15 (`docs/experiments/2026-12-07
 - Several concurrent API clients are exercised lightly (one writer thread); there is no stress test. Races found in review
   (B10, B11) are fixed one by one; there is no global lock.
 - The random test (`tests/test_random_ops.py`) runs 6 seeds by default; `HOTSWAP_RANDOM_SEEDS`, `HOTSWAP_RANDOM_STEPS` and
-  `HOTSWAP_RANDOM_SEED_BASE` widen it.
+  `HOTSWAP_RANDOM_SEED_BASE` widen it (150 x 60 ran once in review2). The verify-before-delete random test
+  (`tests/test_review2.py`) runs 40 seeds; `HOTSWAP_RV2_BASE` / `HOTSWAP_RV2_SEEDS` / `HOTSWAP_RV2_SEED` widen or pin it.
+- rclone's silent name skips (B35) were measured on rclone 1.60.1; another version may skip other names.
+- A hook child that leaves its session (`setsid`) is no longer waited for, but it is not killed (that needs a cgroup).
 
 ## Bugs
 
-See `docs/BUGS.md`: 31 found and fixed (B1 to B27 earlier, B28 to B31 in phase 6b). None open.
+See `docs/BUGS.md`: 39 found and fixed (B1 to B27 earlier, B28 to B31 in phase 6b, B32 to B39 in review2). None open;
+two design questions are open (`docs/REPORT-review2.md`, Q1 and Q2).
