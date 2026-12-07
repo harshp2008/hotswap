@@ -20,7 +20,7 @@ from .db import Database
 from .errors import (AreaUnmounted, AuthBroken, Cancelled, ConfigError, DiskFull, DuplicateName, HotswapError, Offline,
                      RateLimited, Refused, RemoteError, VerifyMismatch)
 from .events import CancelToken
-from .lock import window
+from .lock import describe, window
 from .offload import MARKERS, OffloadEngine
 from .oplog import UNDOABLE_OPS
 from .policy import (CView, Params, cleaner_need, pinned_warning, plan_eviction, plan_quota)
@@ -33,6 +33,8 @@ from .sync import SyncEngine, manifest_rel
 from .util import DAY, atomic_write, gb, human, md5_file
 
 TRANSFER_KINDS = ("offload", "restore")
+TRIAL_CONTAINER = "hotswap-trial"           # the only container `offload --trial` may touch in live mode (runbook 4)
+LAST_ACTIVE_WRITE_S = 600                   # D46: at most one last_active write per container per 10 minutes
 NETWORK_JOBS = ("offload", "restore", "sync")      # probed before they start; cleaner/quota probe in each offload
 # D8: commands that write into the area (markers, files, modes) or to Drive by themselves; refused in observe mode.
 # offload / restore / make-room stay allowed: in observe (as in dry-run) they only plan and log.
@@ -88,6 +90,7 @@ class Service:
         self.recovery_report: dict = {}
         self.clock_hold = False
         self._last_scan = 0.0
+        self._last_pscan = 0.0
         self._last_cleaner = 0.0
         self._last_daily = 0.0
         self._area_notified = False
@@ -188,9 +191,14 @@ class Service:
         if not hs:
             return out
         for c in ctx.db.q("SELECT id, path FROM containers WHERE managed=1"):
-            mine = [h for h in hs if h.target == c["path"] or h.target.startswith(c["path"] + os.sep)]
+            mine = [h for h in hs if not h.ino and (h.target == c["path"] or h.target.startswith(c["path"] + os.sep))]
             if mine:
                 out[c["id"]] = mine
+        for h in hs:                                 # D47: seen through another namespace's path: by inode
+            if h.ino:
+                cid = ctx.container_of_inode(h.ino)
+                if cid:
+                    out.setdefault(cid, []).append(h)
         return out
 
     def views(self, exclude: set | None = None) -> list:
@@ -208,7 +216,8 @@ class Service:
             evictable = tuple((x["rel"], x["size"]) for x in rows if x["state"] == "SYNCED" and x["type"] == "file"
                               and not (r["kind"] == "dir" and x["rel"] in MARKERS))       # D24: markers stay
             unverified = any(x["state"] in ("NEW", "DIRTY") for x in rows)
-            local = sum(x["size"] for x in rows if x["state"] in ("NEW", "DIRTY", "SYNCED", "EVICTING")) + r["disp_bytes"]
+            local = sum(x["size"] for x in rows if x["state"] in ("NEW", "DIRTY", "SYNCED", "EVICTING", "UNVERIFIED")) \
+                + r["disp_bytes"]
             h = hidx.get(cid, [])
             out.append(CView(
                 id=cid, name=r["name"], collection=col["name"] if col else "_containers", state=ctx.effective_state(r),
@@ -385,10 +394,22 @@ class Service:
         if c["state"] == "RESTORING":
             raise Refused(f"{c['name']} is being restored", code="bad_state")
         self._dup_check(c["id"])
-        hidx = self.handles_index()
-        if c["id"] in hidx or ctx.is_active(c, handles=hidx.get(c["id"], [])):
-            raise Refused(f"{c['name']} is active (open files, recent changes or a running transfer)", code="active",
-                          data={"handles": [h.__dict__ for h in hidx.get(c["id"], [])[:5]]})
+        hs = self.handles_index().get(c["id"]) or ctx.handles_fn(c["path"])
+        if hs:                                       # D45: never overridden, not by --force, not by --trial
+            raise Refused(f"{c['name']} is in use by {describe(hs)}: close it first (--force does not change this)",
+                          code="in_use", data={"handles": [h.__dict__ for h in hs[:5]]})
+        trial = bool(args.get("trial"))
+        if trial and not ctx.dry_run and c["name"] != TRIAL_CONTAINER:
+            raise Refused(f"--trial skips the quiet window only in dry-run, or for the container named "
+                          f"{TRIAL_CONTAINER}", code="trial_only")
+        if ctx.is_active(c, handles=[], quiet_override=trial):
+            if not trial and ctx.changed_recently(c):
+                ago = (self.clock.now() - c["last_change_seen"]) / 60
+                win = self.cfg.activity.recent_change_minutes
+                raise Refused(f"{c['name']} changed {ago:.0f} minutes ago: nothing is offloaded within "
+                              f"{win:g} minutes of a change (activity.recent_change_minutes)", code="active",
+                              data={"minutes_since_change": round(ago, 1), "window_minutes": win})
+            raise Refused(f"{c['name']} is active (a git operation or a running transfer)", code="active")
         counts = ctx.journal.file_counts(c["id"])
         idle = ctx.idle_days(c)
         floor = max(self.cfg.eviction.idle_days, c["idle_override_days"] or 0)
@@ -417,11 +438,12 @@ class Service:
         ctx = self.ctx
         self._need_area()
         c = ctx.resolve(args.get("container", ""))
-        if c["attention"] and c["attention"] not in ("mass_delete", "root_missing", "lost_files", "bad_folder_name"):
+        if c["attention"] and c["attention"] not in ("mass_delete", "root_missing", "lost_files", "bad_folder_name",
+                                                     "unverified_files"):
             raise Refused(f"{c['name']} needs attention ({c['attention']}): see details", code="attention")
         self._dup_check(c["id"])
         counts = ctx.journal.file_counts(c["id"])
-        missing = sum(counts.get(s, 0) for s in ("EVICTED", "RESTORING"))
+        missing = sum(counts.get(s, 0) for s in ("EVICTED", "RESTORING", "LOST", "UNVERIFIED"))   # B61: LOST is retried
         if missing == 0 and c["state"] == "LOCAL" and not c["locked"]:
             return {"noop": True, "state": ctx.effective_state(c), "message": f"{c['name']} is already local"}
         online = ctx.store.reachable()
@@ -634,6 +656,8 @@ class Service:
                     raise Offline("; ".join(job.result.get("errors") or ["connection lost during the sync"])[-300:])
             elif job.kind in ("cleaner", "quota"):
                 job.result = self._job_cleaner(job)
+            elif job.kind == "verify":
+                job.result = self._job_verify(job)
             r = job.result or {}
             # B39: an offload lists the files it left in place under "cancelled"; it is a cancelled job only when it
             # removed nothing (a restore or a dropped job says cancelled=True)
@@ -772,8 +796,14 @@ class Service:
             reason = job.args.get("reason", f"free space low, need {human(need)}")
         for n in plan.notices:
             ctx.notice(n.kind, "urgent", n.message, data=n.data)
-        return self._execute_plan(plan, who="auto", reason=reason, cancel=job.cancel,
-                                  kind="quota_offload" if job.kind == "quota" else "auto_offload")
+        res = self._execute_plan(plan, who="auto", reason=reason, cancel=job.cancel,
+                                 kind="quota_offload" if job.kind == "quota" else "auto_offload")
+        skipped = [a for a in res["actions"] if a.get("skipped") or a.get("refused")]
+        if skipped and not ctx.dry_run:              # D45: planned, then found in use (or refused) at offload time
+            ctx.notice("cleaner_short", "urgent", f"space was needed but {len(skipped)} planned offload(s) did not run: "
+                       + "; ".join(f"{a['container']}: {a.get('skipped') or a.get('refused')}" for a in skipped[:3]),
+                       data={"skipped": skipped[:10]})
+        return res
 
     def _execute_plan(self, plan, *, who: str, reason: str, cancel, kind: str = "auto_offload") -> dict:
         """Carry out (or, in dry-run, log) a policy plan. Each container = its own transaction."""
@@ -836,6 +866,35 @@ class Service:
                                                   "reason": f"make-room {human(need)} requested (free {human(free)})"})
         return self._job_reply(job, args)
 
+    # ---- verify (read-only) ---------------------------------------------------------------------------------------------
+    def cmd_verify(self, args, who) -> dict:
+        """Re-hash every local file and compare with the recorded hash, the live Drive MD5 and the manifest. Writes
+        nothing. Runs on the worker so that no offload, restore or sync of the container runs at the same time."""
+        self._need_area()
+        if args.get("all"):
+            ids = [r["id"] for r in self.db.q("SELECT id FROM containers WHERE managed=1 ORDER BY name")]
+        else:
+            ids = [self.ctx.resolve(args.get("container", ""))["id"]]
+        job = self._submit("verify", None, who, {"ids": ids})
+        return self._job_reply(job, {"wait": args.get("wait", 3600)})
+
+    def _job_verify(self, job: Job) -> dict:
+        from .verify import verify_container
+        reps = []
+        for cid in job.args["ids"]:
+            if job.cancel.cancelled:
+                break
+            c = self.ctx.db.one("SELECT * FROM containers WHERE id=?", (cid,))
+            if c is None:
+                continue
+            reps.append(verify_container(self.ctx, c))
+        total: dict = {}
+        for r in reps:
+            for k, v in r["counts"].items():
+                total[k] = total.get(k, 0) + v
+        return {"ok": all(r["ok"] for r in reps), "containers": reps, "counts": total,
+                "problems": sum(r["problems"] for r in reps)}
+
     # ---- the tick -----------------------------------------------------------------------------------------------------------------------
     def _clock_check(self) -> None:
         ctx = self.ctx
@@ -873,7 +932,9 @@ class Service:
         if force_scan or now - self._last_scan >= self.cfg.activity.scan_interval_min * 60:
             self._last_scan = now
             rep["scan"] = self.scan_all()
-        rep["process_scan"] = self.process_scan()
+        if now - self._last_pscan >= self.cfg.activity.process_scan_sec or now < self._last_pscan:
+            self._last_pscan = now
+            rep["process_scan"] = self.process_scan()
         rep["hooks"] = self.hooks_reconcile()
         online = self._drive_up()
         if online:
@@ -939,11 +1000,20 @@ class Service:
         return out
 
     def process_scan(self) -> int:
+        """Sample /proc (the tick calls this; it runs about once every process_scan_sec). A container in use gets
+        last_active = now, written at most once every LAST_ACTIVE_WRITE_S per container: idle is counted in days, so
+        a 10-minute resolution costs nothing and spares the disk a write a minute. Reads leave no trace on a
+        noatime mount; this sample is how a game that is only read counts as used (D46)."""
         ctx = self.ctx
         hidx = self.handles_index()
         now = self.clock.now()
+        n = 0
         for cid in hidx:
-            ctx.db.update("containers", "id", cid, last_active=now)
+            r = ctx.db.one("SELECT last_active FROM containers WHERE id=?", (cid,))
+            if r is not None and (r["last_active"] is None or now - r["last_active"] >= LAST_ACTIVE_WRITE_S
+                                  or r["last_active"] > now):
+                ctx.db.update("containers", "id", cid, last_active=now)
+                n += 1
         return len(hidx)
 
     def cleaner_check(self, online: bool) -> dict:
@@ -1254,7 +1324,7 @@ class Service:
         if reason == "bad_folder_name":
             raise Refused(c["last_error"] or "rename the folder or unregister it", code="bad_request")
         if action == "restore":
-            if reason not in ("mass_delete", "root_missing", "lost_files"):
+            if reason not in ("mass_delete", "root_missing", "lost_files", "unverified_files"):
                 raise Refused(f"'restore' does not apply to {reason}", code="bad_request")
             if reason == "root_missing":
                 if c["kind"] == "dir" and not os.path.isdir(c["path"]):

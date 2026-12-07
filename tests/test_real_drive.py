@@ -517,6 +517,30 @@ def test_old_per_file_path_on_ten_files_for_comparison():
     rec("OLD per-file download x10", time.time() - t, files=10)
 
 
+def test_integrity_fidelity_subset_round_trips_on_real_drive(world):
+    """Integrity campaign, Stage 2: the nasty tree (no big file; a 1 MiB sparse image; well under 5 MB) through the
+    real Drive. Every recorded property comes back: mode, size, SHA-256, mtimes of files, folders, symlinks and the
+    container folder, symlink targets, user xattrs, holes."""
+    import random as _random
+    from tests.harness import fidelity as F
+    e = world
+    root = os.path.join(e.area, "Games", "fid")
+    F.nasty_tree(root, _random.Random(7), sparse_mb=1)
+    cid = e.svc.handle("register", {"path": root})["container"]["id"]
+    back = e.clock.now() - 40 * 86400
+    e.svc.db.update("containers", "id", cid, registered_at=back, last_change_seen=back - 3600)
+    before = F.manifest(root)
+    assert sum(v["size"] or 0 for v in before.values() if v["type"] == "file") < 5 * MB
+    t = time.time()
+    e.sync(cid)
+    assert set(e.files(cid).values()) == {"SYNCED"}, e.files(cid)
+    assert e.offload(cid)["state"] == "done"
+    assert e.restore(cid)["state"] == "done"
+    rec("fidelity subset sync+offload+restore", time.time() - t)
+    diffs = F.compare(before, F.manifest(root))
+    assert diffs == [], diffs[:10]
+
+
 def test_zz_the_budget_was_respected():
     rec("total bytes uploaded by this run", 0, bytes=UPLOADED[0])
     assert UPLOADED[0] < LIMIT

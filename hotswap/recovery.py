@@ -18,7 +18,7 @@ import shutil
 import stat
 
 from .errors import Offline, RemoteError
-from .lock import is_locked, lock_dir, unlock_dir, window
+from .lock import SAVED_MODE_XATTR, describe, is_locked, lock_dir, saved_mode_of, unlock_dir, window
 from .policy import cleaner_need
 from .restore import unplaced
 from .sync import MANIFEST
@@ -46,14 +46,92 @@ class Recovery:
             rep["observe_unfinished"] = n
             return rep
         self.catalog.detect_moves()                  # B14: follow renames made while the daemon was down, by id/inode
+        self._orphan_plans(rep)
         self._restores(rep)
         self._evictions(rep)
         self._stray_evicting()
+        self._unflagged_unverified(rep)
         rep["remote_ops"] = self.recover_remote()
         self.reconcile_locks(rep)
         self._clean_stage(rep)
         self.catalog.detect_moves()
         return rep
+
+    # ---- B57: plan files the database does not know --------------------------------------------------------------------
+    def _orphan_plans(self, rep) -> None:
+        """The plan file of a transaction is written and fsynced before anything is done. A plan file whose transaction
+        the database does not know means the database lost commits it had acknowledged (a disk that lied about a
+        flush, a restored backup). For an offload, a file it lists that is gone while its record still says SYNCED
+        was deleted by hotswap, not by the user: when the live Drive copy matches the plan, it is recorded as
+        offloaded. If Drive cannot be asked, the container gets ATTENTION `journal_mismatch` (nothing propagates a
+        deletion or offloads while it is set) and the plan is looked at again at the next start."""
+        ctx = self.ctx
+        d = ctx.journal.plans_dir
+        try:
+            names = sorted(n for n in os.listdir(d) if n.endswith(".json") and n[:-5].isdigit())
+        except OSError:
+            return
+        for n in names:
+            tid = int(n[:-5])
+            if ctx.db.one("SELECT id FROM txns WHERE id=?", (tid,)) is not None:
+                continue
+            path = os.path.join(d, n)
+            try:
+                doc = json.load(open(path))
+            except (OSError, ValueError):
+                continue
+            c = ctx.db.one("SELECT * FROM containers WHERE id=?", (doc.get("container"),))
+            if doc.get("kind") != "EVICT" or doc.get("dry_run") or c is None:
+                self._retire_plan(path)
+                continue
+            gone = []
+            root, is_dir = c["path"], c["kind"] == "dir"
+            with window(root) if (is_dir and os.path.isdir(root)) else _nullcm():
+                for m in doc.get("files", []):
+                    f = ctx.db.one("SELECT * FROM files WHERE container_id=? AND rel=?", (c["id"], m["path"]))
+                    if f is None or f["state"] != "SYNCED":
+                        continue
+                    if not os.path.lexists(os.path.join(root, m["path"]) if is_dir else root):
+                        gone.append((f, m))
+            if not gone:
+                self._retire_plan(path)
+                continue
+            try:
+                if not self._drive_up():
+                    raise Offline("Drive is not reachable")
+                live = {e.path: e for e in ctx.store.lsjson(c["drive_path"], recursive=True) if not e.is_dir}
+            except (RemoteError, Offline):
+                ctx.db.update("containers", "id", c["id"], attention="journal_mismatch")
+                ctx.notice("journal_mismatch", "urgent", f"{c['name']}: the database lost recent changes; "
+                           f"{len(gone)} file(s) an interrupted offload removed are checked against Drive when it "
+                           "answers. Nothing is offloaded or deleted from Drive meanwhile.", container_id=c["id"])
+                rep["notes"].append(f"orphan plan {tid}: Drive not reachable, container held")
+                continue
+            fixed = []
+            with ctx.db.tx():
+                for f, m in gone:
+                    e = live.get(m["path"])
+                    if f["type"] == "symlink" or (e is not None and e.md5 == m["md5"] and e.size == m["size"]):
+                        ctx.journal.set_file_state(f["id"], "EVICTING")
+                        ctx.journal.set_file_state(f["id"], "EVICTED")
+                        fixed.append(m["path"])
+                ctx.journal.recompute_container_state(c["id"])
+                if c["attention"] == "journal_mismatch":
+                    ctx.db.update("containers", "id", c["id"], attention=None)
+            if fixed:
+                ctx.notice("journal_mismatch", "urgent", f"{c['name']}: the database had lost recent changes; "
+                           f"{len(fixed)} file(s) an interrupted offload had removed are recorded as offloaded again "
+                           "(their Drive copies match)", container_id=c["id"], data={"files": fixed[:50]})
+                rep["notes"].append(f"orphan plan {tid}: {len(fixed)} file(s) recorded as offloaded")
+            self._retire_plan(path)
+            ctx.state_changed(c["id"])
+
+    def _retire_plan(self, path: str) -> None:
+        """Out of the way of a new transaction that gets the same id; kept for reading."""
+        try:
+            os.replace(path, f"{path}.orphan-{int(self.ctx.clock.now())}")
+        except OSError:
+            pass
 
     # ---- restores: temp files are discarded, the restore is resumed --------------------------------------------------
     def _restores(self, rep) -> None:
@@ -67,6 +145,7 @@ class Recovery:
                 ctx.journal.finish(t["id"], "CANCELLED", "interrupted by a crash; temp downloads discarded, restore resumed")
                 ctx.db.update("containers", "id", cid, state="PARTIAL")
                 ctx.journal.recompute_container_state(cid)
+            ctx.settle_unverified(cid)
             rep["resume_restore"].append(cid)
 
     # ---- evictions ----------------------------------------------------------------------------------------------------
@@ -107,7 +186,12 @@ class Recovery:
                         e = live.get(p["rel"])
                         if f["type"] == "symlink" or (e is not None and e.md5 == p["md5"] and e.size == p["size"]):
                             with ctx.db.tx():
-                                if f["state"] == "EVICTING":
+                                if f["state"] == "SYNCED":
+                                    # B57: the EVICTING mark was lost with the database's last commit (a lost flush),
+                                    # the unlink was not: the record must say Drive-only, never "here"
+                                    ctx.journal.set_file_state(f["id"], "EVICTING")
+                                    ctx.journal.set_file_state(f["id"], "EVICTED")
+                                elif f["state"] == "EVICTING":
                                     ctx.journal.set_file_state(f["id"], "EVICTED")
                                 ctx.journal.mark_done(t["id"], [p["rel"]])
                             rep["evict_done"] += 1
@@ -235,9 +319,21 @@ class Recovery:
             locked_now = is_locked(root)
             if c["state"] in ("PARTIAL", "OFFLOADED", "RESTORING"):
                 if not locked_now:
-                    saved = stat.S_IMODE(os.lstat(root).st_mode)
-                    lock_dir(root)
-                    ctx.db.update("containers", "id", c["id"], locked=1, saved_mode=saved or c["saved_mode"] or 0o755)
+                    hs = ctx.handles_fn(root)
+                    if hs:                       # D45: never closed under a running program; locked once it is gone
+                        ctx.notice("lock_in_use", "urgent", f"{c['name']}: was opened from outside and is in use by "
+                                   f"{describe(hs)}; it is locked again once that program is closed",
+                                   container_id=c["id"], data={"handles": [h.__dict__ for h in hs[:5]]})
+                        continue
+                    ctx.clear_notice("lock_in_use", container_id=c["id"])
+                    # B53: the mode to give back is the one recorded when it was locked; the mode found now is the
+                    # daemon's own window (0700, a crash inside it) or someone's chmod, never the folder's real mode.
+                    # Recorded before the chmod 000.
+                    saved = (c["saved_mode"] if c["locked"] and c["saved_mode"] else None) \
+                        or stat.S_IMODE(os.lstat(root).st_mode) or c["saved_mode"] or 0o755
+                    ctx.db.update("containers", "id", c["id"], saved_mode=saved)
+                    lock_dir(root, saved)
+                    ctx.db.update("containers", "id", c["id"], locked=1)
                     rep["relocked"].append(c["name"])
                     ctx.notice("lock_restored", "info", f"{c['name']}: lock was changed from outside and has been restored",
                                container_id=c["id"])
@@ -255,10 +351,40 @@ class Recovery:
                     unlock_dir(root, c["saved_mode"])
                 ctx.db.update("containers", "id", c["id"], locked=0)
                 rep["unlocked"].append(c["name"])
+            elif c["state"] == "LOCAL" and not c["locked"] and not locked_now and not running and saved_mode_of(root):
+                if stat.S_IMODE(os.lstat(root).st_mode) == 0o700:
+                    # B58: a crash inside the daemon's window, and the database lost the commit that said it was
+                    # locked: the folder itself still carries the mode to give back
+                    unlock_dir(root, None)
+                    rep["unlocked"].append(c["name"])
+                else:                                # a crash between the xattr and the chmod (either way): open, as is
+                    try:
+                        os.removexattr(root, SAVED_MODE_XATTR, follow_symlinks=False)
+                    except OSError:
+                        pass
+
+    def _unflagged_unverified(self, rep) -> None:
+        """B62: a file is marked UNVERIFIED as soon as it is found (during the full verify of an offload, or the re-hash
+        of a restore), but the container's ATTENTION and the urgent notice came when the operation returned. A crash
+        in between left an UNVERIFIED file in a container with no flag. Flag every such container at start."""
+        ctx = self.ctx
+        for r in ctx.db.q("SELECT c.id, GROUP_CONCAT(f.rel, char(10)) AS rels FROM containers c JOIN files f ON "
+                          "f.container_id=c.id WHERE f.state='UNVERIFIED' AND c.managed=1 AND "
+                          "COALESCE(c.attention,'') != 'unverified_files' GROUP BY c.id"):
+            c = ctx.row(r["id"])                     # another reason stays shown first; the notice is raised anyway
+            rels = sorted(r["rels"].split("\n"))
+            ctx.flag_unverified(r["id"], rels, "found by an operation that was interrupted")
+            rep.setdefault("unverified_flagged", []).append(c["name"])
 
     def _verify_local(self, c) -> bool:
         """A LOCAL container found closed: every file the DB expects locally must be there with the same stat."""
         ctx = self.ctx
+        # B61: a file the container still lacks (LOST after a listing that missed it) or whose bytes are not proven
+        # (UNVERIFIED) keeps it closed and flagged; only a restore (or `resolve`) opens it
+        held = ctx.db.scalar("SELECT COUNT(*) FROM files WHERE container_id=? AND state IN ('LOST','UNVERIFIED',"
+                             "'EVICTED','EVICTING','RESTORING')", (c["id"],), 0)
+        if held:
+            return False
         with window(c["path"]):
             for f in ctx.db.q("SELECT * FROM files WHERE container_id=? AND state IN ('NEW','DIRTY','SYNCED')", (c["id"],)):
                 try:

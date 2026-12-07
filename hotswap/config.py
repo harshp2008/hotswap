@@ -55,7 +55,7 @@ SCHEMA: dict[str, dict[str, tuple]] = {
     },
     "mode": {"mode": (STR, "dry-run", _enum("observe", "dry-run", "live"), 'must be "observe", "dry-run" or "live"')},
     "eviction": {
-        "idle_days": (INT, 30, lambda v: v >= 1, "must be at least 1 (zero would mean evict anything)"),
+        "idle_days": (INT, 30, lambda v: v >= 3, "must be at least 3 (a shorter idle time offloads what you still use)"),
         "low_free_gb": (FLT, 6.0, _pos, "must be > 0"),
         "target_free_gb": (FLT, 12.0, _pos, "must be > 0"),
         "max_txn_gb": (FLT, 25.0, _pos, "must be > 0"),
@@ -65,6 +65,12 @@ SCHEMA: dict[str, dict[str, tuple]] = {
         "settle_minutes": (FLT, 10.0, _nonneg, "must be >= 0"),
         "scan_interval_min": (FLT, 5.0, _pos, "must be > 0"),
         "process_scan_sec": (FLT, 60.0, _pos, "must be > 0"),
+        # integrity campaign, Stage 4 (D44): a container changed within this window is "active": never offloaded,
+        # automatically or by hand (`--trial` aside). settle_minutes stays the sync's wait for writes to settle.
+        "recent_change_minutes": (FLT, 360.0, lambda v: v >= 10, "must be at least 10"),
+        # the open-file check before any offload, lock or delete cannot be switched off
+        "in_use_check": (BOOL, True, lambda v: v is True, "cannot be turned off: an offload of a folder in use would "
+                         "pull files from under a running program"),
     },
     "sync": {
         "tpslimit": (FLT, 4.0, _pos, "must be > 0"),

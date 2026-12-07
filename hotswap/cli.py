@@ -59,7 +59,9 @@ def _parser() -> argparse.ArgumentParser:
     add("keep", "pin a container local", pos("container"))
     add("unkeep", "unpin a container", pos("container"))
     add("offload", "free local space for a container", pos("container"), flag("--force", action="store_true"),
-        flag("--confirm-large", action="store_true"), flag("--no-wait", action="store_true"))
+        flag("--confirm-large", action="store_true"), flag("--no-wait", action="store_true"),
+        flag("--trial", action="store_true", help="skip the quiet window after a change (dry-run, or only the "
+             "container named hotswap-trial when live); never skips the in-use check"))
     add("restore", "bring a container back", pos("container"), flag("--queue-if-offline", action="store_true"),
         flag("--no-wait", action="store_true"))
     add("cancel", "cancel a running or queued job", pos("job", nargs="?", type=int), flag("--container"))
@@ -77,6 +79,13 @@ def _parser() -> argparse.ArgumentParser:
     add("scan", "rescan the area")
     add("jobs", "queued and running jobs")
     add("doctor", "self-checks")
+    vp = add("verify", "re-hash local files and compare with the recorded hash and live Drive (read-only)",
+             pos("container", nargs="?"), flag("--all", action="store_true"), flag("--verbose", action="store_true"))
+    vp.description = ("Read-only integrity check. Every local file is re-hashed and compared with the hash in the database "
+                      "and with the live Drive MD5 and the manifest; offloaded files are checked on Drive. Prints every "
+                      "problem (MISMATCH, MISSING, EXTRA, UNREADABLE) and a summary; --verbose prints every file. Exit "
+                      "code 0 when everything is right, 4 when anything is wrong. Writes nothing (a locked container is "
+                      "opened for the length of one file at a time, as a restore does, and closed again).")
     add("reload", "reload the config file")
     glp = add("go-live", "leave dry-run: offloads delete local files for real (runs a pre-flight first)")
     glp.description = ("Leave dry-run. The go-live record holds the area identity and these safety settings: "
@@ -223,7 +232,8 @@ def _args_for(a) -> dict:
     if c in ("unregister", "keep", "unkeep", "touch"):
         return {"container": a.container}
     if c == "offload":
-        return {"container": a.container, "force": a.force, "confirm_large": a.confirm_large, "wait": 0 if a.no_wait else 3600}
+        return {"container": a.container, "force": a.force, "confirm_large": a.confirm_large, "trial": a.trial,
+                "wait": 0 if a.no_wait else 3600}
     if c == "restore":
         return {"container": a.container, "queue_if_offline": a.queue_if_offline, "wait": 0 if a.no_wait else 3600}
     if c == "cancel":
@@ -240,6 +250,8 @@ def _args_for(a) -> dict:
         return {"dry": a.dry}
     if c == "resolve":
         return {"container": a.container, "action": a.action}
+    if c == "verify":
+        return {"all": True} if a.all or not a.container else {"container": a.container}
     if c == "make-room":
         return {"gb": a.gb}
     if c == "sync":
@@ -296,9 +308,28 @@ def _human(cmd: str, r: dict) -> str:
                          f"{'  [pinned]' if c.get('pinned') else ''}" for c in rows) or "(none)"
     if cmd == "go-live":
         return _human_go_live(r)
+    if cmd == "verify":
+        return _human_verify(r)
     if cmd == "log":
         return "\n".join(f"{e['id']:>5} {e['who']:<4} {e['kind']:<12} {e.get('summary', '')}" for e in r["entries"]) or "(empty)"
     return json.dumps(r, indent=2, default=str)
+
+
+def _human_verify(r: dict, verbose: bool = False) -> str:
+    res = r.get("result") or {}
+    if r.get("error"):
+        return f"verify failed: {r['error'].get('message')}"
+    lines = []
+    for c in res.get("containers", []):
+        for f in c["files"]:
+            if verbose or f["status"] not in ("OK", "PENDING", "DELETED"):
+                lines.append(f"{f['status']:<10} {f['where']:<11} {c['container']}/{f['path']}"
+                             + (f"  ({f['detail']})" if f["detail"] else ""))
+        cnt = ", ".join(f"{k} {v}" for k, v in sorted(c["counts"].items()))
+        lines.append(f"{'ok  ' if c['ok'] else 'FAIL'} {c['container']}: {cnt or 'no files'}")
+    lines.append(("all verified: " if res.get("ok") else f"PROBLEMS: {res.get('problems', 0)}; ")
+                 + ", ".join(f"{k} {v}" for k, v in sorted(res.get("counts", {}).items())))
+    return "\n".join(lines)
 
 
 def _human_go_live(r: dict) -> str:
@@ -369,13 +400,17 @@ def main(argv: list[str] | None = None) -> int:
             except KeyboardInterrupt:
                 return 0
         resp = cl.request(a.cmd, _args_for(a), a.who)
+    bad_verify = a.cmd == "verify" and resp["ok"] and not ((resp["result"] or {}).get("result") or {}).get("ok")
     if a.json:
         print(json.dumps(resp, indent=2, default=str))
-        return 0 if resp["ok"] else 1
+        return (4 if bad_verify else 0) if resp["ok"] else 1
     if not resp["ok"]:
         e = resp["error"]
         print(f"hotswap: {e['message']}  [{e['code']}]", file=sys.stderr)
         return 1
+    if a.cmd == "verify":
+        print(_human_verify(resp["result"], verbose=a.verbose))
+        return 4 if bad_verify else 0
     print(_human(a.cmd, resp["result"]))
     return 0
 

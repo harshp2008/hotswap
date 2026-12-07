@@ -17,23 +17,29 @@ from .util import Clock, atomic_write
 
 NEW, DIRTY, SYNCED, EVICTING, EVICTED, RESTORING, USER_DELETED, LOST = (
     "NEW", "DIRTY", "SYNCED", "EVICTING", "EVICTED", "RESTORING", "USER_DELETED", "LOST")
-FILE_STATES = (NEW, DIRTY, SYNCED, EVICTING, EVICTED, RESTORING, USER_DELETED, LOST)
+# B47: present locally, but its bytes are not proven equal to the recorded hash (a re-hash failed with the stat unchanged,
+# a read error, or a repair that did not finish). Never uploaded, never evicted, never taken for an edit; the container
+# stays locked with ATTENTION until a restore puts the Drive copy back (the local bytes are kept aside, D40).
+UNVERIFIED = "UNVERIFIED"
+FILE_STATES = (NEW, DIRTY, SYNCED, EVICTING, EVICTED, RESTORING, USER_DELETED, LOST, UNVERIFIED)
 
 # state -> states it may move to. Anything else raises IllegalTransition.
 ALLOWED: dict[str, frozenset[str]] = {
     NEW: frozenset({SYNCED, USER_DELETED}),                       # NEW deleted before upload simply loses its row
     DIRTY: frozenset({SYNCED, USER_DELETED}),
-    SYNCED: frozenset({DIRTY, EVICTING, USER_DELETED, RESTORING}),   # RESTORING: present file failed its re-hash
-    EVICTING: frozenset({EVICTED, SYNCED, DIRTY}),
+    SYNCED: frozenset({DIRTY, EVICTING, USER_DELETED, RESTORING, UNVERIFIED}),   # RESTORING: failed its re-hash
+    EVICTING: frozenset({EVICTED, SYNCED, DIRTY, UNVERIFIED}),
     EVICTED: frozenset({RESTORING, LOST, USER_DELETED}),
-    RESTORING: frozenset({SYNCED, EVICTED, LOST, DIRTY, USER_DELETED}),  # DIRTY: the user's file at the name wins
+    RESTORING: frozenset({SYNCED, EVICTED, LOST, DIRTY, USER_DELETED, UNVERIFIED}),  # DIRTY: the user's file wins
                                                                          # USER_DELETED: the path became unsafe
     USER_DELETED: frozenset({SYNCED, DIRTY, RESTORING}),
-    LOST: frozenset({DIRTY, EVICTED, SYNCED}),
+    LOST: frozenset({DIRTY, EVICTED, SYNCED, RESTORING}),   # RESTORING: B55, a later restore retries it
+    # never DIRTY and never EVICTING: only a restore (or a re-hash that now matches) ends it; EVICTED when it is gone
+    UNVERIFIED: frozenset({RESTORING, SYNCED, EVICTED, LOST}),
 }
 # self transitions are no-ops and always allowed (NEW->NEW after a content change, DIRTY->DIRTY ...)
 
-LOCAL_PRESENT = frozenset({NEW, DIRTY, SYNCED, EVICTING, RESTORING})  # a local file is expected on disk
+LOCAL_PRESENT = frozenset({NEW, DIRTY, SYNCED, EVICTING, RESTORING, UNVERIFIED})  # a local file is expected on disk
 
 
 def check_transition(old: str, new: str) -> None:
@@ -54,11 +60,11 @@ def container_state(counts: dict[str, int], *, restoring: bool = False) -> str:
         return "RESTORING"
     total = sum(counts.values())
     absent = counts.get(EVICTED, 0) + counts.get(RESTORING, 0)
-    if total == 0 or absent == 0:
+    if total == 0 or absent + counts.get(UNVERIFIED, 0) == 0:
         return "LOCAL"
     if absent == total:
         return "OFFLOADED"
-    return "PARTIAL"
+    return "PARTIAL"            # an UNVERIFIED file makes the container incomplete: locked until a restore (B47)
 
 
 class Journal:

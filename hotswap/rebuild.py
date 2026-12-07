@@ -192,11 +192,20 @@ class Rebuilder:
                  (man or {}).get("generation", 0), (man or {}).get("generation", 0)))
             for m, s, stt in files:
                 ctx.db.exec(
-                    "INSERT INTO files(container_id,rel,type,size,mtime_ns,inode,mode,local_md5,drive_md5,link_target,state,verified_at)"
-                    " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+                    "INSERT INTO files(container_id,rel,type,size,mtime_ns,inode,mode,local_md5,drive_md5,link_target,state,"
+                    "verified_at,xattrs,sparse) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                     (cid, m["path"], m["type"], m["size"], stt.st_mtime_ns if stt else m["mtime_ns"],
                      stt.st_ino if stt else 0, m["mode"], m["md5"] if s == "SYNCED" else None, m["md5"], m.get("target"), s,
-                     now if s == "SYNCED" else None))
+                     now if s == "SYNCED" else None,
+                     json.dumps(m["xattrs"], sort_keys=True) if m.get("xattrs") else None, int(bool(m.get("sparse")))))
+            if man is not None and man.get("root_mtime_ns") is not None:
+                ctx.db.update("containers", "id", cid, root_mtime_ns=man["root_mtime_ns"])
+            if man is not None and man.get("dirs"):
+                # Stage 2: folders, their modes, times and attributes as recorded; a locked container is never scanned,
+                # and its next manifest is written from these
+                ctx.db.update("containers", "id", cid, dirs_json=json.dumps(sorted(
+                    [d["path"], d.get("mode") or 0o755, d.get("mtime_ns"),
+                     json.dumps(d["xattrs"], sort_keys=True) if d.get("xattrs") else None] for d in man["dirs"])))
         if kind == "dir" and not locked and os.path.isdir(path):
             scan_container(ctx.db, ctx.journal, ctx.cfg, ctx.clock, ctx.row(cid))     # picks up files not in the manifest
             self.catalog.reconcile_pin(ctx.row(cid))

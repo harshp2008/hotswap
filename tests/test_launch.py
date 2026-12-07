@@ -83,7 +83,7 @@ def test_running_game_blocks_offload_and_nothing_is_locked(world):
     try:
         assert p.stdout.readline().startswith("started")
         assert wait_for(lambda: any(h.pid == p.pid for h in open_handles(c["path"])))
-        assert code(world.offload, "g1") == "active"
+        assert code(world.offload, "g1") == "in_use"
         assert (os.stat(c["path"]).st_mode & 0o777) != 0, "a refused offload must not leave the folder locked"
         assert world.container("g1")["state"] == "LOCAL"
         assert os.path.exists(os.path.join(c["path"], "data.bin"))
@@ -97,7 +97,7 @@ def test_game_with_only_its_cwd_inside_blocks_offload(world):
     p = subprocess.Popen([sys.executable, "-c", "import time;time.sleep(60)"], cwd=c["path"])
     try:
         assert wait_for(lambda: any(h.pid == p.pid and h.kind == "cwd" for h in open_handles(c["path"])))
-        assert code(world.offload, "g1") == "active"
+        assert code(world.offload, "g1") == "in_use"
         assert world.container("g1")["state"] == "LOCAL"
     finally:
         p.kill()

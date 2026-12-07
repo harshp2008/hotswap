@@ -43,7 +43,8 @@ class SyncEngine:
     def build_manifest(self, c) -> dict:
         ctx = self.ctx
         rows = ctx.db.q("SELECT * FROM files WHERE container_id=? AND state IN "
-                        "('SYNCED','EVICTING','EVICTED','RESTORING','USER_DELETED','LOST') ORDER BY rel", (c["id"],))
+                        "('SYNCED','EVICTING','EVICTED','RESTORING','USER_DELETED','LOST','UNVERIFIED') ORDER BY rel",
+                        (c["id"],))
         col = ctx.db.one("SELECT name FROM collections WHERE id=?", (c["collection_id"],))
         root_mode = None
         try:
@@ -54,10 +55,16 @@ class SyncEngine:
             "version": 1, "container_id": c["id"], "name": c["name"], "collection": col["name"] if col else None,
             "kind": c["kind"], "area_id": ctx.area_id, "drive_path": c["drive_path"], "generation": c["generation"],
             "written_at": ctx.clock.now(), "root_mode": root_mode,
+            **({"root_mtime_ns": c["root_mtime_ns"]} if c["root_mtime_ns"] is not None else {}),
             "files": [{"path": r["rel"], "size": r["size"], "mode": r["mode"], "mtime_ns": r["mtime_ns"],
                        "md5": r["drive_md5"] if r["type"] == "file" else None, "type": r["type"],
-                       "target": r["link_target"]} for r in rows],
-            "dirs": [{"path": d[0], "mode": d[1]} for d in json.loads(c["dirs_json"] or "[]")],
+                       "target": r["link_target"],
+                       **({"xattrs": json.loads(r["xattrs"])} if r["xattrs"] else {}),
+                       **({"sparse": True} if r["sparse"] else {})} for r in rows],
+            "dirs": [{"path": d[0], "mode": d[1],
+                      **({"mtime_ns": d[2]} if len(d) > 2 and d[2] is not None else {}),
+                      **({"xattrs": json.loads(d[3])} if len(d) > 3 and d[3] else {})}
+                     for d in json.loads(c["dirs_json"] or "[]")],
         }
 
     def write_manifest(self, c) -> None:

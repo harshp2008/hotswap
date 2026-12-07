@@ -50,6 +50,7 @@ def open_dir(base: str, parts: list[str], *, create: bool = False, mode: int = 0
                     raise
                 try:
                     os.mkdir(comp, mode, dir_fd=fd)
+                    fsync_at(fd)              # B54: the new folder's own entry is durable before anything goes in it
                 except FileExistsError:
                     pass
                 try:
@@ -98,13 +99,17 @@ def fsync_at(dfd: int) -> None:
         os.close(fd)
 
 
-def place(tmp: str, base: str, rel: str, *, want_md5: str | None, replace: bool = False):
+def place(tmp: str, base: str, rel: str, *, want_md5: str | None, replace: bool = False, keep: str | None = None):
     """Put the verified file `tmp` (same filesystem) at base/rel. Returns (outcome, stat):
 
     placed    - the file is now at its final name
     same      - an identical regular file was already there (tmp discarded)
     conflict  - something else is there; it is left untouched (tmp discarded)
     unsafe    - the parent path goes through a symlink or a non-folder; nothing written
+
+    A different regular file at the name is replaced only when `replace` or `keep` is given. With `keep` (an absolute
+    path on the same filesystem) it is first hard-linked there, so its bytes are never dropped (D40); the link must
+    succeed, or nothing is replaced.
     """
     try:
         parts = split_rel(rel)
@@ -114,14 +119,25 @@ def place(tmp: str, base: str, rel: str, *, want_md5: str | None, replace: bool 
         return "unsafe", None
     name = parts[-1]
     try:
-        if replace:
-            try:
-                cur = lstat_at(pfd, name)
-            except FileNotFoundError:
-                cur = None
-            if cur is not None and not stat.S_ISREG(cur.st_mode):
+        try:
+            cur = lstat_at(pfd, name)
+        except FileNotFoundError:
+            cur = None
+        if cur is not None and (replace or keep):
+            if not stat.S_ISREG(cur.st_mode):
                 _rm(tmp)
                 return "conflict", cur                  # never replace a folder or a symlink with a file
+            same = False
+            if want_md5:
+                try:
+                    same = md5_at(pfd, name)[0] == want_md5
+                except OSError:
+                    same = False
+            if same:
+                _rm(tmp)
+                return "same", cur
+            if keep:
+                keep_aside(pfd, name, keep)
             os.replace(tmp, name, dst_dir_fd=pfd)
         else:
             try:
@@ -141,6 +157,26 @@ def place(tmp: str, base: str, rel: str, *, want_md5: str | None, replace: bool 
         return "placed", lstat_at(pfd, name)
     finally:
         os.close(pfd)
+
+
+def keep_aside(pfd: int, name: str, keep: str) -> str:
+    """Hard-link the regular file `name` (in folder `pfd`) to `keep`, or to `keep.1`, `keep.2`... if taken. Returns the
+    path used. The folders are created 0700; the link and the folder are fsynced."""
+    os.makedirs(os.path.dirname(keep), mode=0o700, exist_ok=True)
+    dst, n = keep, 0
+    while True:
+        try:
+            os.link(name, dst, src_dir_fd=pfd, follow_symlinks=False)
+            break
+        except FileExistsError:
+            n += 1
+            dst = f"{keep}.{n}"
+    fd = os.open(os.path.dirname(dst), os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    return dst
 
 
 def rmdir_at(base: str, rel: str) -> None:

@@ -16,6 +16,7 @@ A crash at any point is repaired by recovery.py (the crash-recovery table).
 """
 from __future__ import annotations
 
+import errno
 import os
 import shutil
 import stat
@@ -23,7 +24,7 @@ import stat
 from .errors import AreaUnmounted, Cancelled, HotswapError, Offline, RemoteError, Refused
 from .events import CancelToken
 from .faults import crashpoint
-from .lock import is_locked, lock_dir, unlock_dir, window
+from .lock import describe, is_locked, lock_dir, unlock_dir, window
 from .safepath import UnsafePath, lstat_at, md5_at, open_dir, rmdir_at, split_rel
 
 # our own marker files: never evicted, never counted for the container state (D24)
@@ -32,7 +33,10 @@ MARKERS = (".hotswap-id", ".hotswap-keep")
 
 # walk problems that mean "there is something here the database does not describe and no sync can upload" (B33):
 # locking the container would hide it, and the container would show as offloaded
-UNSYNCABLE = ("bad_name", "unreadable", "depth", "mountpoint")
+UNSYNCABLE = ("bad_name", "unreadable", "depth", "mountpoint",
+              # Stage 2: what a restore could not give back as it was: a hard link (made after registration), a
+              # FIFO/socket/device, an extended attribute outside user.* and POSIX ACLs
+              "hardlink", "special", "xattr")
 
 
 def _unsyncable(problems: dict) -> list[str]:
@@ -69,13 +73,61 @@ class OffloadEngine:
             raise Refused(f"{c['name']} is {c['state']}", code="bad_state")
         if cid in ctx.busy:
             raise Refused(f"{c['name']} is busy ({ctx.busy[cid]})", code="busy")
+        self._refuse_in_use(c, "before anything is touched")
         if not ctx.store.reachable():
             raise Offline("Drive is unreachable: no copy can be proven, nothing is offloaded")
         ctx.busy[cid] = "offload"
+        self._unverified: list[str] = []
         try:
             return self._run(c, files, who, reason, rules, cancel, oplog_kind)
         finally:
             ctx.busy.pop(cid, None)
+            if self._unverified:                         # B48: flagged whatever way the transaction ended
+                ctx.flag_unverified(cid, self._unverified, "found while verifying before an offload")
+
+    def _dev(self, c):
+        try:
+            return os.stat(c["path"] if c["kind"] == "dir" else os.path.dirname(c["path"])).st_dev
+        except OSError:
+            return None
+
+    def _area_changed(self, c, dev0) -> str | None:
+        """B60: the area checked again before every batch (mount point, UUID, label, identity file), and the
+        container still on the device it was on when it was locked."""
+        st = self.ctx.area.check()
+        if not st.ok:
+            return st.detail
+        dev = self._dev(c)
+        if dev0 is not None and dev != dev0:
+            return "the container is on another device than when the offload started"
+        return None
+
+    def _stop_area_changed(self, c, tid, rows, done_rels, why, who, oplog_kind) -> dict:
+        """The area is not the one the offload started on. No file of `rows` was touched (the check runs before the
+        batch), so they go back to SYNCED without looking at the filesystem, and nothing is chmod'ed or removed there:
+        the lock is put right by the reconciler once the real area is back."""
+        ctx = self.ctx
+        self._cancel_rows_back(tid, rows, f"area changed: {why}")
+        st = ctx.journal.recompute_container_state(c["id"])
+        ctx.journal.finish(tid, "DONE" if done_rels else "CANCELLED", f"stopped: the area changed ({why}); {len(done_rels)} file(s) had been "
+                           "removed before")
+        ctx.notice("area_changed", "urgent", f"{c['name']}: the offload stopped because the area is no longer the "
+                   f"same ({why}); nothing more was deleted", container_id=c["id"])
+        ctx.oplog.record(who, oplog_kind, f"{c['name']}: offload stopped, the area changed ({why}); "
+                         f"{len(done_rels)} file(s) removed before", container_id=c["id"], txn_id=tid)
+        ctx.state_changed(c["id"])
+        return {"container": c["name"], "refused": "area_changed", "txn": tid, "files": len(done_rels),
+                "state": st, "message": why}
+
+    def _refuse_in_use(self, c, when: str) -> None:
+        """Integrity campaign, Stage 4 (D45): a hard /proc check (working folder, executable, open files, mappings)
+        before the launcher is removed and before the lock, for every kind of offload (manual with --force, the
+        cleaner, make-room) and for file-mode containers too. There is no setting that turns it off."""
+        hs = self.ctx.handles_fn(c["path"])
+        if hs:
+            raise Refused(f"{c['name']} is in use by {describe(hs)}: nothing is offloaded while a program uses it "
+                          f"(checked {when}; --force does not change this)", code="in_use",
+                          data={"handles": [h.__dict__ for h in hs[:5]]})
 
     # ---- the transaction ---------------------------------------------------------------------------------------
     def _plan_rows(self, c, files):
@@ -135,6 +187,7 @@ class OffloadEngine:
                              container_id=cid, txn_id=tid, after={"dry_run": True})
             ctx.events.emit("job", op="offload", container=cid, state="dry_run", txn=tid)
             return {"container": c["name"], "dry_run": True, "txn": tid, "files": len(plan), "bytes": total, "reason": reason}
+        self._refuse_in_use(c, "before the launcher and the lock")    # D45: again, after the sync and the planning
         ctx.hooks.offboard(cid, "offload")             # phase 5b: the launcher goes first, then the lock, then the files
         ctx.inhibitor.take(f"offload {c['name']}")
         done_rels: list[str] = []
@@ -142,14 +195,26 @@ class OffloadEngine:
         try:
             saved = None
             if is_dir:
-                saved = c["saved_mode"] if c["locked"] and c["saved_mode"] else lock_dir(root)
+                if c["locked"] and c["saved_mode"]:
+                    saved = c["saved_mode"]
+                else:
+                    # B53: the mode to give back is recorded BEFORE the chmod 000 (write-ahead): a crash between the
+                    # two used to leave a locked folder with no saved mode, and recovery opened it as 0755
+                    saved = stat.S_IMODE(os.lstat(root).st_mode) or c["saved_mode"] or 0
+                    if saved:
+                        ctx.db.update("containers", "id", cid, saved_mode=saved)
+                    lock_dir(root, saved)
                 ctx.db.update("containers", "id", cid, locked=1, saved_mode=saved)
             crashpoint("evict.after_lock")
-            hits = [h for h in ctx.handles_fn(root)] if is_dir else []
+            dev0 = self._dev(c)
+            hits = list(ctx.handles_fn(root))
             if hits:
-                self._cancel_all(tid, rows, f"open handle (pid {hits[0].pid}, {hits[0].kind}) after locking")
+                self._cancel_all(tid, rows, f"in use by {describe(hits)} after locking")
                 self._finish_lock_state(c, saved, tid, "cancelled: container in use")
-                return {"container": c["name"], "refused": "active", "txn": tid, "handles": [h.__dict__ for h in hits[:5]]}
+                ctx.oplog.record(who, oplog_kind, f"{c['name']}: offload cancelled, in use by {describe(hits)}; "
+                                 "nothing was deleted", container_id=cid, txn_id=tid)
+                return {"container": c["name"], "refused": "in_use", "txn": tid, "message": describe(hits),
+                        "handles": [h.__dict__ for h in hits[:5]]}
             unknown = self._unknown_entries(c) if is_dir else []
             if unknown:                          # B19: files the database does not know would be hidden inside the lock
                 self._cancel_all(tid, rows, "files appeared or changed that are not synced yet")
@@ -166,9 +231,14 @@ class OffloadEngine:
                 if cancel.cancelled or ctx.dry_run:              # revoked or reloaded out of live: delete nothing more
                     break
                 batch, pending = pending[:self.batch_files], pending[self.batch_files:]
-                if is_dir and ctx.handles_fn(root):
-                    self._cancel_rows_back(tid, batch + pending, "a process opened the container")
-                    cancelled += [(r["rel"], "a process opened the container") for r in batch + pending]
+                gone = self._area_changed(c, dev0)
+                if gone:                                         # B60: never one delete on another filesystem
+                    return self._stop_area_changed(c, tid, batch + pending, done_rels, gone, who, oplog_kind)
+                hits = list(ctx.handles_fn(root))            # D45: before the first delete and every batch after it
+                if hits:
+                    why = f"in use by {describe(hits)}"
+                    self._cancel_rows_back(tid, batch + pending, why)
+                    cancelled += [(r["rel"], why) for r in batch + pending]
                     pending = []
                     break
                 live = self._live_listing(c)
@@ -253,6 +323,8 @@ class OffloadEngine:
         present = self._present(c, f["rel"])
         note = f"{err.strerror or err}; nothing deleted"
         if present is not False:
+            if err.errno == errno.EIO:                   # B48: a bad block: these bytes cannot be vouched for
+                return ("to_unverified", f"read error ({err.strerror or err}); nothing deleted")
             return ("to_synced", note)
         e = live.get(f["rel"])
         if f["type"] == "symlink" or (e is not None and e.md5 == f["drive_md5"] and e.size == f["size"]):
@@ -332,7 +404,10 @@ class OffloadEngine:
                 if (hst.st_size, hst.st_mtime_ns, hst.st_ino) != (st1.st_size, st1.st_mtime_ns, st1.st_ino):
                     return ("to_dirty", "replaced while it was being opened")
                 if md5 != e.md5:                                       # invariant 2: local MD5 == live Drive MD5
-                    return ("to_dirty", "local MD5 differs from the live Drive MD5")
+                    # B48: the stat is the recorded one (checked above, and again after hashing), so these bytes were not
+                    # written as an edit: rot, or a tool that kept size and time. DIRTY would upload them over the good
+                    # Drive copy; UNVERIFIED keeps them, locked and flagged, until a restore repairs them.
+                    return ("to_unverified", "local bytes differ from the verified copy with size and time unchanged")
                 st2 = lstat_at(pfd, name)
                 if (st2.st_size, st2.st_mtime_ns, st2.st_ino) != (st1.st_size, st1.st_mtime_ns, st1.st_ino):
                     return ("to_dirty", "changed while it was being hashed")
@@ -352,6 +427,9 @@ class OffloadEngine:
         j = self.ctx.journal
         if kind == "to_dirty":
             j.set_file_state(r["id"], "DIRTY", error=note)
+        elif kind == "to_unverified":
+            j.set_file_state(r["id"], "UNVERIFIED", error=note)
+            self._unverified.append(r["rel"])
         else:
             j.set_file_state(r["id"], "SYNCED", error=note)
         j.cancel_rows(tid, [r["rel"]], note)

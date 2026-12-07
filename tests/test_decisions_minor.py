@@ -370,8 +370,10 @@ def test_a_stop_before_the_corrupt_file_is_replaced_leaves_it_to_the_next_restor
     c, p, good = partial_with_a_corrupt_file(e)
     during_batch(monkeypatch, e.fd, lambda: e.svc.handle("go-live", {"revoke": True}), n=1)
     assert e.restore(c["id"])["state"] == "cancelled"
-    assert e.container(c["id"])["state"] == "PARTIAL" and e.container(c["id"])["locked"]
-    assert e.files(c["id"])["z.bin"] == "SYNCED"                    # as before the restore: it will be re-hashed
+    d = e.container(c["id"])
+    assert d["base_state"] == "PARTIAL" and d["locked"]
+    # integrity campaign (B47): not SYNCED, which would be a lying record; UNVERIFIED and flagged, repaired next time
+    assert e.files(c["id"])["z.bin"] == "UNVERIFIED" and d["attention"] == "unverified_files"
     monkeypatch.undo()
     e.restart()
     e.start()

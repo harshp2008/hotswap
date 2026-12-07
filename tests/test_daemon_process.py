@@ -108,7 +108,11 @@ def test_register_sync_with_real_rclone_and_dry_run_offload(daemon):
         found += [os.path.join(dp, f) for f in fs]
     assert any(f.endswith("a.bin") for f in found) and any(f.endswith(".hotswap-manifest.json") for f in found), found
     # dry-run: an offload is planned and logged, nothing is deleted locally
-    r = cli(s, "offload", "g1", "--force")
+    # Stage 4 (D44): just synced, so inside the 6 h quiet window; --trial skips only that, and only in dry-run
+    # (or for hotswap-trial when live)
+    r = cli(s, "offload", "g1", "--force", expect_ok=False)
+    assert r["error"]["code"] == "active", r
+    r = cli(s, "offload", "g1", "--force", "--trial")
     assert os.path.exists(os.path.join(c1, "a.bin")) and os.path.exists(os.path.join(c1, "sub", "b.bin"))
     assert (os.stat(c1).st_mode & 0o777) != 0
     log = cli(s, "log")["result"]["entries"]

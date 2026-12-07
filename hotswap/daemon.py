@@ -54,6 +54,10 @@ class Daemon:
         cfg = load_config(self.config_path, live_allowed=True)
         self.paths = resolve_paths(cfg)
         self.lock = DaemonLock(self.paths.lock_file)
+        # B59: the runtime-dir lock alone let a second daemon with another $XDG_RUNTIME_DIR (or lock_file) run on the
+        # same database and area. A second lock beside the database itself; never on the area (an open file there
+        # would make `umount` fail with "target is busy").
+        self.db_lock = DaemonLock(self.paths.db + ".daemon.lock")
         self.stop_ev = threading.Event()
         self.remote = remote if remote is not None else build_remote(cfg, self.paths)
         self.cfg = cfg
@@ -64,6 +68,12 @@ class Daemon:
 
     def start(self) -> None:
         self.lock.acquire()
+        try:
+            os.makedirs(os.path.dirname(self.paths.db), exist_ok=True)
+            self.db_lock.acquire()
+        except BaseException:
+            self.lock.release()
+            raise
         try:
             os.makedirs(os.path.dirname(self.paths.db), exist_ok=True)
             os.makedirs(self.paths.state_dir, exist_ok=True)
@@ -78,6 +88,7 @@ class Daemon:
             self.worker = threading.Thread(target=self.svc.serve_jobs, args=(self.stop_ev,), name="worker", daemon=True)
             self.worker.start()
         except Exception:
+            self.db_lock.release()
             self.lock.release()
             raise
         sd_notify("READY=1")
@@ -98,6 +109,7 @@ class Daemon:
             self.worker.join(10)
         if self.svc:
             self.svc.close()
+        self.db_lock.release()
         self.lock.release()
 
 

@@ -19,6 +19,9 @@ BOUND = [
     ("sync", "delete_grace_hours", 0.0, "24", "0"),
     ("sync", "max_user_delete_pct", 100.0, "20", "100"),
     ("sync", "max_user_delete_files", 100000, "500", "100000"),
+    # integrity campaign, Stage 4: what decides that a container is not in use
+    ("eviction", "idle_days", 7, "30", "7"),
+    ("activity", "recent_change_minutes", 60.0, "10", "60"),
 ]
 
 
@@ -36,7 +39,8 @@ def test_go_live_records_the_bound_values(w):
     live(w)
     assert record(w)["safety"] == {
         "area.require_mountpoint": True, "history.enabled": True, "history.keep_days": 30.0,
-        "sync.delete_grace_hours": 24.0, "sync.max_user_delete_pct": 20.0, "sync.max_user_delete_files": 500}
+        "sync.delete_grace_hours": 24.0, "sync.max_user_delete_pct": 20.0, "sync.max_user_delete_files": 500,
+        "eviction.idle_days": 30, "activity.recent_change_minutes": 10.0, "activity.in_use_check": True}
 
 
 @pytest.mark.expects_dry_run
@@ -88,7 +92,7 @@ def test_go_live_again_binds_the_new_values(w):
 
 def test_a_setting_that_is_not_bound_can_change_while_live(w):
     live(w)
-    write_config(w, mode="live", eviction={"idle_days": 7}, history={"max_gb": 50.0, "auto_purge": False},
+    write_config(w, mode="live", eviction={"low_free_gb": 0.005}, history={"max_gb": 50.0, "auto_purge": False},
                  sync={"transfers": 8})
     assert w.e.svc.handle("reload", {})["mode"] == "live"
     assert not w.e.svc.ctx.dry_run and refused_notices(w) == []

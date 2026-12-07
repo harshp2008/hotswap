@@ -282,7 +282,7 @@ class Run:
             mode = stat.S_IMODE(os.lstat(p).st_mode)
             if r["state"] == "OFFLOADED":
                 assert mode == 0, f"I3 {p} OFFLOADED but mode {mode:o}"
-            if r["state"] == "LOCAL":
+            if r["state"] == "LOCAL" and not r["attention"]:     # a container held for attention stays closed
                 if mode == 0:
                     tx = [dict(t) for t in e.svc.db.q("SELECT id, kind, status, summary FROM txns WHERE container_id=? "
                                                        "ORDER BY id DESC LIMIT 4", (r["id"],))]
@@ -306,6 +306,8 @@ class Run:
                 f = rows.get(rel)
                 assert f is not None, f"I2 {full} is neither local nor known to the database"
                 ok_states = ("EVICTED",) if self.accessible(p) else ("EVICTED", "SYNCED")   # SYNCED: inside the lock
+                if r["attention"]:                       # LOST after a listing that missed it: flagged, retried (B55)
+                    ok_states += ("LOST",)
                 if f["state"] not in ok_states:
                     from hotswap.lock import window
                     with window(p):

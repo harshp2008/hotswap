@@ -401,6 +401,21 @@ cat /mnt/hotswap/Games/hotswap-trial/file*.txt; ls ~/.local/share/applications/h
 Press **Super**, type `hotswap trial`. **Expect:** the entry is back. Open it: a terminal shows `hotswap trial` for five
 seconds. Let it close.
 
+### 4.6b Optional: verify (read-only)
+
+**Does:** re-hashes every local file of the container and compares it with the recorded hash, the live Drive MD5 and
+the manifest. **Writes nothing** (no state, no Drive change).
+**Touches:** nothing (reads the container folder and lists the Drive folder).
+
+```bash
+hotswap verify hotswap-trial; echo "exit $?"
+```
+
+**Expect:** `ok   hotswap-trial: OK 5` (the four files and the `.hotswap-id` marker), then `all verified: OK 5`, then
+`exit 0`. Any `MISMATCH`, `MISSING`, `EXTRA` or `UNREADABLE` line, or `exit 4`, means stop and paste it.
+`hotswap verify --all` does the same for every container (it reads every byte of the area: it can take long).
+**Paste back:** the output.
+
 ### 4.7 Try the rollback tools
 
 **History** (old versions of files that were overwritten). Change a file, upload, bring the old one back:

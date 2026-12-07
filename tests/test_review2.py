@@ -395,6 +395,18 @@ def _md5(b: bytes) -> str:
     return hashlib.md5(b).hexdigest()
 
 
+def _repaired_same_stat_edit(env, stage, action, victim, rel, tree, want, got) -> bool:
+    """Integrity campaign (B48, D40): bytes that changed with size and mtime unchanged cannot be told from rot. The
+    offload leaves them UNVERIFIED (never uploaded, never deleted) and the restore puts the verified Drive copy back,
+    keeping the changed bytes in <area>/.hotswap-kept/. Accepted only in that exact shape, after a restore."""
+    if not (action == "edit_same_stat" and rel == victim and stage == "after restore" and got == tree[rel]):
+        return False
+    base = os.path.join(env.area, ".hotswap-kept")
+    kept = [read(os.path.join(dp, f)) for dp, _dn, fs in os.walk(base) for f in fs]
+    assert want in kept, f"{rel!r}: the changed bytes were replaced but not kept aside"
+    return True
+
+
 @pytest.mark.parametrize("seed", RV2_SEEDS)
 def test_random_verify_before_delete(seed):
     rnd = random.Random(seed)
@@ -465,6 +477,8 @@ def test_random_verify_before_delete(seed):
                 if isinstance(v, tuple):
                     continue
                 if os.path.lexists(p):
+                    if read(p) != v and _repaired_same_stat_edit(env, stage, action, victim, rel, tree, v, read(p)):
+                        continue
                     assert read(p) == v, f"{stage}: {rel!r} corrupted locally; " + "; ".join(log)
                     continue
                 if rel in deleted:
@@ -503,6 +517,8 @@ def test_random_verify_before_delete(seed):
             if isinstance(v, tuple):
                 assert os.path.islink(p) and os.readlink(p) == v[1], f"{rel!r}; " + "; ".join(log)
             else:
+                if read(p) != v and _repaired_same_stat_edit(env, "after restore", action, victim, rel, tree, v, read(p)):
+                    continue
                 assert read(p) == v, f"after restore: {rel!r} differs; " + "; ".join(log)
 
 

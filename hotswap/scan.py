@@ -11,7 +11,7 @@ import unicodedata
 from dataclasses import dataclass, field
 
 from .journal import Journal
-from .util import Clock, gb
+from .util import Clock, gb, is_sparse, read_xattrs
 
 ID_MARKER = ".hotswap-id"
 KEEP_MARKER = ".hotswap-keep"
@@ -91,12 +91,14 @@ class Entry:
     mode: int
     nlink: int = 1
     target: str | None = None
+    xattrs: str | None = None    # JSON {name: hex} of the kept namespaces (Stage 2), None when there are none
+    sparse: bool = False
 
 
 @dataclass
 class Walk:
     files: list = field(default_factory=list)
-    dirs: list = field(default_factory=list)            # (rel, mode)
+    dirs: list = field(default_factory=list)            # (rel, mode, mtime_ns, xattrs JSON or None)
     disposables: list = field(default_factory=list)     # (rel, bytes)
     problems: dict = field(default_factory=dict)        # kind -> [detail]
     warnings: list = field(default_factory=list)
@@ -157,6 +159,19 @@ def name_problem(name: str) -> str | None:
         if ch in name:
             return words
     return "a control character"
+
+
+def _xattrs_of(w: "Walk", rel: str, path: str) -> str | None:
+    """The kept extended attributes of one entry as JSON (None when there are none); a namespace that cannot be set
+    back on restore is a problem ("xattr"), never silently dropped."""
+    try:
+        keep, bad = read_xattrs(path)
+    except OSError as err:
+        w.problem("unreadable", f"{rel}: extended attributes: {err.strerror}")
+        return None
+    for n in bad:
+        w.problem("xattr", f"{rel} ({n})")
+    return json.dumps(keep, sort_keys=True) if keep else None
 
 
 def walk_container(root: str, lc: LocalCfg | None = None, *, count_problems: bool = True) -> Walk:
@@ -227,7 +242,8 @@ def walk_container(root: str, lc: LocalCfg | None = None, *, count_problems: boo
                     continue
                 if os.path.exists(os.path.join(e.path, ID_MARKER)):
                     w.problem("nested_marker", rel)
-                w.dirs.append((rel, mode))
+                dx = _xattrs_of(w, rel, e.path)
+                w.dirs.append((rel, mode, st.st_mtime_ns, dx))
                 if not os.access(e.path, os.R_OK | os.X_OK):
                     w.problem("unreadable", f"{rel}/ (mode {mode:o})")
                     w.unseen.append(rel)
@@ -237,12 +253,13 @@ def walk_container(root: str, lc: LocalCfg | None = None, *, count_problems: boo
             if stat.S_ISREG(st.st_mode):
                 if _match_patterns(rel, False, lc.skip):
                     continue
-                if count_problems and st.st_nlink > 1:
+                if st.st_nlink > 1:                 # Stage 2: also a link made after registration (never offloaded)
                     w.problem("hardlink", f"{rel} ({st.st_nlink} links)")
                 if count_problems and not os.access(e.path, os.R_OK):
                     w.problem("unreadable", f"{rel} (not readable by the daemon)")
                     continue
-                w.files.append(Entry(rel, "file", st.st_size, st.st_mtime_ns, st.st_ino, mode, st.st_nlink))
+                w.files.append(Entry(rel, "file", st.st_size, st.st_mtime_ns, st.st_ino, mode, st.st_nlink,
+                                     None, _xattrs_of(w, rel, e.path), is_sparse(st)))
                 w.total_bytes += st.st_size
                 w.newest_mtime_ns = max(w.newest_mtime_ns, st.st_mtime_ns)
                 continue
@@ -353,6 +370,7 @@ PROBLEM_TEXT = {
     "special": "device files, sockets or FIFOs cannot go to Drive",
     "mountpoint": "a mount point inside the container",
     "hardlink": "hardlinked files (Drive stores no hardlinks; v1 refuses them)",
+    "xattr": "extended attributes that an unprivileged daemon cannot set back (only user.* and POSIX ACLs are kept)",
     "case": "file names that differ only by case",
     "bad_name": "file names that are not valid UTF-8, contain control characters or U+201B, or differ from another only by "
                 "Unicode normal form (rclone/Drive cannot keep them as they are)",
@@ -548,23 +566,29 @@ def scan_container(db, jr: Journal, cfg, clock: Clock, c, *, mode_check=None) ->
     with db.tx():
         for rel, e in live.items():
             r = rows.get(rel)
-            cols = dict(type=e.type, size=e.size, mtime_ns=e.mtime_ns, inode=e.inode, mode=e.mode, link_target=e.target)
+            cols = dict(type=e.type, size=e.size, mtime_ns=e.mtime_ns, inode=e.inode, mode=e.mode, link_target=e.target,
+                        xattrs=e.xattrs, sparse=int(e.sparse))
             if r is None:
-                db.exec("INSERT INTO files(container_id,rel,state,type,size,mtime_ns,inode,mode,link_target) VALUES(?,?,?,?,?,?,?,?,?)",
-                        (cid, rel, "NEW", e.type, e.size, e.mtime_ns, e.inode, e.mode, e.target))
+                db.exec("INSERT INTO files(container_id,rel,state,type,size,mtime_ns,inode,mode,link_target,xattrs,sparse) "
+                        "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+                        (cid, rel, "NEW", e.type, e.size, e.mtime_ns, e.inode, e.mode, e.target, e.xattrs, int(e.sparse)))
                 res.new += 1
                 changed_manifest = True
                 continue
             st = r["state"]
             same = (r["size"], r["mtime_ns"], r["inode"]) == _sig(e) and r["type"] == e.type and \
                 (e.type != "symlink" or r["link_target"] == e.target) and r["mode"] == e.mode
+            meta_same = (r["xattrs"], r["sparse"]) == (e.xattrs, int(e.sparse))
             if st == "SYNCED":
                 if not same:
                     jr.set_file_state(r["id"], "DIRTY", **cols)
                     res.changed += 1
                     changed_manifest = True
+                elif not meta_same:                 # only xattrs or sparseness: same bytes, a new manifest is enough
+                    db.update("files", "id", r["id"], xattrs=e.xattrs, sparse=int(e.sparse))
+                    changed_manifest = True
             elif st in ("NEW", "DIRTY"):
-                if not same:
+                if not same or not meta_same:
                     db.update("files", "id", r["id"], **cols)
                     res.changed += 1
                     changed_manifest = True
@@ -596,6 +620,14 @@ def scan_container(db, jr: Journal, cfg, clock: Clock, c, *, mode_check=None) ->
         if dirs_json != c["dirs_json"]:
             upd["dirs_json"] = dirs_json
             changed_manifest = True
+        if not is_file:
+            try:
+                rm = os.lstat(root).st_mtime_ns
+            except OSError:
+                rm = None
+            if rm is not None and rm != c["root_mtime_ns"]:
+                upd["root_mtime_ns"] = rm
+                changed_manifest = True
         if w.newest_mtime_ns:
             upd["last_edit"] = w.newest_mtime_ns / 1e9
         if w.git_mtime_ns:

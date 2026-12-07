@@ -6,6 +6,7 @@ usage: python -m tests.harness.crash_runner <env-root> <op> [container] [json-ar
 import json
 import sys
 
+from tests.harness import writesteps
 from tests.harness.env import Env
 
 
@@ -13,8 +14,11 @@ def main() -> int:
     root, op = sys.argv[1], sys.argv[2]
     ref = sys.argv[3] if len(sys.argv) > 3 else None
     extra = json.loads(sys.argv[4]) if len(sys.argv) > 4 else {}
+    traced = writesteps.install()          # write-step tracing (Stage 3): wrappers before the database is opened
     e = Env.open(root)
     e.start()
+    if traced:
+        writesteps.arm()                   # counted from here: the operation itself, not the daemon's start
     if op == "offload":
         r = e.offload(ref, **extra)
     elif op == "restore":

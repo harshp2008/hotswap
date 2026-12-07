@@ -38,7 +38,7 @@ class FakeSpace:
     def __call__(self, mount: str):
         used = self.extra
         if self.db is not None:
-            used += int(self.db.scalar("SELECT COALESCE(SUM(size),0) FROM files WHERE state IN ('NEW','DIRTY','SYNCED','EVICTING')", (), 0))
+            used += int(self.db.scalar("SELECT COALESCE(SUM(size),0) FROM files WHERE state IN ('NEW','DIRTY','SYNCED','EVICTING','UNVERIFIED')", (), 0))
             used += int(self.db.scalar("SELECT COALESCE(SUM(disp_bytes),0) FROM containers", (), 0))
         if os.path.isdir(self.stage):
             for dp, _d, fs in os.walk(self.stage):
@@ -93,7 +93,9 @@ class Env:
             "mode": {"mode": "live" if live else "dry-run"},
             "eviction": {"idle_days": 30, "low_free_gb": gbs * 0.125, "target_free_gb": gbs * 0.25,
                          "max_txn_gb": gbs * 0.6, "max_container_gb": gbs * 0.6},
-            "activity": {"settle_minutes": 10},
+            # recent_change_minutes 10: the old meaning of "wait 11 minutes" for tests written before Stage 4;
+            # tests of the 6 h window set it themselves
+            "activity": {"settle_minutes": 10, "recent_change_minutes": 10},
             "restore": {"reserve_extra_gb": 0.0},
             "paths": {"db": os.path.join(self.state, "state.db"), "state_dir": os.path.join(self.state, "plans-etc"),
                       "cache_dir": os.path.join(self.state, "cache"), "socket": os.path.join(self.root, "s.sock"),

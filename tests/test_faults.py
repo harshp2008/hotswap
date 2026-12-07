@@ -362,7 +362,7 @@ def test_empty_container_and_empty_files(e):
 def test_open_handle_blocks_offload_and_nothing_is_locked(e):
     c = e.make("Games", "g1", {"a": 100_000})
     h = e.handles.open(os.path.join(c["path"], "a"))
-    assert code(e.offload, "g1") == "active"
+    assert code(e.offload, "g1") == "in_use"                      # D45: its own code, never overridden by --force
     assert e.container("g1")["state"] == "LOCAL" and not e.container("g1")["locked"]
     e.handles.clear()
     assert e.offload("g1")["state"] == "done"

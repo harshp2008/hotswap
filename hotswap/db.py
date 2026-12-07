@@ -7,7 +7,7 @@ import sqlite3
 import threading
 from contextlib import contextmanager
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2   # 2: file state UNVERIFIED (B47), columns xattrs and sparse (integrity campaign)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
@@ -45,6 +45,7 @@ CREATE TABLE IF NOT EXISTS containers(
   last_change_seen REAL, last_verified REAL,
   idle_override_days REAL,
   dirs_json TEXT NOT NULL DEFAULT '[]',
+  root_mtime_ns INTEGER,                              -- the container folder's own time, given back by a restore
   disp_bytes INTEGER NOT NULL DEFAULT 0,
   disp_json TEXT NOT NULL DEFAULT '[]',
   local_cfg_json TEXT NOT NULL DEFAULT '{}',
@@ -63,8 +64,11 @@ CREATE TABLE IF NOT EXISTS files(
   inode INTEGER NOT NULL DEFAULT 0,
   mode INTEGER NOT NULL DEFAULT 420,
   local_md5 TEXT, drive_md5 TEXT, link_target TEXT,
-  state TEXT NOT NULL CHECK(state IN ('NEW','DIRTY','SYNCED','EVICTING','EVICTED','RESTORING','USER_DELETED','LOST')),
+  state TEXT NOT NULL CHECK(state IN ('NEW','DIRTY','SYNCED','EVICTING','EVICTED','RESTORING','USER_DELETED','LOST',
+                                       'UNVERIFIED')),
   verified_at REAL, deleted_at REAL, error TEXT,
+  xattrs TEXT,                                        -- JSON {name: hex value} of the kept extended attributes
+  sparse INTEGER NOT NULL DEFAULT 0,                  -- 1: fewer blocks than its size, restored with holes again
   UNIQUE(container_id, rel)
 );
 CREATE INDEX IF NOT EXISTS files_state ON files(container_id, state);
@@ -187,6 +191,40 @@ class Database:
                     self.conn.execute(stmt)
             if self.get_meta("schema_version") is None:
                 self.set_meta("schema_version", str(SCHEMA_VERSION))
+        self._migrate()
+
+    def _migrate(self) -> None:
+        """v1 -> v2: SQLite cannot change a CHECK, so the files table is copied into the new shape in one transaction.
+        Every row and id is kept; the new columns start empty."""
+        if int(self.get_meta("schema_version") or SCHEMA_VERSION) >= 2:
+            return
+        sql = self.scalar("SELECT sql FROM sqlite_master WHERE type='table' AND name='files'", default="")
+        if "UNVERIFIED" not in sql:
+            create = SCHEMA[SCHEMA.index("CREATE TABLE IF NOT EXISTS files("):]
+            create = create[:create.index(");") + 2].replace("IF NOT EXISTS files(", "files_v2(")
+            old_cols = [r[1] for r in self.conn.execute("PRAGMA table_info(files)").fetchall()]
+            cols = ",".join(old_cols)
+            self.conn.execute("PRAGMA foreign_keys=OFF")
+            try:
+                with self.tx():
+                    self.conn.execute(create)
+                    self.conn.execute(f"INSERT INTO files_v2({cols}) SELECT {cols} FROM files")
+                    self.conn.execute("DROP TABLE files")
+                    self.conn.execute("ALTER TABLE files_v2 RENAME TO files")
+                    self.conn.execute("CREATE INDEX IF NOT EXISTS files_state ON files(container_id, state)")
+                    self._add_v2_container_cols()
+                    self.set_meta("schema_version", "2")
+            finally:
+                self.conn.execute("PRAGMA foreign_keys=ON")
+        else:
+            with self.tx():
+                self._add_v2_container_cols()
+                self.set_meta("schema_version", "2")
+
+    def _add_v2_container_cols(self) -> None:
+        have = {r[1] for r in self.conn.execute("PRAGMA table_info(containers)").fetchall()}
+        if "root_mtime_ns" not in have:
+            self.conn.execute("ALTER TABLE containers ADD COLUMN root_mtime_ns INTEGER")
 
     # ---- basics ----------------------------------------------------------------------------------------------
     @contextmanager

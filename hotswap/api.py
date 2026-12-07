@@ -5,7 +5,7 @@ Response : {"id": 1, "ok": true, "result": {...}}  or  {"id": 1, "ok": false, "e
 Events   : after {"cmd": "subscribe"} the server also pushes {"event": "progress"|"state"|"notice"|"job", ...}
 
 Commands: status list tree register unregister keep unkeep offload restore cancel preflight log undo
-history-list history-restore rebuild (+ touch resolve make-room sync scan jobs job detail notices reload doctor launch).
+history-list history-restore rebuild (+ touch resolve make-room sync scan jobs job detail notices reload doctor launch verify).
 Clients never write the database, touch Drive or change locks: they only send these requests.
 """
 from __future__ import annotations
@@ -20,7 +20,7 @@ from .errors import HotswapError
 
 COMMANDS = ("status", "list", "tree", "register", "unregister", "keep", "unkeep", "offload", "restore", "cancel",
             "preflight", "log", "undo", "history-list", "history-restore", "rebuild",
-            "touch", "resolve", "make-room", "sync", "scan", "jobs", "job", "detail", "notices", "reload", "doctor", "launch",
+            "touch", "resolve", "make-room", "sync", "scan", "jobs", "job", "detail", "notices", "reload", "doctor", "launch", "verify",
             "tick", "hook", "go-live")
 # which `who` values a client may claim
 WHO = ("user", "app", "auto")

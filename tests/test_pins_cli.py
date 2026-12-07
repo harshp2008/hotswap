@@ -149,10 +149,13 @@ def test_every_cli_subcommand_is_exercised(served, capsys, monkeypatch):
     ok("sync")
     ok("jobs")
     ok("doctor")
+    assert ok("verify", "g1")["result"]["result"]["ok"] is True      # its own tests: test_integrity_verify.py
+    assert ok("verify", "--all")["result"]["result"]["ok"] is True
     cfgp = os.path.join(e.root, "reload.toml")                # a real file: with none, reload would load the DEFAULT config
     open(cfgp, "w").write(f'[area]\nmount = "{e.area}"\nsize_gb = {e.capacity / (1 << 30)}\ndrive_remote = "fake:HotSwap"\n'
                           'require_mountpoint = false\n[mode]\nmode = "live"\n[eviction]\nlow_free_gb = 0.0078\n'
                           'target_free_gb = 0.0156\nmax_txn_gb = 0.0375\nmax_container_gb = 0.0375\n[restore]\nreserve_extra_gb = 0.0\n'
+                          '[activity]\nrecent_change_minutes = 10\n'
                           f'[paths]\ndb = "{e.paths.db}"\nstate_dir = "{e.paths.state_dir}"\nsocket = "{e.paths.socket}"\n'
                           f'lock_file = "{e.paths.lock_file}"\n')
     e.svc.config_path = cfgp

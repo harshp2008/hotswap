@@ -112,3 +112,107 @@ SpaceFn = Callable[[str], tuple[int, int]]  # mount -> (size_bytes, free_bytes)
 def real_space(mount: str) -> tuple[int, int]:
     st = os.statvfs(mount)
     return st.f_blocks * st.f_frsize, st.f_bavail * st.f_frsize
+
+
+# ---- fidelity: extended attributes and sparse files (integrity campaign, Stage 2) ----------------------------------
+# Kept through an offload and a restore: user.* attributes and POSIX ACLs (an owner can set both on their own files).
+# security.selinux is relabelled by the system and ignored. Anything else (security.capability, trusted.*) cannot be
+# set back by an unprivileged daemon: a container holding one is refused (scan problem "xattr").
+XATTR_KEEP_PREFIXES = ("user.", "system.posix_acl_access", "system.posix_acl_default")
+XATTR_IGNORED = ("security.selinux",)
+
+
+def read_xattrs(path: str, *, dir_fd: int | None = None) -> tuple[dict, list]:
+    """({name: hex value} for the kept namespaces, [names that cannot be kept]) of one entry, never following a
+    symlink. A filesystem without xattr support gives ({}, [])."""
+    import errno as _errno
+    target = path
+    try:
+        names = os.listxattr(target, follow_symlinks=False)
+    except OSError as e:
+        if e.errno in (_errno.ENOTSUP, _errno.EPERM, _errno.ENODATA):
+            return {}, []
+        raise
+    keep, bad = {}, []
+    for n in sorted(names):
+        if n in XATTR_IGNORED:
+            continue
+        if not n.startswith(XATTR_KEEP_PREFIXES):
+            bad.append(n)
+            continue
+        keep[n] = os.getxattr(target, n, follow_symlinks=False).hex()
+    return keep, bad
+
+
+def apply_xattrs(path, attrs: dict | None) -> list:
+    """Set the recorded attributes on `path` (a path, never followed if it is a symlink, or an open fd) and remove
+    kept-namespace ones that are not recorded. Returns the names that could not be set (the caller reports them;
+    the bytes of the file are what matter most)."""
+    failed = []
+    attrs = attrs or {}
+    kw = {} if isinstance(path, int) else {"follow_symlinks": False}
+    try:
+        present = [n for n in os.listxattr(path, **kw) if n.startswith(XATTR_KEEP_PREFIXES)]
+    except OSError:
+        present = []
+    for n in present:
+        if n not in attrs:
+            try:
+                os.removexattr(path, n, **kw)
+            except OSError:
+                failed.append(n)
+    for n, v in attrs.items():
+        try:
+            os.setxattr(path, n, bytes.fromhex(v), **kw)
+        except (OSError, ValueError):
+            failed.append(n)
+    return failed
+
+
+def is_sparse(st: os.stat_result) -> bool:
+    return st.st_blocks * 512 < st.st_size
+
+
+_FALLOC_PUNCH = 0x02 | 0x01          # FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE
+
+
+def punch_zero_holes(path: str) -> bool:
+    """Give back the space of every all-zero block of `path` (a hole reads as zeros: the bytes do not change). Used for
+    a file that was sparse when it was recorded, so a restored disk image does not take its full size. False when the
+    filesystem cannot punch holes (the file is then whole, and correct)."""
+    import ctypes
+    import ctypes.util
+    try:
+        libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6", use_errno=True)
+        fallocate = libc.fallocate
+        fallocate.argtypes = (ctypes.c_int, ctypes.c_int, ctypes.c_long, ctypes.c_long)
+    except (OSError, AttributeError):
+        return False
+    fd = os.open(path, os.O_RDWR)
+    try:
+        bs = max(4096, os.fstat(fd).st_blksize)
+        chunk = bs * 256
+        zero_chunk, zero_blk = bytes(chunk), bytes(bs)
+        off = 0
+        while True:
+            data = os.pread(fd, chunk, off)
+            if not data:
+                break
+            if data == zero_chunk[:len(data)] and len(data) % bs == 0:
+                runs = [(off, len(data))]
+            else:
+                runs = []
+                for i in range(0, len(data) - len(data) % bs, bs):
+                    if data[i:i + bs] == zero_blk:
+                        if runs and runs[-1][0] + runs[-1][1] == off + i:
+                            runs[-1] = (runs[-1][0], runs[-1][1] + bs)
+                        else:
+                            runs.append((off + i, bs))
+            for start, length in runs:
+                if fallocate(fd, _FALLOC_PUNCH, start, length) != 0:
+                    return False
+            off += len(data)
+        os.fsync(fd)
+        return True
+    finally:
+        os.close(fd)

@@ -44,7 +44,7 @@ class Ctx:
         self.clock = clock
         self.remote = remote
         self.space_fn = space_fn or real_space
-        self.handles_fn = handles_fn or open_handles
+        self.handles_fn = handles_fn or self.proc_handles
         self.inhibitor = inhibitor or NullInhibitor()
         self.notifier = notifier
         self.journal = Journal(db, clock, paths.plans_dir)
@@ -184,12 +184,44 @@ class Ctx:
     def settle_s(self) -> float:
         return self.cfg.activity.settle_minutes * 60
 
-    def is_active(self, r, handles=None) -> bool:
-        """Active: process handle inside, changed within settle_minutes, git lock, or a transfer is running."""
+    def proc_handles(self, root: str):
+        """The real /proc scan, with the inodes the database knows under `root` (D47: a file opened through another
+        mount namespace's path is still found)."""
+        rp = os.path.realpath(root)
+        try:
+            dev = os.stat(rp).st_dev
+        except OSError:
+            return open_handles(root)
+        pre = rp + os.sep
+        inos = set()
+        for r in self.db.q("SELECT f.inode FROM files f JOIN containers c ON c.id=f.container_id WHERE c.managed=1 "
+                           "AND f.inode != 0 AND f.state NOT IN ('EVICTED','USER_DELETED','LOST') "
+                           "AND (c.path=? OR substr(c.path,1,?)=?)", (rp, len(pre), pre)):
+            inos.add(r["inode"])
+        for r in self.db.q("SELECT inode FROM containers WHERE managed=1 AND inode IS NOT NULL AND "
+                           "(path=? OR substr(path,1,?)=?)", (rp, len(pre), pre)):
+            inos.add(r["inode"])
+        return open_handles(root, known=(dev, frozenset(inos)) if inos else None)
+
+    def container_of_inode(self, ino: int):
+        r = self.db.one("SELECT c.id FROM files f JOIN containers c ON c.id=f.container_id WHERE c.managed=1 AND "
+                        "f.inode=? AND f.state NOT IN ('EVICTED','USER_DELETED','LOST') LIMIT 1", (ino,))
+        if r is None:
+            r = self.db.one("SELECT id FROM containers WHERE managed=1 AND inode=?", (ino,))
+        return r["id"] if r else None
+
+    def recent_change_s(self) -> float:
+        return self.cfg.activity.recent_change_minutes * 60
+
+    def changed_recently(self, r) -> bool:
+        return bool(r["last_change_seen"]) and self.clock.now() - r["last_change_seen"] < self.recent_change_s()
+
+    def is_active(self, r, handles=None, *, quiet_override: bool = False) -> bool:
+        """Active: process handle inside, changed within recent_change_minutes (D44; `quiet_override` is the trial's
+        `--trial`, which skips only that), git lock, or a transfer is running."""
         if r["id"] in self.busy:
             return True
-        now = self.clock.now()
-        if r["last_change_seen"] and now - r["last_change_seen"] < self.settle_s():
+        if not quiet_override and self.changed_recently(r):
             return True
         if r["kind"] == "dir" and os.path.isdir(r["path"]) and not r["locked"]:
             for n in ("index.lock", "HEAD.lock", "config.lock", "shallow.lock", "packed-refs.lock"):
@@ -210,7 +242,7 @@ class Ctx:
         counts = self.journal.file_counts(r["id"])
         size = int(self.db.scalar("SELECT COALESCE(SUM(size),0) FROM files WHERE container_id=?", (r["id"],), 0))
         local = int(self.db.scalar("SELECT COALESCE(SUM(size),0) FROM files WHERE container_id=? AND state IN "
-                                   "('NEW','DIRTY','SYNCED','EVICTING')", (r["id"],), 0))
+                                   "('NEW','DIRTY','SYNCED','EVICTING','UNVERIFIED')", (r["id"],), 0))
         col = self.db.one("SELECT name FROM collections WHERE id=?", (r["collection_id"],))
         d = {"id": r["id"], "name": r["name"], "collection": col["name"] if col else None, "path": r["path"],
              "kind": r["kind"], "state": self.effective_state(r), "base_state": r["state"], "attention": r["attention"],
@@ -248,6 +280,34 @@ class Ctx:
                 self.notifier(kind, severity, message)
             except Exception:
                 pass
+
+    # ---- B47: unverified bytes ---------------------------------------------------------------------------------
+    def flag_unverified(self, cid: str, rels: list, why: str) -> None:
+        """Some files of `cid` are UNVERIFIED (already set by the caller): ATTENTION, so that nothing uploads, evicts or
+        trusts them, and a notice that names them. An earlier attention reason is kept (it is shown first); the notice
+        is raised either way. The container state rule makes the container PARTIAL, so the lock stays."""
+        if not rels:
+            return
+        c = self.row(cid)
+        if c["attention"] in (None, "unverified_files"):
+            self.db.update("containers", "id", cid, attention="unverified_files")
+        self.journal.recompute_container_state(cid)
+        n = self.db.scalar("SELECT COUNT(*) FROM files WHERE container_id=? AND state='UNVERIFIED'", (cid,), 0)
+        self.notice("unverified_files", "urgent", f"{c['name']}: {n} file(s) do not match their verified copy "
+                    f"({why}): {', '.join(rels[:3])}{' ...' if len(rels) > 3 else ''}. Nothing uploads or deletes them; "
+                    "the container stays locked. Run `hotswap restore` to put the Drive copy back (the local bytes are "
+                    "kept in .hotswap-kept/).", container_id=cid, data={"files": list(rels)[:50], "why": why})
+        self.state_changed(cid)
+
+    def settle_unverified(self, cid: str) -> None:
+        """The ATTENTION of B47 ends when no UNVERIFIED file is left (a repair finished, even in a restore that was
+        stopped afterwards)."""
+        c = self.row(cid)
+        if c["attention"] == "unverified_files" and not self.db.scalar(
+                "SELECT COUNT(*) FROM files WHERE container_id=? AND state='UNVERIFIED'", (cid,), 0):
+            self.db.update("containers", "id", cid, attention=None)
+            self.clear_notice("unverified_files", cid)
+            self.state_changed(cid)
 
     def clear_notice(self, kind: str, container_id: str | None = None) -> None:
         self.db.exec("UPDATE notices SET delivered=1 WHERE kind=? AND COALESCE(container_id,'')=?", (kind, container_id or ""))

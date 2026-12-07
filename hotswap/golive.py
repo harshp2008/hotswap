@@ -32,7 +32,9 @@ RECORD_KEY = "go_live"
 DRY_RUN_KEY = "last_dry_run"
 # D34: settings that decide what may be lost. The last two are the mass-delete guard (scan.py).
 BOUND = ("area.require_mountpoint", "history.enabled", "history.keep_days", "sync.delete_grace_hours",
-         "sync.max_user_delete_pct", "sync.max_user_delete_files")
+         "sync.max_user_delete_pct", "sync.max_user_delete_files",
+         # integrity campaign, Stage 4: what decides that a container is not in use
+         "eviction.idle_days", "activity.recent_change_minutes", "activity.in_use_check")
 UNIT_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "packaging", "systemd",
                          "hotswapd.service")
 

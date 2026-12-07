@@ -224,6 +224,8 @@ One number, `idle_days = 30`, decides who may be offloaded; five rules decide wh
 
 **What "idle" means.** Idle days = days since the latest of these signals. File access time is not used, because the default `relatime` setting updates it at most once a day and backups or indexers also touch it.
 
+**Integrity campaign update (December 7): what "in use" can and cannot see** (D44 to D47). Before anything is locked or deleted, and again before every delete batch, /proc is read for a process whose working directory, executable, open file or memory mapping is inside the container. A match refuses the offload (`in_use`, naming the process), and nothing overrides that, `--force` included. A program in another mount namespace (Flatpak, a container, a bind mount, the document portal) is matched by device and inode as well as by path. A container changed in the last 6 hours (`recent_change_minutes`) is also left alone. What no check of a running system can see: **a program that read a file into memory and closed it** holds nothing that /proc shows. Neither does a program that used the container only between two one-minute samples and kept nothing open. Also unseen: a working directory below the container root reached through another namespace's path, and processes of other users. Those cases rely on the idle threshold (at least 3 days, default 30), which counts from the last sample that saw the container in use.
+
 | Signal | Source |
 | --- | --- |
 | Last launch | Launch wrapper and Heroic's before-launch script |
