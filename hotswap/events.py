@@ -1,9 +1,35 @@
 """Event stream for clients: progress, state changes, notices, job changes. Fan-out to subscriber queues."""
 from __future__ import annotations
 
+import contextlib
 import queue
 import threading
 import time
+
+
+class Stopped(Exception):
+    """A running transfer was ended because the one who started it asked for that."""
+
+
+_stop = threading.local()
+
+
+@contextlib.contextmanager
+def stop_when(requested):
+    """Transfers made by THIS thread inside the block end with `Stopped` once `requested()` is true (asked about once a
+    second). Per thread, so that other API calls using the same remote are not affected."""
+    before = getattr(_stop, "requested", None)
+    _stop.requested = requested
+    try:
+        yield
+    finally:
+        _stop.requested = before
+
+
+def check_stop() -> None:
+    requested = getattr(_stop, "requested", None)
+    if requested is not None and requested():
+        raise Stopped()
 
 
 class CancelToken:

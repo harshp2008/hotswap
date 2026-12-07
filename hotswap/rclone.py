@@ -18,6 +18,7 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
 from .errors import AuthBroken, DuplicateName, Offline, RateLimited, RemoteError
+from .events import check_stop
 
 SCRATCH_SUFFIX = ".hotswap-tmp"      # our own scratch objects on Drive; exempt from the history rule
 
@@ -152,18 +153,25 @@ class RcloneRemote(Remote):
         retries a token refresh; a healthy slow transfer is left alone."""
         what = " ".join(args[:2])
         end = time.monotonic() + limit
+        probe_at = time.monotonic() + self.watch_after_s
         try:
             while True:
                 left = end - time.monotonic()
                 if left <= 0:
                     raise Offline(f"rclone timed out: {what}")
+                if watch:
+                    check_stop()                           # the `finally` below ends rclone
+                    left = max(min(left, probe_at - time.monotonic(), 1.0), 0.05)
                 try:
-                    out, err = p.communicate(stdin, timeout=min(left, self.watch_after_s) if watch else left)
+                    out, err = p.communicate(stdin, timeout=left)
                     return subprocess.CompletedProcess(p.args, p.returncode, out, err)
                 except subprocess.TimeoutExpired:
                     stdin = None                           # already handed over
-                    if watch and end > time.monotonic() and not self.reachable() and not self.reachable():
-                        raise Offline(f"the remote stopped answering during: {what}") from None
+                    now = time.monotonic()
+                    if watch and probe_at <= now < end:
+                        if not self.reachable() and not self.reachable():
+                            raise Offline(f"the remote stopped answering during: {what}") from None
+                        probe_at = time.monotonic() + self.watch_after_s
         finally:
             if p.poll() is None:
                 p.kill()

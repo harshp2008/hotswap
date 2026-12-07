@@ -19,7 +19,7 @@ import shutil
 import stat
 
 from .errors import DiskFull, DuplicateName, Offline, Refused, RemoteError, VerifyMismatch
-from .events import CancelToken
+from .events import CancelToken, Stopped, stop_when
 from .faults import crashpoint
 from .lock import is_locked, lock_dir, unlock_dir, window
 from .safepath import UnsafePath, lstat_at, open_dir, place, split_rel
@@ -221,16 +221,26 @@ class RestoreEngine:
         done = 0
         done_bytes = 0
         conflicts: list = []
+
+        def stop() -> bool:                                   # B44: cancelled, revoked, or reloaded out of live
+            return cancel.cancelled or ctx.dry_run
+
+        def stopped(rest):
+            return self._cancelled(c, tid, rest, done, "" if cancel.cancelled else "no longer in live mode")
+
+        i = 0
         try:
             for i0, chunk in self._chunks(work):
-                if cancel.cancelled or ctx.dry_run:           # B44: cancelled, revoked, or reloaded out of live
-                    return self._cancelled(c, tid, work[i0:], done, "" if cancel.cancelled else "no longer in live mode")
+                i = i0
+                if stop():
+                    return stopped(work[i0:])
                 # one rclone call for the whole chunk (D29); every file is still checked on its own below
-                fetched, failure = self._fetch_chunk(c, chunk, os.path.join(stage, f"b{i0}")) if is_dir else ({}, None)
+                with stop_when(stop):                         # B46: also in the middle of the transfer
+                    fetched, failure = self._fetch_chunk(c, chunk, os.path.join(stage, f"b{i0}")) if is_dir else ({}, None)
                 missing = False
                 for i, m in enumerate(chunk, start=i0):
-                    if cancel.cancelled:
-                        return self._cancelled(c, tid, work[i:], done)
+                    if stop():                                # B46: between files, not only between batches
+                        return stopped(work[i:])
                     tmp = fetched.get(m["path"])
                     if tmp is not None:
                         crashpoint("restore.after_download")
@@ -239,7 +249,8 @@ class RestoreEngine:
                             missing = True
                             continue
                         tmp = os.path.join(stage, f"{i}.part")
-                        self._fetch(c, m, tmp)
+                        with stop_when(stop):
+                            self._fetch(c, m, tmp)
                     crashpoint("restore.after_verify")
                     base, frel = (root, m["path"]) if is_dir else (os.path.dirname(root), os.path.basename(root))
                     with window(root) if is_dir else _Nullcm():
@@ -275,6 +286,8 @@ class RestoreEngine:
                                     bytes_done=done_bytes, bytes_total=prep.needed_bytes)
                 if missing:                   # the files that did arrive whole are in place; now report the failure
                     raise failure
+        except Stopped:
+            return stopped(work[i:])                           # whatever was half-way in the stage folder is discarded
         except (Offline, RemoteError) as e:
             # network dropped (or Drive failed): finished files stay, the container stays locked; caller parks the job
             self._park(c, tid)

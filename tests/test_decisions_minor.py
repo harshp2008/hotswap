@@ -203,14 +203,15 @@ def offloaded(e, name="g1"):
     return c, want
 
 
-def during_first_batch(monkeypatch, remote, action):
+def during_batch(monkeypatch, remote, action, n=2):
+    """Run `action` when the nth batch has arrived but none of its files is in place yet."""
     real = remote.download_many
     calls = []
 
     def download_many(prefix, local_root, rels, **kw):
         real(prefix, local_root, rels, **kw)
         calls.append(list(rels))
-        if len(calls) == 1:
+        if len(calls) == n:
             action()
     monkeypatch.setattr(remote, "download_many", download_many)
     return calls
@@ -248,9 +249,9 @@ def test_revoke_stops_a_running_restore_at_the_next_batch(monkeypatch, remote):
     e.start()
     e.add_collection("Games")
     c, want = offloaded(e)
-    calls = during_first_batch(monkeypatch, e.fd, lambda: e.svc.handle("go-live", {"revoke": True}))
+    calls = during_batch(monkeypatch, e.fd, lambda: e.svc.handle("go-live", {"revoke": True}))
     r = e.restore(c["id"])
-    assert r["state"] == "cancelled" and r["result"]["files"] == 2 and len(calls) == 1
+    assert r["state"] == "cancelled" and r["result"]["files"] == 2 and len(calls) == 2
     assert_consistent_partial(e, c, want, 2)
     monkeypatch.undo()
     e.restart()                                                  # the harness records a go-live again
@@ -270,9 +271,9 @@ def test_a_reload_that_drops_to_dry_run_stops_a_running_restore(w, monkeypatch, 
     def reload():
         write_config(w, mode=mode, **{"sync": {"batch_files": 2, **change.get("sync", {})}})
         w.e.svc.handle("reload", {})
-    calls = during_first_batch(monkeypatch, w.e.fd, reload)
+    calls = during_batch(monkeypatch, w.e.fd, reload)
     r = w.e.restore(c["id"])
-    assert r["state"] == "cancelled" and r["result"]["files"] == 2 and len(calls) == 1
+    assert r["state"] == "cancelled" and r["result"]["files"] == 2 and len(calls) == 2
     assert w.e.svc.cfg.mode.mode == "dry-run"
     assert_consistent_partial(w.e, c, want, 2)
 
@@ -345,13 +346,35 @@ def test_a_stopped_restore_does_not_turn_a_corrupt_file_into_your_edit(monkeypat
         drive_before[f"{e.area_id}/{e.svc.ctx.row(c['id'])['drive_path']}/z.bin"]
 
 
-def test_corrupt_files_are_repaired_in_the_first_batch(monkeypatch):
+def test_corrupt_files_are_repaired_first(monkeypatch):
     """Otherwise a stop after the last missing file would leave a LOCAL container with a rotten file marked synced."""
+    from hotswap import restore as restore_module
     e = new_env(cfg={"sync": {"batch_files": 1}})
     c, p, good = partial_with_a_corrupt_file(e)
-    calls = during_first_batch(monkeypatch, e.fd, lambda: e.svc.handle("go-live", {"revoke": True}))
-    r = e.restore(c["id"])
-    assert r["state"] == "cancelled" and calls == [["z.bin"]]
+    real, placed = restore_module.place, []
+
+    def place(tmp, base, rel, **kw):
+        out = real(tmp, base, rel, **kw)
+        placed.append(rel)
+        e.svc.handle("go-live", {"revoke": True})
+        return out
+    monkeypatch.setattr(restore_module, "place", place)
+    assert e.restore(c["id"])["state"] == "cancelled" and placed == ["z.bin"]
     assert e.container(c["id"])["state"] == "PARTIAL"
+    with window(c["path"]):
+        assert open(p, "rb").read() == good
+
+
+def test_a_stop_before_the_corrupt_file_is_replaced_leaves_it_to_the_next_restore(monkeypatch):
+    e = new_env(cfg={"sync": {"batch_files": 1}})
+    c, p, good = partial_with_a_corrupt_file(e)
+    during_batch(monkeypatch, e.fd, lambda: e.svc.handle("go-live", {"revoke": True}), n=1)
+    assert e.restore(c["id"])["state"] == "cancelled"
+    assert e.container(c["id"])["state"] == "PARTIAL" and e.container(c["id"])["locked"]
+    assert e.files(c["id"])["z.bin"] == "SYNCED"                    # as before the restore: it will be re-hashed
+    monkeypatch.undo()
+    e.restart()
+    e.start()
+    assert e.restore(c["id"])["state"] == "done"
     with window(c["path"]):
         assert open(p, "rb").read() == good
