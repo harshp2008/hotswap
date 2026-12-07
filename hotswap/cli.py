@@ -133,7 +133,11 @@ def _parser() -> argparse.ArgumentParser:
     add("run", "restore a container if needed, then start a command (the launch wrapper)", pos("container"),
         flag("--wait-minutes", type=float, default=None),
         flag("command", nargs=argparse.REMAINDER, help="-- command [args...]"))
-    add("setup-area", "create the area identity and the Games/Projects/Files folders (asks first)",
+    add("scan-stats", "count and size the files under a path (read-only, no daemon needed)", pos("path"),
+        flag("--many-files", type=int, help="default: [scan_stats] many_files (2000)"),
+        flag("--small-median-mb", type=float, help="default: [scan_stats] small_median_mb (1.0)"),
+        flag("--config", help="config file (default: the usual one)"))
+    add("setup-area","create the area identity and the Games/Projects/Files folders (asks first)",
         flag("--config", help="config file (default: the usual one)"))
     return ap
 
@@ -168,6 +172,29 @@ def setup_area(cfg, *, ismount_fn=os.path.ismount, uuid_fn=None, input_fn=input,
     except FileExistsError as e:
         print(f"hotswap setup-area: stopped, {e.filename} appeared meanwhile; nothing was replaced", file=sys.stderr)
         return 1
+    return 0
+
+
+def scan_stats(a) -> int:
+    """Runs locally (no daemon) and writes nothing."""
+    from . import scanstats
+    try:
+        cfg = load_config(a.config or default_config_path(), live_allowed=True)
+    except ConfigError as e:
+        if a.config:
+            print(f"hotswap scan-stats: config error: {e}", file=sys.stderr)
+            return 1
+        print(f"hotswap scan-stats: config error: {e}; using the default thresholds", file=sys.stderr)
+        cfg = default_config()
+    try:
+        stats = scanstats.collect(a.path)
+    except OSError as e:
+        print(f"hotswap scan-stats: cannot read {a.path}: {e.strerror}", file=sys.stderr)
+        return 1
+    many = a.many_files if a.many_files is not None else cfg.scan_stats.many_files
+    median = a.small_median_mb if a.small_median_mb is not None else cfg.scan_stats.small_median_mb
+    stats["recommendation"] = scanstats.recommend(stats, many, median)
+    print(json.dumps(stats, indent=2) if a.json else scanstats.report(stats))
     return 0
 
 
@@ -300,6 +327,8 @@ def _human_go_live(r: dict) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = _parser()
     a = ap.parse_args(argv)
+    if a.cmd == "scan-stats":
+        return scan_stats(a)
     if a.cmd == "setup-area":
         try:
             cfg = load_config(a.config or default_config_path(), live_allowed=True)

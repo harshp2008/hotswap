@@ -843,7 +843,7 @@ process_scan_sec = 60             # how often running processes are checked agai
 
 [sync]
 tpslimit         = 4              # Drive API calls per second
-transfers        = 4
+transfers        = 4              # files one batch moves at once; read at daemon start (a reload does not apply it)
 bwlimit_while_active = "5M"       # upload cap while a game or editor is active
 bwlimit_idle     = ""             # empty = unlimited
 delete_grace_hours = 24           # a deleted file stays on Drive this long before going to Drive trash
@@ -866,7 +866,13 @@ quiet_hours      = ""            # e.g. "23:00-07:00"; urgent notices still show
 
 [mount]
 browse_mount     = "~/Cloud"      # read-only rclone mount; "" to disable
+
+[scan_stats]                      # only for `hotswap scan-stats`; packed mode itself is not implemented
+many_files       = 2000           # suggest packed mode for more than this many files ...
+small_median_mb  = 1.0            # ... whose median size is under this
 ```
+
+**`hotswap scan-stats <path>`** prints the file count, total size, a size histogram, the median file size, empty files, symlinks, the longest path and one line: `plain mirror is fine` or `many small files: consider packed mode`. It runs without the daemon, works on any path, follows no symlink below it and writes nothing. `--many-files` and `--small-median-mb` override the two values above.
 
 **Rules for these values**
 

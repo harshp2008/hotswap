@@ -135,6 +135,10 @@ SCHEMA: dict[str, dict[str, tuple]] = {
         "keep_weekly": (INT, 4, _nonneg, "must be >= 0"),
         "keep_monthly": (INT, 6, _nonneg, "must be >= 0"),
     },
+    "scan_stats": {  # `hotswap scan-stats`: packed mode is suggested above many_files AND below small_median_mb
+        "many_files": (INT, 2000, lambda v: v >= 1, "must be >= 1"),
+        "small_median_mb": (FLT, 1.0, _pos, "must be > 0"),
+    },
     "hooks": {  # phase 5b: onboarding/offboarding scripts (outside the containers); see hotswap/hooks.py
         "enabled": (BOOL, True, None, ""),
         "timeout_s": (FLT, 60.0, _pos, "must be > 0"),
