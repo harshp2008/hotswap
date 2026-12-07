@@ -581,3 +581,31 @@ def test_b35_names_rclone_skips_are_refused_not_retried_for_ever(twin):
     assert env.container("g1")["state"] == "LOCAL" and not env.container("g1")["locked"]
     for n in names:
         assert read(os.path.join(root, n)) == n.encode()
+
+
+# ---- B36: a folder the daemon cannot read is not a deletion -----------------------------------------------------------------------
+
+def test_b36_unreadable_folder_is_not_a_user_deletion(e):
+    """Invariant: a file becomes USER_DELETED only when it is gone. Attack: a synced sub-folder becomes unreadable
+    (chmod 000 by a tool or by hand, a permission mistake). The walk skips it, the scan took every file under it for
+    a deletion, and after the grace period the propagation (whose B17 `lexists` check also fails inside an unreadable
+    folder) moved their Drive copies out of the live path, while the files were still on the disk."""
+    files = {f"saves/slot{i}.sav": 1000 + i for i in range(2)}
+    files.update({f"data/f{i:02d}.bin": 3000 + i for i in range(12)})          # stay under the mass-delete guard
+    c = e.make("Games", "g1", files)
+    saves = os.path.join(c["path"], "saves")
+    os.chmod(saves, 0)
+    try:
+        e.svc.handle("scan", {})
+        e.clock.advance(seconds=(e.svc.cfg.sync.delete_grace_hours + 1) * 3600)
+        e.svc.tick(force_scan=True)
+        e.svc.sync.propagate_user_deletes()
+        st = e.files("g1")
+        for rel in files:
+            if rel.startswith("saves/"):
+                assert st.get(rel) == "SYNCED", (rel, st.get(rel))
+                assert drive_has(e, c["id"], rel), f"{rel}: its Drive copy left the live path"
+    finally:
+        os.chmod(saves, 0o755)
+    e.svc.handle("scan", {})
+    assert all(e.files("g1")[r] == "SYNCED" for r in files)

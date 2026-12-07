@@ -104,6 +104,7 @@ class Walk:
     git_mtime_ns: int = 0
     git_locked: bool = False
     total_bytes: int = 0
+    unseen: list = field(default_factory=list)          # rels whose content could not be read (B36): not "deleted"
 
     def problem(self, kind: str, detail: str) -> None:
         self.problems.setdefault(kind, []).append(detail)
@@ -157,6 +158,7 @@ def walk_container(root: str, lc: LocalCfg | None = None, *, count_problems: boo
             entries = sorted(os.scandir(abs_dir), key=lambda e: e.name)
         except OSError as e:
             w.problem("unreadable", f"{rel_dir or '.'}: {e.strerror}")
+            w.unseen.append(rel_dir)
             continue
         names = {e.name for e in entries}
         lower: dict[str, str] = {}
@@ -185,6 +187,7 @@ def walk_container(root: str, lc: LocalCfg | None = None, *, count_problems: boo
                 st = e.stat(follow_symlinks=False)
             except OSError as err:
                 w.problem("unreadable", f"{rel}: {err.strerror}")
+                w.unseen.append(rel)
                 continue
             mode = stat.S_IMODE(st.st_mode)
             if stat.S_ISLNK(st.st_mode):
@@ -213,6 +216,7 @@ def walk_container(root: str, lc: LocalCfg | None = None, *, count_problems: boo
                 w.dirs.append((rel, mode))
                 if not os.access(e.path, os.R_OK | os.X_OK):
                     w.problem("unreadable", f"{rel}/ (mode {mode:o})")
+                    w.unseen.append(rel)
                     continue
                 stack.append((rel, depth + 1))
                 continue
@@ -517,7 +521,10 @@ def scan_container(db, jr: Journal, cfg, clock: Clock, c, *, mode_check=None) ->
     res.git_locked = w.git_locked
     live = {e.rel: e for e in w.files}
     rows = {r["rel"]: r for r in db.q("SELECT * FROM files WHERE container_id=?", (cid,))}
-    gone = [r for rel, r in rows.items() if rel not in live and r["state"] in ("SYNCED", "DIRTY", "NEW")]
+    # B36: what lies under a folder that could not be read is unknown, not deleted
+    unseen = tuple(w.unseen)
+    hidden = (lambda rel: any(u == "" or rel == u or rel.startswith(u + "/") for u in unseen)) if unseen else (lambda rel: False)
+    gone = [r for rel, r in rows.items() if rel not in live and r["state"] in ("SYNCED", "DIRTY", "NEW") and not hidden(rel)]
     tracked = sum(1 for r in rows.values() if r["state"] in ("SYNCED", "DIRTY", "NEW", "USER_DELETED"))
     mass = bool(gone) and (len(gone) > cfg.sync.max_user_delete_files or
                            (tracked > 0 and len(gone) * 100.0 / tracked > cfg.sync.max_user_delete_pct))
