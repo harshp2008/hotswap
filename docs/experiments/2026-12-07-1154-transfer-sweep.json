@@ -1,0 +1,85 @@
+{
+  "base": "gdrive:HotSwap-TEST-20261207-115428",
+  "started": "2026-12-07 11:54:32",
+  "file_bytes": 51200,
+  "sweep": [
+    {
+      "transfers": 4,
+      "remote_transfers": 4,
+      "files": 200,
+      "synced_files": 200,
+      "seconds": 179.9,
+      "files_per_second": 1.11,
+      "upload_call_s": [
+        143.62
+      ],
+      "listing_s": [
+        2.31,
+        3.64
+      ],
+      "trouble_lines": 0,
+      "trouble": [],
+      "tpslimit": 4.0,
+      "bwlimit": "5M",
+      "checkers": 8
+    },
+    {
+      "transfers": 8,
+      "remote_transfers": 8,
+      "files": 200,
+      "synced_files": 200,
+      "seconds": 146.2,
+      "files_per_second": 1.37,
+      "upload_call_s": [
+        111.11
+      ],
+      "listing_s": [
+        2.45,
+        3.47
+      ],
+      "trouble_lines": 0,
+      "trouble": [],
+      "tpslimit": 4.0,
+      "bwlimit": "5M",
+      "checkers": 8
+    },
+    {
+      "transfers": 16,
+      "remote_transfers": 16,
+      "files": 200,
+      "synced_files": 200,
+      "seconds": 146.6,
+      "files_per_second": 1.36,
+      "upload_call_s": [
+        110.31
+      ],
+      "listing_s": [
+        2.63,
+        3.47
+      ],
+      "trouble_lines": 0,
+      "trouble": [],
+      "tpslimit": 4.0,
+      "bwlimit": "5M",
+      "checkers": 8
+    }
+  ],
+  "stopped": null,
+  "bytes_moved": 51404556,
+  "tar": {
+    "files": 200,
+    "pack_s": 0.03,
+    "archive_bytes": 10342278,
+    "upload_s": 8.01,
+    "verify_upload_s": 1.88,
+    "download_s": 9.66,
+    "md5_s": 0.01,
+    "unpack_s": 0.01,
+    "hash_files_s": 0.01,
+    "verified_files": 200,
+    "trouble_lines": 0,
+    "trouble": [],
+    "upload_and_verify_s": 9.92,
+    "download_and_verify_s": 9.69
+  }
+}
