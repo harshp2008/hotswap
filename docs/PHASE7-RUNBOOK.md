@@ -1,0 +1,521 @@
+# Phase 7 runbook: first run on the real partition
+
+You run every command here. Do the steps in order. Stop at the first thing that differs from "Expect" and follow
+[Stop and paste](#stop-and-paste).
+
+The expected outputs come from a rehearsal of this trial with the real CLI and daemon on a throwaway folder, with a local
+folder standing in for Drive and the mount check faked. Ids, times and sizes will differ. Nothing here was run on your
+partition, your Drive `HotSwap/` folder or your GNOME desktop.
+
+Use two terminals: **A** runs the daemon, **B** is for everything else. Keep both out of `/mnt/hotswap` (a terminal whose
+current folder is inside a container makes it "active", and the partition cannot be unmounted).
+
+## 0. Install the two commands
+
+**Does:** installs `hotswap` and `hotswapd` so that they run the code in your repo folder.
+**Touches:** `~/.local/bin/hotswap`, `~/.local/bin/hotswapd`, `~/.local/share/pipx/`, build metadata in the repo.
+
+```bash
+cd ~/"Documents/GITHUB PROJECTS/hotswap" && git branch --show-current
+```
+
+```bash
+pipx install --editable .
+```
+
+```bash
+hotswap --help
+```
+
+**Expect:** the first prints `phase7-prep` (or `main` after you merge it). pipx reports that `hotswap` and `hotswapd`
+are available. The help lists commands including `scan-stats`, `setup-area` and `go-live`.
+**Paste back:** all three outputs. **Undo:** `pipx uninstall hotswap`.
+
+It must be `--editable`: `go-live` looks for the systemd unit file next to the code, and you are not installing the unit
+yet. Do not switch branches in the repo while the daemon runs.
+
+## 1. Look at your folders with scan-stats
+
+**Does:** counts and sizes the files. Needs no daemon. **Touches:** nothing. **Undo:** nothing to undo.
+
+Replace the placeholders with your paths. Keep the quotes, and write your home as `$HOME` inside them.
+
+```bash
+hotswap scan-stats "$HOME/Games/METRO_LAST_LIGHT_REDUX_FOLDER"
+```
+
+```bash
+hotswap scan-stats "$HOME/Games/ANOTHER_CANDIDATE_FOLDER"
+```
+
+**Expect:** the path, `files`, `total size`, `median file size`, `empty files`, `symlinks`, `longest path`, a size
+histogram, and as the last line one of:
+
+- `plain mirror is fine`: the folder suits hotswap as it is built.
+- `many small files: consider packed mode`: more than 2000 files **and** a median under 1 MB. Packed mode does not
+  exist. At the measured 1.1 to 1.4 new files a second, the first upload takes about 25 to 30 minutes per 2000 files
+  (extrapolated).
+
+A line saying folders `could not be read` means the figures are incomplete.
+
+A size matters too: a container over 70 GB is refused (`max_container_gb`).
+
+**Paste back:** the whole output for each folder.
+
+## 2. Set up the partition
+
+Your partition: label `Hotswap Storage`, UUID `4b1a7068-40b8-4f7a-b77e-2f0efaeed538`, mounted at `/mnt/hotswap`.
+
+### 2.1 Check what is there
+
+**Touches:** nothing.
+
+```bash
+findmnt -o TARGET,SOURCE,UUID,LABEL,OPTIONS /mnt/hotswap
+```
+
+```bash
+ls -ld /mnt/hotswap && ls -A /mnt/hotswap
+```
+
+**Expect:** the UUID and label above; owner `harsh harsh`; only `lost+found`. **Paste back:** both outputs.
+
+### 2.2 Check the mount guard (the `chattr +i` on the empty mount point)
+
+**Does:** unmounts the partition, makes sure the empty folder under it cannot be written, mounts it again.
+**Touches:** the mounted state; possibly the immutable flag of the empty folder. Needs sudo.
+
+```bash
+sudo umount /mnt/hotswap
+```
+
+```bash
+lsattr -d /mnt/hotswap
+```
+
+**Expect:** an `i` among the flags, for example `----i---------e-------`. If there is **no** `i`, run this, then the
+`lsattr` again:
+
+```bash
+sudo chattr +i /mnt/hotswap
+```
+
+Now prove it:
+
+```bash
+sudo touch /mnt/hotswap/must-fail
+```
+
+**Expect:** `Operation not permitted`. If it succeeds instead, run `sudo rm /mnt/hotswap/must-fail`, stop and paste.
+
+```bash
+sudo mount /mnt/hotswap
+```
+
+```bash
+findmnt /mnt/hotswap
+```
+
+**Expect:** one line with `/mnt/hotswap` again. **Paste back:** the `lsattr`, `touch` and `findmnt` outputs.
+**Undo of the guard:** with the partition unmounted, `sudo chattr -i /mnt/hotswap`.
+
+### 2.3 Write the config
+
+**Does:** creates the config in dry-run mode. It refuses to overwrite an existing one.
+**Touches:** `~/.config/hotswap/config.toml`.
+
+```bash
+mkdir -p ~/.config/hotswap && ( set -C; cat > ~/.config/hotswap/config.toml <<'EOF'
+[area]
+mount = "/mnt/hotswap"
+area_id = "hotswap1"
+uuid = "4b1a7068-40b8-4f7a-b77e-2f0efaeed538"
+label = "Hotswap Storage"
+drive_remote = "gdrive:HotSwap"
+
+[mode]
+mode = "dry-run"
+EOF
+)
+```
+
+**Expect:** no output. `cannot overwrite existing file` means a config exists: stop and paste it.
+**Undo:** `rm ~/.config/hotswap/config.toml`.
+
+### 2.4 Look at the Drive folder before anything writes to it
+
+**Touches:** nothing.
+
+```bash
+rclone lsf gdrive:HotSwap
+```
+
+**Expect:** `directory not found`, or nothing. If it lists anything, stop and paste.
+
+### 2.5 setup-area
+
+**Does:** writes the area's identity file and three empty folders, after showing the list and asking.
+**Touches:** `/mnt/hotswap/.hotswap-area-id`, `/mnt/hotswap/Games`, `Projects`, `Files`.
+
+It refuses, writing nothing, if: `area_id` is not set or has odd characters; `/mnt/hotswap` is a symlink, missing or not
+a mount point; the UUID differs from the config; an identity file with another id exists; or `Games`, `Projects` or
+`Files` exists and is not a plain folder.
+
+```bash
+hotswap setup-area
+```
+
+**Expect:**
+
+```
+hotswap setup-area would create in /mnt/hotswap:
+  file   /mnt/hotswap/.hotswap-area-id   (area identity 'hotswap1')
+  folder /mnt/hotswap/Games   (collection (each subfolder is one container))
+  folder /mnt/hotswap/Projects   (collection (each subfolder is one container))
+  folder /mnt/hotswap/Files   (collection in file mode (each file is one container); register it with --mode file)
+Nothing else is written. Registering the collections is a separate step (hotswap register --collection).
+Create these? [y/N]
+```
+
+Type `y`. Then four `created ...` lines. **Do not** do the "register collections" step it mentions.
+**Paste back:** the whole output.
+**Undo:** `rm /mnt/hotswap/.hotswap-area-id && rmdir /mnt/hotswap/Games /mnt/hotswap/Projects /mnt/hotswap/Files`
+(`rmdir` only removes empty folders).
+
+### 2.6 Check that the daemon notices an unmounted partition
+
+**Touches:** hotswap's own database and logs under `~/.local/share/hotswap` and `~/.local/state/hotswap`.
+
+```bash
+sudo umount /mnt/hotswap
+```
+
+In terminal **A**:
+
+```bash
+hotswapd 2>&1 | tee -ai ~/hotswapd-trial.log
+```
+
+In terminal **B**:
+
+```bash
+hotswap status
+```
+
+**Expect:** `daemon AREA_UNMOUNTED  mode dry-run (dry-run)` and
+`[urgent] AREA_UNMOUNTED: /mnt/hotswap is not a mount point ... Nothing is scanned, synced or deleted.`
+**Paste back:** the status output.
+
+Press `Ctrl+C` in terminal A, then:
+
+```bash
+sudo mount /mnt/hotswap
+```
+
+Start the daemon again in terminal A (same command as above) and run `hotswap status` in B.
+**Expect:** `daemon READY  mode dry-run (dry-run)`. Leave the daemon running.
+**Undo:** `Ctrl+C` stops the daemon.
+
+## 3. First trial in dry-run: one tiny throwaway container
+
+### 3.1 Make the folder and the dummy launcher
+
+**Does:** a folder with four small files, and a launcher like an installer would write.
+**Touches:** `/mnt/hotswap/Games/hotswap-trial/`, `~/.local/share/applications/hotswap-trial-dummy.desktop`.
+
+```bash
+mkdir /mnt/hotswap/Games/hotswap-trial && printf '#!/bin/sh\necho hotswap trial\nsleep 5\n' > /mnt/hotswap/Games/hotswap-trial/start.sh && chmod +x /mnt/hotswap/Games/hotswap-trial/start.sh && for n in 1 2 3; do echo "hotswap trial file $n" > /mnt/hotswap/Games/hotswap-trial/file$n.txt; done
+```
+
+```bash
+mkdir -p ~/.local/share/applications && printf '[Desktop Entry]\nType=Application\nName=Hotswap Trial Dummy\nExec=/mnt/hotswap/Games/hotswap-trial/start.sh\nPath=/mnt/hotswap/Games/hotswap-trial\nTerminal=true\n' > ~/.local/share/applications/hotswap-trial-dummy.desktop
+```
+
+**Expect:** no output. **Undo:** `rm -r /mnt/hotswap/Games/hotswap-trial ~/.local/share/applications/hotswap-trial-dummy.desktop`.
+
+### 3.2 Register it (this folder only)
+
+**Does:** starts managing this one folder. **Touches:** adds `.hotswap-id` inside it; the database.
+
+```bash
+hotswap preflight /mnt/hotswap/Games/hotswap-trial
+```
+
+**Expect:** `"ok": true`, `"errors": []`, `"file_count": 4`.
+
+```bash
+hotswap register /mnt/hotswap/Games/hotswap-trial
+```
+
+**Expect:** JSON with `"name": "hotswap-trial"`, `"state": "LOCAL"`, `"files": {"NEW": 5}` (the fifth is `.hotswap-id`).
+**Paste back:** both. **Undo:** `hotswap unregister hotswap-trial`.
+
+```bash
+hotswap list
+```
+
+**Expect:** one line, `LOCAL ... None/hotswap-trial` (`None` means it is in no collection). Nothing else.
+
+### 3.3 Scan and sync
+
+**Does:** uploads the files. **Touches:** Drive, new files only under `HotSwap/hotswap1/`. Nothing local is deleted.
+
+```bash
+hotswap scan
+```
+
+**Expect:** `"containers": 1`, `"new_containers": []`, `"blocked": []`.
+
+```bash
+hotswap sync hotswap-trial
+```
+
+**Expect:** `"uploaded": 5`, `"errors": []`, `"manifest_written": true`. If the daemon already synced it on its own
+(after 10 quiet minutes), `uploaded` is 0, which is fine.
+
+```bash
+rclone lsf -R --files-only gdrive:HotSwap/hotswap1
+```
+
+**Expect** exactly six files under `_containers/hotswap-trial--<8 characters>/`: `.hotswap-id`,
+`.hotswap-manifest.json`, `file1.txt`, `file2.txt`, `file3.txt`, `start.sh`. There should be no `.history` and no
+`_state` folder yet.
+
+```bash
+ls -A /mnt/hotswap/Games/hotswap-trial && hotswap status
+```
+
+**Expect:** all five files still there, mode still `dry-run`. A notice offering to adopt the dummy launcher is normal.
+**Paste back:** all outputs of 3.3.
+**Undo:** `hotswap unregister hotswap-trial`; remove the Drive folder in the Drive web page if you want it gone.
+
+### 3.4 The dry-run offload (required before go-live)
+
+Wait **11 minutes** after step 3.2. Freshly changed folders are refused as `[active]`.
+
+**Does:** writes down what an offload would delete. **Touches:** the log only.
+
+```bash
+hotswap offload hotswap-trial --force
+```
+
+`--force` only skips the "unused for 30 days" rule.
+
+**Expect:** `"state": "done"`, `"dry_run": true`, `"files": 4`.
+
+```bash
+ls -A /mnt/hotswap/Games/hotswap-trial
+```
+
+**Expect:** all files still there. **Paste back:** both. **Undo:** nothing to undo.
+
+## 4. Go-live trial, still only this one container
+
+Check `hotswap list` first: it must show `hotswap-trial` and nothing else.
+
+Do not edit the config between 3.4 and 4.2; `go-live` then asks for a new dry-run.
+
+### 4.1 See that GNOME finds the launcher now
+
+Press the **Super** key and type `hotswap trial`. **Expect:** "Hotswap Trial Dummy". Press `Esc`; do not leave it
+running.
+
+### 4.2 Pre-flight, then go live
+
+**Does:** `--check` only reports. `go-live` makes offloads and restores real.
+**Touches:** `--check` nothing; `go-live` changes the `mode` line in the config and stores a record.
+
+```bash
+hotswap go-live --check
+```
+
+**Expect:** ten lines, each starting `ok` (config, mode, area, mountpoint guard, remote, database, journal, attention,
+dry-run, unit file), then ``ready: `hotswap go-live` would switch to live``. Any `FAIL`: stop and paste.
+
+```bash
+hotswap go-live
+```
+
+**Expect:** `hotswap is now LIVE.`, a list of what changes, and `To go back at once: hotswap go-live --revoke`.
+**Paste back:** both. **Undo:** `hotswap go-live --revoke`.
+
+### 4.3 Adopt the dummy launcher
+
+**Does:** lets hotswap move the launcher away while the container is offloaded. An adopted launcher is only ever moved
+("parked"), never deleted. **Touches:** adds two `X-Hotswap-` lines to the launcher.
+
+```bash
+hotswap hook adopt ~/.local/share/applications/hotswap-trial-dummy.desktop
+```
+
+**Expect:** `"container": "hotswap-trial"`, `"on_offload": "park"`. If it says `dry_run`, go-live did not happen: stop.
+**Paste back:** it. **Undo:** `hotswap unregister hotswap-trial` while still live gives the launcher back unchanged.
+
+### 4.4 Offload
+
+**Does:** checks every file on Drive by MD5, then deletes the local copies and locks the folder; parks the launcher.
+**Touches:** deletes `file1.txt`, `file2.txt`, `file3.txt`, `start.sh` locally; moves the launcher to
+`~/.local/share/hotswap/parked/`.
+
+```bash
+hotswap offload hotswap-trial --force
+```
+
+**Expect:** `"state": "done"`, `"cancelled": []`, `"summary": "4 of 4 file(s) removed locally, ... bytes freed"`.
+
+```bash
+hotswap list; stat -c '%a' /mnt/hotswap/Games/hotswap-trial; ls ~/.local/share/applications/hotswap-trial-dummy.desktop; ls ~/.local/share/hotswap/parked/*/
+```
+
+**Expect:** `OFFLOADED`; `0` (locked); `No such file or directory` for the launcher; the launcher listed in `parked`.
+
+```bash
+hotswap log --limit 5
+```
+
+**Paste back:** all outputs. **Undo:** the restore in 4.6.
+
+### 4.5 GNOME search while offloaded
+
+Press **Super**, type `hotswap trial`. **Expect:** no "Hotswap Trial Dummy" (give it a few seconds). Tell Claude what you
+saw. Not verified in advance: how quickly GNOME drops it.
+
+### 4.6 Restore
+
+**Does:** downloads the files, checks them, puts them back, unlocks, returns the launcher.
+**Touches:** the container folder and the launcher.
+
+```bash
+hotswap restore hotswap-trial
+```
+
+**Expect:** `"state": "done"`, `"files": 4`, `"lost": []`, `"conflicts": []`.
+
+```bash
+cat /mnt/hotswap/Games/hotswap-trial/file*.txt; ls ~/.local/share/applications/hotswap-trial-dummy.desktop
+```
+
+**Expect:** the three lines `hotswap trial file 1`, `2`, `3`; the launcher path (it is back).
+**Paste back:** both.
+
+Press **Super**, type `hotswap trial`. **Expect:** the entry is back. Open it: a terminal shows `hotswap trial` for five
+seconds. Let it close.
+
+### 4.7 Try the rollback tools
+
+**History** (old versions of files that were overwritten). Change a file, upload, bring the old one back:
+
+```bash
+echo changed > /mnt/hotswap/Games/hotswap-trial/file1.txt && hotswap sync hotswap-trial
+```
+
+```bash
+hotswap history-list hotswap-trial
+```
+
+**Expect:** `"uploaded": 1`, then a version of `file1.txt` (and one of the manifest).
+
+```bash
+hotswap history-restore hotswap-trial --path file1.txt --replace-local
+```
+
+**Expect:** `"restored": "file1.txt"`, `"replaced_local": true`. `cat` of the file shows `hotswap trial file 1` again.
+Without `--replace-local` it refuses to overwrite. **Leaves behind:** the old versions stay in Drive `.history/`
+(30 days).
+
+**Undo** (reverses one log entry). Try it on something harmless:
+
+```bash
+hotswap keep hotswap-trial && hotswap log --limit 3
+```
+
+Take the number at the start of the `pin` line and use it in place of `NUMBER`:
+
+```bash
+hotswap undo NUMBER
+```
+
+**Expect:** `"summary": "undo of #NUMBER: unpinned"`. The undo of an offload entry is a restore. **Leaves behind:** both
+entries in the log.
+
+**Paste back:** all outputs of 4.7.
+
+### 4.8 Unregister, then go back to dry-run
+
+Do these in this order. Unregister must happen **while live**, or the launcher keeps its `X-Hotswap-` lines.
+The container must show `LOCAL` in `hotswap list`.
+
+```bash
+hotswap unregister hotswap-trial
+```
+
+**Expect:** `"unmarked": "hotswap-trial"`, `"delete_from_drive": false`.
+**Leaves behind:** all local files (without `.hotswap-id`), the launcher without the `X-Hotswap-` lines, and the whole
+Drive copy with its history.
+
+```bash
+grep -c X-Hotswap ~/.local/share/applications/hotswap-trial-dummy.desktop
+```
+
+**Expect:** `0`.
+
+```bash
+hotswap go-live --revoke
+```
+
+**Expect:** `mode is now dry-run` and `config: [mode] mode = "dry-run"`.
+
+```bash
+hotswap status && rclone lsf -R --files-only gdrive:HotSwap/hotswap1
+```
+
+**Expect:** `mode dry-run`; the six container files, plus `.history/...` entries and `_state/state.db`.
+**Paste back:** all outputs.
+
+### 4.9 Clean up the trial (when Claude has seen the outputs)
+
+```bash
+rm -r /mnt/hotswap/Games/hotswap-trial ~/.local/share/applications/hotswap-trial-dummy.desktop
+```
+
+On Drive, leave `HotSwap/` as it is, or move `HotSwap/hotswap1` to the trash in the Drive web page **only if** it holds
+nothing but this trial. Then press `Ctrl+C` in terminal A.
+
+## Stop and paste
+
+Stop, run nothing further, and paste these if: any output differs from "Expect"; a line says `[urgent]`, `FAIL`,
+`ATTENTION`, `LOST`, `conflict` or a Python traceback; a file is missing that should be there; `hotswap list` shows a
+container you did not register.
+
+If hotswap is live at that moment, run this first. It is always safe and stops further deleting:
+
+```bash
+hotswap go-live --revoke
+```
+
+If the daemon is not running, open `~/.config/hotswap/config.toml` and set `mode = "dry-run"`.
+
+Then paste:
+
+```bash
+hotswap status; hotswap list; hotswap log --limit 30
+```
+
+```bash
+tail -n 60 ~/hotswapd-trial.log
+```
+
+Also paste the command you ran and everything it printed. Do not delete or move any file to "fix" it, and do not unlock a
+folder with `chmod`.
+
+## What you must NOT do yet
+
+1. Do not register Metro, or move or copy it into `/mnt/hotswap`.
+2. Do not run `hotswap register --collection` on `Games`, `Projects` or `Files`: every folder you put there later would
+   be managed without asking.
+3. Do not install the systemd unit and do not run `loginctl enable-linger` (phase 8).
+4. Do not change settings in the config while live.
+5. Do not run `make-room`.
+6. Do not unmount the partition while a command is running.
+7. Do not switch branches in the repo while the daemon is running.
+8. Do not point Heroic or any real launcher at hotswap.
