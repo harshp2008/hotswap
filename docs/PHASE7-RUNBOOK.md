@@ -291,15 +291,21 @@ ls -A /mnt/hotswap/Games/hotswap-trial && hotswap status
 
 ### 3.4 The dry-run offload (required before go-live)
 
-Wait **11 minutes** after step 3.2. Freshly changed folders are refused as `[active]`.
+A folder changed in the last **6 hours** (`activity.recent_change_minutes`, integrity campaign D44) is refused as
+`[active]`. For this trial you do not wait: `--trial` skips that quiet window, and only that. It works in dry-run, and
+in live mode only for the container named `hotswap-trial`. It never skips the in-use check.
 
 **Does:** writes down what an offload would delete. **Touches:** the log only.
 
 ```bash
-hotswap offload hotswap-trial --force
+hotswap offload hotswap-trial --force --trial
 ```
 
-`--force` only skips the "unused for 30 days" rule.
+`--force` only skips the "unused for 30 days" rule. Without `--trial` this answers `[active] hotswap-trial changed
+N minutes ago: nothing is offloaded within 360 minutes of a change`.
+
+If any program has a file of the folder open, or runs from it or in it, the answer is `[in_use] hotswap-trial is in
+use by <program> (pid N, fd)`. Close it and run the command again. Nothing overrides that check.
 
 **Expect:** `"state": "done"`, `"dry_run": true`, `"files": 4`.
 
@@ -358,8 +364,10 @@ hotswap hook adopt ~/.local/share/applications/hotswap-trial-dummy.desktop
 `~/.local/share/hotswap/parked/`.
 
 ```bash
-hotswap offload hotswap-trial --force
+hotswap offload hotswap-trial --force --trial
 ```
+
+`--trial` is accepted live for `hotswap-trial` only (any other container: `[trial_only]`).
 
 **Expect:** `"state": "done"`, `"cancelled": []`, `"summary": "4 of 4 file(s) removed locally, ... bytes freed"`.
 

@@ -80,7 +80,7 @@ class Service:
         self.sync = SyncEngine(c)
         self.offload_engine = OffloadEngine(c, self.sync)
         self.restore_engine = RestoreEngine(c, self.sync)
-        self.recovery = Recovery(c, self.catalog)
+        self.recovery = Recovery(c, self.catalog, self.sync)
         self.rebuilder = Rebuilder(c, self.catalog)
         self.jobs: list[Job] = []
         self._job_seq = 0

@@ -124,7 +124,9 @@ class IRun(Run):
         return f"inuse {os.path.basename(p)}/{rel} + {how} -> refused"
 
     def op_clock_back(self):
-        self.e.clock.advance(seconds=-self.rnd.choice([300, 7200, 86400]))
+        back = self.rnd.choice([300, 7200, 86400])
+        self.clock_back_s = getattr(self, "clock_back_s", 0) + back
+        self.e.clock.advance(seconds=-back)
         try:
             self.e.svc.tick(force_scan=True)
         except Exception as x:                        # noqa: BLE001 - the clock check may refuse; the state is checked
@@ -273,7 +275,8 @@ class IRun(Run):
     # ---- the end: rot is found and repaired, then the base end check -------------------------------------------
     def finish(self):
         self.e.fd._fail.clear()
-        self.e.clock.advance(days=2)                     # past any clock jump back (a change "in the future" is active)
+        # past every clock jump back (a change "in the future" is active) and then past the idle threshold
+        self.e.clock.advance(seconds=getattr(self, "clock_back_s", 0) + 2 * 86400)
         self._forget_healed()
         for p, rot in self.rotten.items():
             if not rot:

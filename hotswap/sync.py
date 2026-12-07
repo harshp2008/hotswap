@@ -74,6 +74,10 @@ class SyncEngine:
         data = json.dumps(self.build_manifest(c), indent=1, sort_keys=True).encode()
         ctx.store.put_bytes(manifest_rel(c["drive_path"]), data, container_id=c["id"])
         ctx.db.update("containers", "id", c["id"], manifest_gen=gen)
+        if c["attention"] == "manifest_missing":           # B64: the flag's cause is gone once a manifest is written
+            ctx.db.update("containers", "id", c["id"], attention=None)
+            ctx.clear_notice("manifest_missing", c["id"])
+            ctx.state_changed(c["id"])
 
     def live_manifest(self, c) -> dict | None:
         try:

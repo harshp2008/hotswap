@@ -119,6 +119,110 @@ def test_b62_rot_found_by_an_offload_that_is_then_killed_is_still_flagged():
     assert tree(e, c) == want
 
 
+def test_b63_a_restore_that_brought_a_lost_file_back_and_was_killed_leaves_no_stale_flag():
+    """Before: the restore that brought the LOST file back was killed right after its done mark; recovery finished it
+    and opened the folder, but ATTENTION lost_files stayed with no LOST file left: the container could never be
+    offloaded again and kept saying data was missing. Found by the Stage 5 random campaign (seed 116)."""
+    import subprocess
+    import sys
+    from tests.conftest import sandbox_root
+    e = new_env()
+    c = e.make("Games", "g1", {"a.bin": 3000, "b.bin": 3000})
+    want = tree(e, c)
+    e.offload(c["id"])
+    real = e.fd.lsjson
+    e.fd.lsjson = lambda path="", recursive=False: [x for x in real(path, recursive) if not x.path.endswith("a.bin")]
+    e.restore(c["id"])
+    e.fd.lsjson = real
+    assert e.container(c["id"])["attention"] == "lost_files"
+    e.save_meta()
+    e.svc.close()
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, PYTHONPATH=root, HOTSWAP_SANDBOX=sandbox_root(), HOTSWAP_CRASH_AT="restore.after_done_mark#1")
+    r = subprocess.run([sys.executable, "-m", "tests.harness.crash_runner", e.root, "restore", c["id"]], cwd=root,
+                       env=env, capture_output=True, text=True, timeout=120)
+    assert r.returncode == -9, r.stderr[-800:]
+    e.restart()
+    e.start()
+    e.svc.run_jobs()
+    assert e.files(c["id"])["a.bin"] == "SYNCED"
+    d = e.container(c["id"])
+    assert d["attention"] is None and d["state"] == "LOCAL", d
+    assert not is_locked(c["path"]) and tree(e, c) == want
+    assert e.offload(c["id"])["state"] == "done"            # offloadable again
+
+
+def _crash_child(e, op, cid, point, extra=None):
+    import json
+    import subprocess
+    import sys
+    from tests.conftest import sandbox_root
+    e.save_meta()
+    e.svc.close()
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = dict(os.environ, PYTHONPATH=root, HOTSWAP_SANDBOX=sandbox_root(), HOTSWAP_CRASH_AT=point)
+    r = subprocess.run([sys.executable, "-m", "tests.harness.crash_runner", e.root, op, cid,
+                        *([json.dumps(extra)] if extra else [])], cwd=root, env=env, capture_output=True, text=True,
+                       timeout=120)
+    assert r.returncode == -9, r.stderr[-800:]
+
+
+@pytest.mark.parametrize("drive_down_at_start", [False, True], ids=["drive-up", "drive-down-at-start"])
+def test_b64_a_manifest_rewrite_killed_between_history_move_and_rename_leaves_a_restorable_container(drive_down_at_start):
+    """Before: an offload of a PARTIAL container rewrote the manifest and was killed after the old manifest went to
+    history but before the new one got its name. Recovery only marked the manifest for rewrite "at the next sync", and a
+    PARTIAL container is never synced: restore found no manifest, flagged manifest_missing and refused for good, with
+    the evicted files' bytes on Drive and no command that could bring them back. Found by the Stage 5 campaign (seed 70)."""
+    e = new_env()
+    c = e.make("Games", "g1", {"a.bin": 3000, "b.bin": 3000, "c.bin": 3000})
+    want = tree(e, c)
+    e.svc.offload_engine.offload(c["id"], ["a.bin"], who="user", reason="t", rules="t")
+    assert e.container(c["id"])["state"] == "PARTIAL"
+    g = e.svc.ctx.row(c["id"])["generation"]
+    e.svc.db.update("containers", "id", c["id"], generation=g + 1)     # a change recorded while PARTIAL
+    _crash_child(e, "offload", c["id"], "manifest.after_history_move#1")
+    e.fd.offline = drive_down_at_start
+    e.restart()
+    e.start()
+    if drive_down_at_start:
+        from hotswap.errors import Offline
+        with pytest.raises(Offline):
+            e.restore(c["id"])
+        e.fd.offline = False
+        e.svc.tick()
+        e.svc.run_jobs()
+    r = e.restore(c["id"])
+    assert r.get("state") == "done", (r, e.container(c["id"]))
+    d = e.container(c["id"])
+    assert d["attention"] is None and d["state"] == "LOCAL", d
+    assert tree(e, c) == want
+    assert e.offload(c["id"])["state"] == "done"
+    assert e.restore(c["id"])["state"] == "done" and tree(e, c) == want
+
+
+def test_b63_clearing_a_stale_lost_files_flag_keeps_an_unverified_file_flagged():
+    """Regression of the first B63 fix (caught by campaign seeds 1499, 1577, 1628, 1691, 1712, 1854, 1869): a container
+    with a stale lost_files flag and an UNVERIFIED file. The unverified flag stays behind lost_files (the first reason is
+    shown), so clearing lost_files to nothing left the UNVERIFIED file with no attention: uploadable, evictable, trusted."""
+    e = new_env()
+    c = e.make("Games", "g1", {"a.bin": 3000, "b.bin": 3000, "c.bin": 3000})
+    p = os.path.join(c["path"], "b.bin")
+    st = os.lstat(p)
+    data = bytearray(open(p, "rb").read())
+    data[7] ^= 1
+    with open(p, "r+b") as fh:
+        fh.write(bytes(data))
+    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+    e.svc.offload_engine.offload(c["id"], ["a.bin", "b.bin"], who="user", reason="t", rules="t")
+    assert e.files(c["id"])["b.bin"] == "UNVERIFIED"
+    e.svc.db.update("containers", "id", c["id"], attention="lost_files")   # shown first; its LOST file since repaired
+    e.restart()
+    e.start()
+    d = e.container(c["id"])
+    assert d["attention"] == "unverified_files", d
+    assert e.files(c["id"])["b.bin"] == "UNVERIFIED" and is_locked(c["path"])
+
+
 def test_b61_a_lost_file_in_an_open_container_is_still_retried_by_restore():
     """The same file LOST in a container that is open (opened by `resolve`, or by an older version): restore must not
     answer "already local" while Drive has the file."""

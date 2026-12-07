@@ -1,8 +1,8 @@
 # Status
 
-Last updated 2026-12-07, after phase7-prep. Final suite `docs/experiments/2026-12-07-1242-phase7-prep-final.md` (775 run,
-759 passed, 0 failed, 16 skipped). Branch `phase7-prep` off `main` (not pushed); report: `docs/REPORT-phase7-prep.md`.
-Revert point: `57cf12c`.
+Last updated 2026-12-07, after the integrity campaign. Final suite `docs/experiments/2026-12-07-2231-integrity-final.md`
+(1517 run, 1499 passed, 0 failed, 18 skipped). Branch `integrity` off `main` (not pushed); report:
+`docs/REPORT-integrity-campaign.md`. Revert point: `47ee4de`.
 
 ## Done
 
@@ -21,6 +21,7 @@ Revert point: `57cf12c`.
 | review2 | Second adversarial review (verify-before-delete, offline, go-live, hooks): 8 bugs fixed (B32 to B39), seeded random verify-before-delete test, random names through the real rclone binary, 150 x 60 random crash/fault run; two open questions | `docs/REPORT-review2.md`, `tests/test_review2.py`, `docs/experiments/2026-12-07-review2-summary.md` |
 | decisions-tuning | Q1 and Q2 decided and built (D34, D35); bad folder names re-checked, form name clashes refused, restores stop on revoke (B40 to B45); `hotswap scan-stats` (D36); real-Drive transfer sweep, `transfers` stays 4 (D37) | `docs/REPORT-decisions-tuning.md`, `tests/test_decisions_*.py`, `test_scan_stats.py`, `docs/experiments/2026-12-07-decisions-tuning-summary.md` |
 | phase7-prep | `phase6b`, `review2`, `decisions-tuning` merged into `main`; adopted launchers park only (D38); a revoke stops a restore within seconds (B46); tests held back to dry-run fail (D39); phase 7 runbook written, not run | `docs/REPORT-phase7-prep.md`, `docs/PHASE7-RUNBOOK.md` |
+| integrity | B47 fixed (UNVERIFIED state, D41) and B48 to B64; `hotswap verify`; fidelity round trips (mtimes, xattrs/ACLs, holes kept; hard links refused); fault table; kill after every write step (601 cases, kill / lost fsync / lost commit); real daemon kill -9 (46 cases); hard in-use check incl. other namespaces (D45 to D47); concurrency; random campaign 2000 x 60 with invariants I1 to I7 (0 failed on the final code); quarantine designed, not built; five open questions | `docs/REPORT-integrity-campaign.md`, `tests/test_integrity_*.py`, `docs/experiments/2026-12-07-integrity-campaign-summary.md` |
 
 ## Not built on purpose
 
@@ -32,27 +33,30 @@ Revert point: `57cf12c`.
 
 ## To do next
 
-1. Fix B47 (a failed re-download of a corrupt file can leave it marked SYNCED).
-2. Your steps: follow `docs/PHASE7-RUNBOOK.md` and paste the outputs back.
-3. Merge `phase7-prep` into `main` when you are happy with it.
+1. Decide Q1 to Q5 in `docs/REPORT-integrity-campaign.md` (and whether to build the Stage 6 quarantine).
+2. Merge `integrity` into `main` when you are happy with it.
+3. Your steps: follow `docs/PHASE7-RUNBOOK.md` (updated: `--force --trial`, step 4.6b `hotswap verify`) and paste the
+   outputs back.
 4. Phase 8: the systemd unit and linger.
 5. Decide the open points in `docs/REPORT-review.md`.
 6. A GUI over the hook form.
 
 ## Known limitations of the tests
 
-- SIGKILL stops a process but does not lose the page cache, so a missing `fsync` would not show up. The code fsyncs the journal (SQLite `synchronous=FULL`), plan files, manifests and directories, but power loss itself is not simulated.
+- SIGKILL stops a process but does not lose the page cache. Since the integrity campaign, the write-step crash tests also undo every directory operation not followed by a directory fsync, and the last database commit; torn writes inside a file, reordering across files and firmware that lies about flushes are still not modelled.
 - The Drive is a fake (and a local folder through the real `rclone` binary) except for `tests/test_real_drive.py`, which runs against a throwaway real folder. Real rate limits, outages and eventual consistency are still only modelled.
 - Hooks and `.desktop` files were never displayed by a real desktop or run under systemd.
 - Locking is `chmod 000` by the same user: it stops accidents and launchers, not the user or root.
 - Several concurrent API clients are exercised lightly (one writer thread); there is no stress test. Races found in review
   (B10, B11) are fixed one by one; there is no global lock.
 - The random test (`tests/test_random_ops.py`) runs 6 seeds by default; `HOTSWAP_RANDOM_SEEDS`, `HOTSWAP_RANDOM_STEPS` and
-  `HOTSWAP_RANDOM_SEED_BASE` widen it (150 x 60 ran once in review2). The verify-before-delete random test
+  `HOTSWAP_RANDOM_SEED_BASE` widen it (150 x 60 ran once in review2). The integrity random test
+  (`tests/test_integrity_random.py`, adds rot, in-use, clock jumps, stale listings) runs a few seeds in the suite;
+  `python3 -m tests.harness.campaign` runs it wide (2000 x 60 ran in the integrity campaign). The verify-before-delete random test
   (`tests/test_review2.py`) runs 40 seeds; `HOTSWAP_RV2_BASE` / `HOTSWAP_RV2_SEEDS` / `HOTSWAP_RV2_SEED` widen or pin it.
 - rclone's silent name skips (B35) were measured on rclone 1.60.1; another version may skip other names.
 - A hook child that leaves its session (`setsid`) is no longer waited for, but it is not killed (that needs a cgroup).
 
 ## Bugs
 
-See `docs/BUGS.md`: 47 found, 46 fixed. Open: B47.
+See `docs/BUGS.md`: 64 found, 64 fixed. None open; five open questions in `docs/REPORT-integrity-campaign.md`.

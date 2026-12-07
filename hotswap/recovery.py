@@ -17,7 +17,7 @@ import os
 import shutil
 import stat
 
-from .errors import Offline, RemoteError
+from .errors import Offline, Refused, RemoteError
 from .lock import SAVED_MODE_XATTR, describe, is_locked, lock_dir, saved_mode_of, unlock_dir, window
 from .policy import cleaner_need
 from .restore import unplaced
@@ -26,9 +26,10 @@ from .util import gb
 
 
 class Recovery:
-    def __init__(self, ctx, catalog):
+    def __init__(self, ctx, catalog, sync=None):
         self.ctx = ctx
         self.catalog = catalog
+        self.sync = sync
 
     def run(self) -> dict:
         ctx = self.ctx
@@ -50,6 +51,7 @@ class Recovery:
         self._restores(rep)
         self._evictions(rep)
         self._stray_evicting()
+        self._stale_flags(rep)                       # first: a cleared reason may uncover an unverified file (below)
         self._unflagged_unverified(rep)
         rep["remote_ops"] = self.recover_remote()
         self.reconcile_locks(rep)
@@ -283,7 +285,7 @@ class Recovery:
                 ctx.db.update("remote_ops", "id", op["id"], status="DONE")
                 out["marked_dirty"] += 1
                 out["done"] += 1
-            except (RemoteError, Offline):
+            except (RemoteError, Offline, Refused):
                 out["deferred"] += 1
         return out
 
@@ -296,6 +298,11 @@ class Recovery:
         sub = rel[len(c["drive_path"]) + 1:]
         if sub == MANIFEST:
             ctx.db.update("containers", "id", c["id"], manifest_gen=0)          # rewrite the manifest at the next sync
+            # B64: killed between the history move and the rename, Drive has no live manifest. A LOCAL container is
+            # synced soon, but a PARTIAL or OFFLOADED one never is, and restore refuses without a manifest: write it
+            # now from the database (the op stays open and is retried if this fails).
+            if self.sync is not None and ctx.store.stat(rel) is None:
+                self.sync.write_manifest(ctx.row(c["id"]))
             return
         f = ctx.db.one("SELECT * FROM files WHERE container_id=? AND rel=?", (c["id"], sub))
         if f and f["state"] == "SYNCED":
@@ -362,6 +369,24 @@ class Recovery:
                         os.removexattr(root, SAVED_MODE_XATTR, follow_symlinks=False)
                     except OSError:
                         pass
+
+    def _stale_flags(self, rep) -> None:
+        """B63: a restore that repaired the last LOST or UNVERIFIED file clears the flag when it returns; killed after
+        its done mark, recovery finished it but the flag stayed, with nothing left to repair: the container could never
+        be offloaded again and kept reporting missing data. Clear a flag whose cause is gone."""
+        ctx = self.ctx
+        for c in ctx.db.q("SELECT id, name FROM containers WHERE managed=1 AND attention='lost_files'"):
+            if not ctx.db.scalar("SELECT COUNT(*) FROM files WHERE container_id=? AND state='LOST'", (c["id"],), 0):
+                ctx.db.update("containers", "id", c["id"], attention=None)
+                ctx.clear_notice("lost_files", c["id"])
+                ctx.journal.recompute_container_state(c["id"])
+                rep.setdefault("flags_cleared", []).append(c["name"])
+                left = [r["rel"] for r in ctx.db.q("SELECT rel FROM files WHERE container_id=? AND state='UNVERIFIED'",
+                                                   (c["id"],))]
+                if left:                         # the reason that stood behind lost_files is shown now
+                    ctx.flag_unverified(c["id"], sorted(left), "still not repaired")
+        for c in ctx.db.q("SELECT id FROM containers WHERE managed=1 AND attention='unverified_files'"):
+            ctx.settle_unverified(c["id"])
 
     def _unflagged_unverified(self, rep) -> None:
         """B62: a file is marked UNVERIFIED as soon as it is found (during the full verify of an offload, or the re-hash
