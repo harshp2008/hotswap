@@ -178,6 +178,7 @@ def test_every_cli_subcommand_is_exercised(served, capsys, monkeypatch):
     ok("resolve", "g1", "--action", "restore", want=1)       # nothing to resolve
     ok("unregister", "g2")
     ok("register", e.make("Games", "g3", {"x": 10}, register=False)["path"])
+    assert ok("scan-stats", c["path"])["files"] >= 1          # local, no daemon needed; its own tests: test_scan_stats.py
     # watch blocks by design (event stream) and setup-area has its own tests (test_setup_area.py)
     # `hook` has its own tests in test_hooks.py (the CLI test, and a real `hotswap` process inside the scripts)
     # `go-live` has its own tests in test_golive.py
