@@ -165,7 +165,7 @@ A file's record also stores size, `mtime_ns`, inode, the local MD5 from the last
 | PARTIAL | Some files are EVICTED. This is the "broken" container the cleaner eats from first | Yes |
 | OFFLOADED | Every non-disposable file is EVICTED | Yes |
 | RESTORING | A restore is running | Yes, until it finishes |
-| ATTENTION | A file is LOST, a hold is active, or auth is broken | Depends |
+| ATTENTION | A file is LOST, a hold is active, auth is broken, or the folder name cannot be stored on Drive (never offloaded until renamed, B42) | Depends |
 
 **The journal.** Two tables in the database. A transaction row records its kind (EVICT, RESTORE, REMOTE\_DELETE), the reason (for example "free space 3.1 GB, need 8 GB"), the rules that chose the container, the planned byte total and its status. One plan row per file records the path, the expected size and MD5, and a status of PLANNED, DONE or CANCELLED. A readable copy of each plan is also written to `~/.local/state/hotswap/plans/<transaction>.json`, so the list of what will be deleted exists on its own before anything is deleted. The database commits with `synchronous=FULL`, which makes each commit survive a power cut.
 

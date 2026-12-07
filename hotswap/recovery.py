@@ -20,6 +20,7 @@ import stat
 from .errors import Offline, RemoteError
 from .lock import is_locked, lock_dir, unlock_dir, window
 from .policy import cleaner_need
+from .restore import unplaced
 from .sync import MANIFEST
 from .util import gb
 
@@ -61,8 +62,7 @@ class Recovery:
             cid = t["container_id"]
             shutil.rmtree(os.path.join(ctx.stage_dir, str(t["id"])), ignore_errors=True)
             with ctx.db.tx():
-                for r in ctx.db.q("SELECT id FROM files WHERE container_id=? AND state='RESTORING'", (cid,)):
-                    ctx.journal.set_file_state(r["id"], "EVICTED")
+                unplaced(ctx, ctx.row(cid))
                 ctx.journal.cancel_rows(t["id"], [p["rel"] for p in ctx.journal.pending_rows(t["id"])], "crash: temp file discarded")
                 ctx.journal.finish(t["id"], "CANCELLED", "interrupted by a crash; temp downloads discarded, restore resumed")
                 ctx.db.update("containers", "id", cid, state="PARTIAL")

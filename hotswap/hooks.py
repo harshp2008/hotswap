@@ -100,6 +100,26 @@ def validate_form(form) -> dict:
     return out
 
 
+def check_new_form(form: dict) -> None:
+    """B43: refused when a form is SAVED. Not part of validate_form: a form.json saved before must stay readable."""
+    for e in form["desktop_entries"] + form["bin_links"]:
+        if e["name"].startswith("-"):
+            raise Refused(f"the name {e['name']!r} starts with '-': the generated command would read it as an option",
+                          code="bad_request")
+    seen: dict[str, str] = {}
+    for e in form["desktop_entries"]:
+        s = _slug(e["name"])
+        if s in seen:
+            raise Refused(f"the entries {seen[s]!r} and {e['name']!r} would share one launcher file (…-{s}.desktop): "
+                          "make the names differ in more than capitals, spaces, punctuation and non-ASCII letters",
+                          code="bad_request")
+        seen[s] = e["name"]
+    names = [b["name"] for b in form["bin_links"]]
+    for n in names:
+        if names.count(n) > 1:
+            raise Refused(f"there are two links named {n!r}", code="bad_request")
+
+
 def generate_scripts(form: dict) -> dict:
     """form -> {'onboard': text, 'offboard': text}. Plain bash, no markers inside."""
     head = "#!/usr/bin/env bash\nset -euo pipefail\n"
@@ -354,6 +374,7 @@ class HookManager:
 
     def form_save(self, cid: str, form, who: str = "user") -> dict:
         form = validate_form(form)
+        check_new_form(form)
         scripts = generate_scripts(form)
         d = self.dir_for(cid)
         os.makedirs(d, mode=0o700, exist_ok=True)

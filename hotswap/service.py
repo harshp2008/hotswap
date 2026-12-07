@@ -112,6 +112,7 @@ class Service:
         self.ctx.check_live()
         rep = self.recovery.run()
         self.recovery_report = rep
+        self.catalog.check_names()                           # B42: before any job can offload them
         if not rep["area_ok"]:
             self.state = "AREA_UNMOUNTED"
             self._area_notice()
@@ -415,7 +416,7 @@ class Service:
         ctx = self.ctx
         self._need_area()
         c = ctx.resolve(args.get("container", ""))
-        if c["attention"] and c["attention"] not in ("mass_delete", "root_missing", "lost_files"):
+        if c["attention"] and c["attention"] not in ("mass_delete", "root_missing", "lost_files", "bad_folder_name"):
             raise Refused(f"{c['name']} needs attention ({c['attention']}): see details", code="attention")
         self._dup_check(c["id"])
         counts = ctx.journal.file_counts(c["id"])
@@ -930,6 +931,7 @@ class Service:
             if not res.skipped_locked and not res.root_missing:
                 self.catalog.reconcile_pin(ctx.row(c["id"]))
         self.recovery.reconcile_locks()
+        self.catalog.check_names()                           # B42: after the renames were followed
         for r in ctx.db.q("SELECT id FROM containers WHERE managed=1"):
             ctx.journal.recompute_container_state(r["id"])
         return out
@@ -1241,6 +1243,8 @@ class Service:
             raise Refused("this container does not need attention", code="bad_state")
         self._refuse_if_queued(c["id"])
         reason = c["attention"]
+        if reason == "bad_folder_name":
+            raise Refused(c["last_error"] or "rename the folder or unregister it", code="bad_request")
         if action == "restore":
             if reason not in ("mass_delete", "root_missing", "lost_files"):
                 raise Refused(f"'restore' does not apply to {reason}", code="bad_request")

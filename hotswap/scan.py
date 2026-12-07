@@ -145,6 +145,20 @@ def has_bad_name(name: str) -> bool:
     return RCLONE_QUOTE in name or any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in name)
 
 
+def name_problem(name: str) -> str | None:
+    """Why `name` is a bad name, in words, or None."""
+    if not has_bad_name(name):
+        return None
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return "invalid UTF-8"
+    for ch, words in (("\n", "a newline"), ("\r", "a carriage return"), ("\t", "a tab"), (RCLONE_QUOTE, "the character U+201B")):
+        if ch in name:
+            return words
+    return "a control character"
+
+
 def walk_container(root: str, lc: LocalCfg | None = None, *, count_problems: bool = True) -> Walk:
     w = Walk()
     lc = lc or read_local_cfg(root)

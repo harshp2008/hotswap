@@ -91,7 +91,8 @@ class Rebuilder:
             if r["needs_approval"]:
                 rep["hooks"]["needs_approval"][cid] = r["needs_approval"]
         if apply:
-            ctx.oplog.record(who, "rebuild", f"catalog rebuilt: {len(rep['containers'])} container(s) recovered, "
+            self.catalog.check_names()                    # B42
+            ctx.oplog.record(who, "rebuild",f"catalog rebuilt: {len(rep['containers'])} container(s) recovered, "
                              f"{len(rep['new_local'])} new, {len(rep['orphans_on_drive'])} only on Drive")
         return rep
 

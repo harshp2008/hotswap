@@ -11,9 +11,12 @@ import uuid
 
 from .errors import Refused
 from .lock import is_locked, window
-from .scan import (ID_MARKER, KEEP_MARKER, discover_children, identity_ok, nesting_errors, preflight,
+from .scan import (ID_MARKER, KEEP_MARKER, discover_children, identity_ok, name_problem, nesting_errors, preflight,
                    read_local_cfg, scan_container)
 from .util import atomic_write
+
+
+BAD_NAME = "bad_folder_name"
 
 
 def _name(path: str) -> str:
@@ -110,6 +113,13 @@ class Catalog:
             cid = existing["id"]
             ctx.db.update("containers", "id", cid, managed=1, attention=None)
             self._cancel_pending_remote_delete(cid)
+            if any(name_problem(part) for part in existing["drive_path"].split("/")):
+                # B42: its Drive folder carries a refused name: it gets a new one and every file is uploaded to it
+                # afresh (unmarking required a fully local container). The old Drive folder is left as it is.
+                with ctx.db.tx():
+                    ctx.db.exec("DELETE FROM files WHERE container_id=?", (cid,))
+                    ctx.db.update("containers", "id", cid, name=_name(real),
+                                  drive_path=f"{col['name'] if col else '_containers'}/{_name(real)}--{cid[:8]}")
         else:
             cid = str(uuid.uuid4())
             st = os.lstat(real)
@@ -144,10 +154,13 @@ class Catalog:
         if c["id"] in ctx.busy:
             raise Refused(f"{c['name']} is busy ({ctx.busy[c['id']]})", code="busy")
         counts = ctx.journal.file_counts(c["id"])
-        if c["state"] != "LOCAL" or c["locked"] or any(k != "SYNCED" for k in counts):
+        # B42: a folder with a bad name may never become synced, so unmarking it (which keeps every local file) is
+        # allowed with files that were never uploaded, unless the Drive copy is to be removed as well
+        unsynced_ok = c["attention"] == BAD_NAME and not delete_from_drive and set(counts) <= {"NEW", "DIRTY", "SYNCED"}
+        if c["state"] != "LOCAL" or c["locked"] or (any(k != "SYNCED" for k in counts) and not unsynced_ok):
             raise Refused("unmark is only offered when the container is fully local and synced; restore it first",
                           code="not_local_synced", data={"state": ctx.effective_state(c), "files": counts})
-        if c["attention"]:
+        if c["attention"] and c["attention"] != BAD_NAME:
             raise Refused("container needs attention first", code="attention")
         if c["kind"] == "dir":
             try:
@@ -179,6 +192,39 @@ class Catalog:
         if not os.path.lexists(r["path"]):
             raise Refused("the folder is gone, nothing to mark", code="not_found")
         return self.register_container(r["path"], who=who, mode="file" if r["kind"] == "file" else "dir", log=log)
+
+    # ---- folder names (B42) ----------------------------------------------------------------------------------------
+    @staticmethod
+    def _name_reason(c) -> str | None:
+        col, _, leaf = (c["drive_path"] or "").partition("/")
+        if name_problem(col):
+            return (f"its collection's folder name contained {name_problem(col)} when it was registered: unregister it and "
+                    "move it into a collection with a plain name")
+        if name_problem(leaf):                    # the Drive path is fixed at registration: renaming alone is not enough
+            return (f"folder name contained {name_problem(leaf)} when it was registered: unregister it, rename the folder "
+                    "and register it again")
+        own = name_problem(_name(c["path"]))
+        return f"folder name contains {own}: rename it or unregister" if own else None
+
+    def check_names(self) -> list:
+        """B37 for containers that are already registered: a folder name that registration would refuse puts the
+        container in ATTENTION (never offloaded, still restorable); a plain name again lifts it."""
+        ctx = self.ctx
+        flagged = []
+        for c in ctx.db.q("SELECT * FROM containers WHERE managed=1"):
+            why = self._name_reason(c)
+            if why and c["attention"] in (None, BAD_NAME):
+                flagged.append(c["id"])
+                if c["attention"] != BAD_NAME or c["last_error"] != why:
+                    ctx.db.update("containers", "id", c["id"], attention=BAD_NAME, last_error=why)
+                    ctx.notice(BAD_NAME, "urgent", f"{c['name']!r}: {why}. It is not offloaded until then.",
+                               container_id=c["id"])
+                    ctx.state_changed(c["id"])
+            elif not why and c["attention"] == BAD_NAME:
+                ctx.db.update("containers", "id", c["id"], attention=None, last_error=None)
+                ctx.clear_notice(BAD_NAME, c["id"])
+                ctx.state_changed(c["id"])
+        return flagged
 
     # ---- pinning ---------------------------------------------------------------------------------------------------
     def _in_keep_paths(self, path: str) -> bool:

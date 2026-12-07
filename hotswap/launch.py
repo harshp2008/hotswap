@@ -77,7 +77,7 @@ def run_wrapper(client, container: str, argv: list[str], *, wait_minutes: float 
         say(f"{e.message} [{e.code}]")
         return EXIT_NOT_FOUND if e.code in ("not_found", "ambiguous") else EXIT_OTHER
     cid, name = d["id"], d["name"]
-    if d.get("attention") and d["attention"] not in ("mass_delete", "root_missing", "lost_files"):
+    if d.get("attention") and d["attention"] not in ("mass_delete", "root_missing", "lost_files", "bad_folder_name"):
         say(f"{name} needs attention ({d['attention']}): open the app or run `hotswap detail`")
         return EXIT_ATTENTION
     need_restore = bool(d.get("locked")) or d["state"] != "LOCAL" or _missing(d) > 0

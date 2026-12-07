@@ -135,6 +135,10 @@ class Env:
 
     # ---- service lifecycle ------------------------------------------------------------------------------------
     def _new_service(self, cfg=None) -> Service:
+        base = getattr(self.fd, "base", None)             # a test that swapped the remote: the config names it, as in production
+        if base and base != self.cfg.area.drive_remote.rstrip("/"):
+            self.cfg = self.cfg.with_changes(area={"drive_remote": base})
+            cfg = cfg.with_changes(area={"drive_remote": base}) if cfg else None
         svc = Service(cfg or self.cfg, self.paths, self.fd, clock=self.clock, space_fn=self.space,
                       handles_fn=self.handles, ismount_fn=lambda p: self.mounted, config_path=None)
         if self.cfg.mode.mode == "live":

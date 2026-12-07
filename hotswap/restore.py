@@ -50,6 +50,25 @@ class _Nullcm:
         return False
 
 
+def unplaced(ctx, c) -> None:
+    """A restore stops: where its unfinished files go. EVICTED, except for a file that is still there exactly as it
+    was recorded (a present file that failed its re-hash and was not replaced yet): it goes back to SYNCED, so the next
+    restore re-hashes it and repairs it. As EVICTED, that restore would take the rotten bytes for your edit (B45)."""
+    is_dir = c["kind"] == "dir"
+    rows = ctx.db.q("SELECT * FROM files WHERE container_id=? AND state='RESTORING'", (c["id"],))
+    if not rows:
+        return
+    with window(c["path"]) if is_dir and os.path.isdir(c["path"]) else _Nullcm():
+        for r in rows:
+            try:
+                st = os.lstat(os.path.join(c["path"], r["rel"]) if is_dir else c["path"])
+                same = stat.S_ISREG(st.st_mode) and (st.st_size, st.st_mtime_ns, st.st_ino) == \
+                    (r["size"], r["mtime_ns"], r["inode"])
+            except OSError:
+                same = False
+            ctx.journal.set_file_state(r["id"], "SYNCED" if same else "EVICTED")
+
+
 class RestoreEngine:
     def __init__(self, ctx, sync):
         self.ctx = ctx
@@ -163,7 +182,8 @@ class RestoreEngine:
         cid, root = c["id"], c["path"]
         is_dir = c["kind"] == "dir"
         man = prep.manifest
-        work = prep.download
+        # B45: corrupt files first, so that a stop never leaves only them to do (which would read as a LOCAL container)
+        work = sorted(prep.download, key=lambda m: m["path"] not in prep.corrupt)
         plan = [(m["path"], m["size"], m["md5"]) for m in work]
         if not work and not prep.symlinks and not prep.lost and not prep.corrupt:
             return {"container": c["name"], "files": 0, "bytes": 0, "state": c["state"], "noop": True}
@@ -203,8 +223,8 @@ class RestoreEngine:
         conflicts: list = []
         try:
             for i0, chunk in self._chunks(work):
-                if cancel.cancelled:
-                    return self._cancelled(c, tid, work[i0:], done)
+                if cancel.cancelled or ctx.dry_run:           # B44: cancelled, revoked, or reloaded out of live
+                    return self._cancelled(c, tid, work[i0:], done, "" if cancel.cancelled else "no longer in live mode")
                 # one rclone call for the whole chunk (D29); every file is still checked on its own below
                 fetched, failure = self._fetch_chunk(c, chunk, os.path.join(stage, f"b{i0}")) if is_dir else ({}, None)
                 missing = False
@@ -397,8 +417,7 @@ class RestoreEngine:
         """Interrupted restore: unfinished files back to EVICTED (finished ones stay), container stays locked."""
         ctx = self.ctx
         with ctx.db.tx():
-            for r in ctx.db.q("SELECT id FROM files WHERE container_id=? AND state='RESTORING'", (c["id"],)):
-                ctx.journal.set_file_state(r["id"], "EVICTED")
+            unplaced(ctx, c)
             ctx.journal.cancel_rows(tid, [p["rel"] for p in ctx.journal.pending_rows(tid)], "interrupted")
             ctx.journal.finish(tid, "FAILED" if failed else "CANCELLED", "interrupted; finished files stay, container stays locked")
             ctx.db.update("containers", "id", c["id"], state="PARTIAL")
@@ -406,11 +425,12 @@ class RestoreEngine:
         self._clean_stage(tid)
         ctx.state_changed(c["id"])
 
-    def _cancelled(self, c, tid, rest, done) -> dict:
+    def _cancelled(self, c, tid, rest, done, why: str = "") -> dict:
         ctx = self.ctx
         self._park(c, tid)
-        ctx.oplog.record("auto", "restore", f"{c['name']}: restore cancelled after {done} file(s); the container stays "
-                         "PARTIAL and locked", container_id=c["id"], txn_id=tid)
+        because = f" ({why})" if why else ""
+        ctx.oplog.record("auto", "restore", f"{c['name']}: restore cancelled after {done} file(s){because}; the container "
+                         "stays PARTIAL and locked", container_id=c["id"], txn_id=tid)
         return {"container": c["name"], "cancelled": True, "files": done, "txn": tid, "state": ctx.row(c["id"])["state"]}
 
     def _rebuild_tree(self, c, man, prep) -> None:
