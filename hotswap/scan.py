@@ -7,6 +7,7 @@ import json
 import os
 import stat
 import tomllib
+import unicodedata
 from dataclasses import dataclass, field
 
 from .journal import Journal
@@ -128,14 +129,19 @@ def _dir_bytes(path: str) -> int:
     return total
 
 
+RCLONE_QUOTE = "\u201b"          # rclone's own escape character in file names
+
+
 def has_bad_name(name: str) -> bool:
     """Names rclone/Drive cannot store under the same name: invalid UTF-8 and control characters (measured on real
-    Drive, phase 6: a newline or tab comes back as a picture character, so the upload can never be verified)."""
+    Drive, phase 6: a newline or tab comes back as a picture character, so the upload can never be verified), and
+    U+201B, rclone's escape character: a name holding it is silently skipped by a batch and refused by `copyto`
+    (measured locally and on real Drive, review2, B35)."""
     try:
         name.encode("utf-8")
     except UnicodeEncodeError:
         return True
-    return any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in name)
+    return RCLONE_QUOTE in name or any(ord(ch) < 0x20 or ord(ch) == 0x7f for ch in name)
 
 
 def walk_container(root: str, lc: LocalCfg | None = None, *, count_problems: bool = True) -> Walk:
@@ -154,11 +160,19 @@ def walk_container(root: str, lc: LocalCfg | None = None, *, count_problems: boo
             continue
         names = {e.name for e in entries}
         lower: dict[str, str] = {}
+        nfc: dict[str, str] = {}
         for e in entries:
             rel = os.path.join(rel_dir, e.name) if rel_dir else e.name
             if has_bad_name(e.name):
                 w.problem("bad_name", repr(rel))
                 continue
+            # B35: two names that differ only by Unicode normal form are one name to rclone ("duplicate object found in
+            # source - ignoring", exit 0): one of them never reaches Drive. Reported always, not only at registration;
+            # both stay in the walk, so neither looks deleted to the scan.
+            nk = unicodedata.normalize("NFC", e.name)
+            if nk in nfc and nfc[nk] != e.name:
+                w.problem("bad_name", f"{rel!r} and {nfc[nk]!r} differ only by Unicode normal form")
+            nfc.setdefault(nk, e.name)
             if count_problems:
                 lk = e.name.lower()
                 if lk in lower and lower[lk] != e.name:
@@ -322,7 +336,8 @@ PROBLEM_TEXT = {
     "mountpoint": "a mount point inside the container",
     "hardlink": "hardlinked files (Drive stores no hardlinks; v1 refuses them)",
     "case": "file names that differ only by case",
-    "bad_name": "file names that are not valid UTF-8 or contain control characters (Drive cannot keep them as they are)",
+    "bad_name": "file names that are not valid UTF-8, contain control characters or U+201B, or differ from another only by "
+                "Unicode normal form (rclone/Drive cannot keep them as they are)",
     "depth": f"paths deeper than {MAX_DEPTH} levels (Drive limit)",
     "unreadable": "files or folders the daemon cannot read (root-owned?)",
     "nested_marker": "a nested .hotswap-id marker (another container inside this one)",

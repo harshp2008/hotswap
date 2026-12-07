@@ -915,7 +915,9 @@ class Service:
             if res.problems and not res.skipped_locked:
                 bad = res.problems.get("bad_name")
                 if bad:
-                    ctx.notice("bad_names", "info", f"{c['name']}: file names with invalid UTF-8 or control characters are not synced",
+                    ctx.notice("bad_names", "info", f"{c['name']}: some file names cannot be kept on Drive as they are (invalid UTF-8, control "
+                               "characters, U+201B, or two names that differ only by Unicode normal form); they are not "
+                               "synced and the container is not offloaded until they are renamed",
                                container_id=c["id"], data={"names": bad[:5]})
             if not res.skipped_locked and not res.root_missing:
                 self.catalog.reconcile_pin(ctx.row(c["id"]))

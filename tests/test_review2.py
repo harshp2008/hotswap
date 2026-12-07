@@ -333,3 +333,251 @@ class _window:
         if self.mode == 0:
             os.chmod(self.path, 0)
         return False
+
+
+# ---- seeded random attack on verify-before-delete ------------------------------------------------------------------------------
+# Every seed: a container with random odd names (spaces, leading dashes, '#', ';', unicode in both normal forms but never
+# both in one folder, very long names, deep paths, empty files, symlinks, empty folders), one random disturbance at a
+# random point of the offload (an edit that keeps size AND mtime so only a re-hash can see it, an ordinary edit, a
+# deletion, a replacement by another file, a read error), sometimes a daemon restart (recovery), then a full restore.
+# Checked against a model after the offload, after the restart and after the restore. Replay: HOTSWAP_RV2_SEED=<n>.
+
+import hashlib
+import unicodedata
+
+RV2_POINTS = ["evict.after_lock", "evict.after_evicting_marks", "evict.after_verify_all", "evict.before_unlink",
+              "evict.after_unlink", "evict.after_batch_done"]
+RV2_SEEDS = [int(os.environ["HOTSWAP_RV2_SEED"])] if os.environ.get("HOTSWAP_RV2_SEED") else \
+    list(range(int(os.environ.get("HOTSWAP_RV2_BASE", 3000)), int(os.environ.get("HOTSWAP_RV2_BASE", 3000)) +
+               int(os.environ.get("HOTSWAP_RV2_SEEDS", 40))))
+
+
+def _rand_name(rnd: random.Random) -> str:
+    parts = ["a", "Z", "save", "data", "tex", "é", "ü", "日本", "ß", "ﬁ", "Ω", "😀", " ", "-", "#", ";", "'", '"', "$",
+             "%", "&", "(", ")", "[", "]", "{", "}", "+", "=", ",", "@", "!", "~", "`", "^", ".", "_", "\\", "*", "?",
+             ":", "|", "<", ">", "／"]
+    n = "".join(rnd.choice(parts) for _ in range(rnd.randint(1, 8)))
+    if rnd.random() < 0.1:
+        n = n + "x" * rnd.randint(100, 200)                # long names (under 255 bytes)
+    if rnd.random() < 0.3:
+        n = unicodedata.normalize(rnd.choice(["NFC", "NFD"]), n)
+    n = n.encode("utf-8")[:240].decode("utf-8", "ignore")
+    if n in (".", "..", "") or n.startswith(".hotswap") or n == ".hotswap-manifest.json":
+        n = "f" + n
+    return n
+
+
+def _rv2_tree(rnd: random.Random) -> dict:
+    files, seen = {}, set()
+    for _ in range(rnd.randint(6, 18)):
+        depth = rnd.choice([0, 0, 1, 2, 5])
+        parts = [_rand_name(rnd) for _ in range(depth + 1)]
+        rel = "/".join(parts)
+        key = tuple(unicodedata.normalize("NFC", p).lower() for p in parts)
+        prefixes = {k[:i] for k in seen for i in range(1, len(k) + 1)}
+        if key in prefixes or any(key[:i] in {k for k in seen} for i in range(1, len(key))):
+            continue                                          # a file where a folder is, or the other way round
+        if any(unicodedata.normalize("NFC", a).lower() == unicodedata.normalize("NFC", b).lower() and a != b
+               for r in files for a, b in zip(r.split("/"), parts)):
+            continue                                          # case/normal-form twins in one folder are refused (D6)
+        seen.add(key)
+        kind = rnd.random()
+        if kind < 0.12:
+            files[rel] = b""
+        elif kind < 0.2:
+            files[rel] = ("link", rnd.choice(["../elsewhere", "target-" + str(rnd.randint(0, 9)), "/etc/hostname"]))
+        else:
+            files[rel] = rnd.randbytes(rnd.randint(1, 30000))
+    return files
+
+
+def _md5(b: bytes) -> str:
+    return hashlib.md5(b).hexdigest()
+
+
+@pytest.mark.parametrize("seed", RV2_SEEDS)
+def test_random_verify_before_delete(seed):
+    rnd = random.Random(seed)
+    env = Env(name=f"r{seed}")
+    env.start()
+    env.add_collection("Games")
+    tree = _rv2_tree(rnd)
+    if rnd.random() < 0.3:
+        env.svc.offload_engine.batch_files = rnd.choice([1, 2, 3])
+    c = env.make("Games", "g1", tree)
+    if rnd.random() < 0.3:
+        os.makedirs(os.path.join(c["path"], "empty dir", "inner"), exist_ok=True)
+        env.svc.handle("scan", {})
+        env.sync(c["id"])
+    regular = [r for r, v in tree.items() if isinstance(v, bytes)]
+    model = {r: v for r, v in tree.items()}                 # what the user's files are now
+    deleted: set = set()
+    log = [f"seed {seed}: {len(tree)} entries, batch {env.svc.offload_engine.batch_files}"]
+    point = rnd.choice(RV2_POINTS)
+    nth = rnd.randint(1, 3)
+    action = rnd.choice(["edit_same_stat", "edit", "delete", "replace", "oserror", "none"])
+    victim = rnd.choice(regular) if regular else None
+    log.append(f"{action} {victim!r} at {point}#{nth}")
+    hits = {"n": 0}
+
+    def disturb(name):
+        if name != point or victim is None:
+            return
+        hits["n"] += 1
+        if hits["n"] != nth:
+            return
+        if action == "oserror":
+            raise OSError(5, "Input/output error (injected)")
+        p = os.path.join(c["path"], victim)
+        with _window(c["path"]):
+            if not os.path.lexists(p):
+                log.append("victim already gone")
+                return
+            if action == "edit_same_stat":
+                st = os.stat(p)
+                old = model[victim]
+                new = bytes((b ^ 0x5A) for b in old) if old else b""
+                with open(p, "r+b") as fh:
+                    fh.write(new)
+                os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))
+                model[victim] = new
+            elif action == "edit":
+                with open(p, "ab") as fh:
+                    fh.write(b"+edit")
+                model[victim] = model[victim] + b"+edit"
+            elif action == "delete":
+                os.unlink(p)
+                deleted.add(victim)
+            elif action == "replace":
+                tmp = p + ".new"
+                with open(tmp, "wb") as fh:
+                    fh.write(b"replacement " + str(seed).encode())
+                os.replace(tmp, p)
+                model[victim] = b"replacement " + str(seed).encode()
+
+    def check(stage):
+        rows = {r["rel"]: r for r in env.svc.db.q("SELECT * FROM files WHERE container_id=?", (c["id"],))}
+        live = {x.path: x for x in env.svc.ctx.store.lsjson(env.svc.ctx.row(c["id"])["drive_path"], recursive=True)
+                if not x.is_dir}
+        with _window(c["path"]):
+            for rel, v in model.items():
+                p = os.path.join(c["path"], rel)
+                if isinstance(v, tuple):
+                    continue
+                if os.path.lexists(p):
+                    assert read(p) == v, f"{stage}: {rel!r} corrupted locally; " + "; ".join(log)
+                    continue
+                if rel in deleted:
+                    continue
+                st = rows.get(rel, {"state": None})["state"]
+                assert st == "EVICTED", f"{stage}: {rel!r} is gone locally but its row is {st}; " + "; ".join(log)
+                assert rel in live and live[rel].md5 == _md5(v), \
+                    f"{stage}: {rel!r} deleted locally without its CURRENT bytes on Drive; " + "; ".join(log)
+            for rel, r in rows.items():
+                if r["state"] == "USER_DELETED":
+                    assert rel in deleted, f"{stage}: {rel!r} became USER_DELETED; " + "; ".join(log)
+
+    faults.set_hook(disturb)
+    try:
+        res = env.offload("g1")
+    finally:
+        faults.set_hook(None)
+    log.append(f"offload {res.get('state')} {res.get('error') and res['error'].get('code')}")
+    check("after offload")
+    if rnd.random() < 0.5:
+        env.restart()
+        env.start()
+        log.append("restart")
+        check("after restart")
+    env.svc.handle("scan", {})
+    check("after scan")
+    env.restore("g1", include_user_deleted=False)
+    check("after restore")
+    with _window(c["path"]):
+        for rel, v in model.items():
+            p = os.path.join(c["path"], rel)
+            if rel in deleted:
+                if os.path.lexists(p):                       # the pre-deletion copy may come back from Drive
+                    assert _md5(read(p)) == _md5(tree[rel]), "; ".join(log)
+                continue
+            if isinstance(v, tuple):
+                assert os.path.islink(p) and os.readlink(p) == v[1], f"{rel!r}; " + "; ".join(log)
+            else:
+                assert read(p) == v, f"after restore: {rel!r} differs; " + "; ".join(log)
+
+
+@pytest.mark.parametrize("seed", RV2_SEEDS[:20])
+def test_random_names_round_trip_through_the_real_rclone_binary(seed):
+    """The same random trees through the real rclone binary (a local folder as the remote): batched upload with
+    --files-from-raw, the recursive listing that verifies, offload, batched download. Every name must come back with
+    its bytes, or the container must refuse to offload; never a deletion of a file whose name the listing confused."""
+    from hotswap.rclone import RcloneRemote
+    rnd = random.Random(seed)
+    env = Env(name=f"rc{seed}")
+    env.fd = RcloneRemote(os.path.join(env.root, "rclone-remote"))
+    env.restart()
+    env.start()
+    env.add_collection("Games")
+    tree = _rv2_tree(rnd)
+    c = env.make("Games", "g1", tree)
+    states = env.files("g1")
+    assert all(s == "SYNCED" for s in states.values()), states
+    env.offload("g1")
+    with _window(c["path"]):
+        for rel, v in tree.items():
+            if not os.path.lexists(os.path.join(c["path"], rel)):
+                assert env.files("g1")[rel] == "EVICTED", rel
+    env.restore("g1")
+    with _window(c["path"]):
+        for rel, v in tree.items():
+            p = os.path.join(c["path"], rel)
+            if isinstance(v, tuple):
+                assert os.readlink(p) == v[1], rel
+            else:
+                assert read(p) == v, rel
+
+
+# ---- B35: names rclone silently skips (measured locally and on real Drive, review2) --------------------------------------------
+
+def _rclone_env(name):
+    from hotswap.rclone import RcloneRemote
+    env = Env(name=name)
+    env.fd = RcloneRemote(os.path.join(env.root, "rclone-remote"))
+    env.restart()
+    env.start()
+    env.add_collection("Games")
+    return env
+
+
+@pytest.mark.parametrize("twin", ["quote", "nfc_nfd"])
+def test_b35_names_rclone_skips_are_refused_not_retried_for_ever(twin):
+    """rclone (v1.60, local folder and real Drive alike) silently skips, with exit code 0: a name containing U+201B
+    (its own escape character) and one of two names that differ only by Unicode normal form ("Duplicate object found
+    in source - ignoring"). The file can never be verified, so before the fix it stayed NEW for ever with a misleading
+    "Drive copy does not match" error and the container could never be offloaded, without saying why. Registration
+    must refuse such names (like B24), and a name that appears later must be reported, not retried for ever."""
+    env = _rclone_env(f"b35{twin}")
+    root = os.path.join(env.area, "Games", "g1")
+    write(os.path.join(root, "fine.bin"), b"fine")
+    names = ["quote‛x.txt"] if twin == "quote" else [unicodedata.normalize("NFC", "café.txt"),
+                                                            unicodedata.normalize("NFD", "café.txt")]
+    for n in names:
+        write(os.path.join(root, n), n.encode())
+    pf = env.svc.handle("preflight", {"path": root})
+    assert pf["errors"], pf
+    assert code(env.svc.handle, "register", {"path": root}) == "preflight_failed"
+    # the same names appearing after registration: reported, the container is not offloaded with them inside
+    for n in names:
+        os.unlink(os.path.join(root, n))
+    c = env.svc.handle("register", {"path": root})["container"]
+    env.sync(c["id"])
+    for n in names:
+        write(os.path.join(root, n), n.encode())
+    env.svc.handle("scan", {})
+    env.sync(c["id"])
+    kinds = {n["kind"] for n in env.svc.handle("notices", {})["notices"]}
+    assert "bad_names" in kinds, kinds
+    env.offload("g1")
+    assert env.container("g1")["state"] == "LOCAL" and not env.container("g1")["locked"]
+    for n in names:
+        assert read(os.path.join(root, n)) == n.encode()
