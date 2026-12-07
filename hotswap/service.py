@@ -109,6 +109,7 @@ class Service:
     # ---- start ---------------------------------------------------------------------------------------------------------
     def start(self) -> dict:
         """Recovery pass first, then READY (or AREA_UNMOUNTED)."""
+        self.ctx.check_live()
         rep = self.recovery.run()
         self.recovery_report = rep
         if not rep["area_ok"]:
@@ -158,6 +159,7 @@ class Service:
         fn = getattr(self, "cmd_" + cmd.replace("-", "_"), None)
         if fn is None:
             raise Refused(f"unknown command '{cmd}'", code="unknown_command")
+        self.ctx.check_live()
         if self.ctx.observe and (cmd in OBSERVE_REFUSED or (cmd == "rebuild" and not args.get("dry"))):
             raise Refused(f"observe mode is read-only: '{cmd}' would write to the area or to Drive", code="observe_mode")
         return fn(args, who)
@@ -607,6 +609,7 @@ class Service:
 
     def _execute(self, job: Job) -> None:
         ctx = self.ctx
+        ctx.check_live()
         self.events.emit("job", op=job.kind, container=job.container_id, state="running", job=job.id)
         job.error = None
         try:
@@ -853,6 +856,7 @@ class Service:
         """One pass of the loop: scan, sync jobs, user-delete grace, cleaner check, daily chores."""
         ctx = self.ctx
         rep: dict = {}
+        ctx.check_live()
         self._clock_check()
         st = ctx.area.check()
         if not st.ok:
@@ -1286,9 +1290,11 @@ class Service:
         try:
             new = load_config(self.config_path, live_allowed=True)
             if new.mode.mode == "live":
-                ok, why = golive.record_allows(self.db.get_meta(golive.RECORD_KEY), new, self.ctx.remote)
-                if not ok:
-                    raise ConfigError(f'mode = "live" is not allowed: {why} (see `hotswap go-live`)', key="mode")
+                v = golive.judge(self.db.get_meta(golive.RECORD_KEY), new, self.ctx.remote)
+                if not v.ok and not v.safety:
+                    raise ConfigError(f'mode = "live" is not allowed: {v.why} (see `hotswap go-live`)', key="mode")
+                if not v.ok:                         # D34: the new settings apply, in dry-run (never live with them)
+                    new = self.ctx.held_back(new, v)
         except ConfigError as e:
             self.ctx.notice("bad_config", "urgent", f"config not reloaded: {e.message}", data={"line": e.line})
             raise Refused(f"config not reloaded, old settings kept: {e.message}", code="bad_config",
@@ -1325,6 +1331,7 @@ class Service:
             except (OSError, ValueError, ConfigError) as e:
                 self.db.set_meta(golive.RECORD_KEY, None)
                 raise Refused(f"go-live stopped, still in dry-run: {e}", code="go_live_failed")
+        self.ctx.clear_notice("live_refused")
         self.ctx.oplog.record(who, "go_live", "hotswap is live: offloads delete verified local files; hooks run",
                               after={"config_hash": record["config_hash"], "versions": vers})
         return {"live": True, "record": record, "checks": listed, "changes": changes,

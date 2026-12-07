@@ -10,6 +10,7 @@ import sys
 from .api import Client
 from .config import default_config, default_config_path, load_config, resolve_paths
 from .errors import ConfigError
+from .golive import BOUND
 from .util import human
 
 
@@ -77,7 +78,12 @@ def _parser() -> argparse.ArgumentParser:
     add("jobs", "queued and running jobs")
     add("doctor", "self-checks")
     add("reload", "reload the config file")
-    gl = add("go-live", "leave dry-run: offloads delete local files for real (runs a pre-flight first)").add_mutually_exclusive_group()
+    glp = add("go-live", "leave dry-run: offloads delete local files for real (runs a pre-flight first)")
+    glp.description = ("Leave dry-run. The go-live record holds the area identity and these safety settings: "
+                       f"{', '.join(BOUND)}. Changing one of them returns hotswap to dry-run until go-live is run again. "
+                       "The record is a plain database value: it protects against mistakes, not against an attacker "
+                       "(anything running as you can write it).")
+    gl = glp.add_mutually_exclusive_group()
     gl.add_argument("--revoke", action="store_true", help="return to dry-run at once")
     gl.add_argument("--check", action="store_true", help="run the pre-flight only and change nothing")
     add("watch", "print the event stream")
@@ -285,6 +291,7 @@ def _human_go_live(r: dict) -> str:
         lines.append("ready: `hotswap go-live` would switch to live" if r["ready"] else "not ready; nothing was changed")
         return "\n".join(lines)
     lines = ["hotswap is now LIVE.", "What changes:"] + [f"  - {x}" for x in r["changes"]]
+    lines.append(f"Changing any of these returns hotswap to dry-run until go-live is run again: {', '.join(BOUND)}")
     lines += ["Not checked by this command:"] + [f"  - {x}" for x in r["not_checked"]]
     lines.append("To go back at once: hotswap go-live --revoke")
     return "\n".join(lines)

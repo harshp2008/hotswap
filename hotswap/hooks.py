@@ -260,7 +260,7 @@ class HookManager:
 
     @property
     def live(self) -> bool:
-        return self.ctx.cfg.mode.mode == "live"
+        return not self.ctx.dry_run
 
     def _row(self, cid: str):
         r = self.ctx.db.one("SELECT * FROM hooks WHERE container_id=?", (cid,))

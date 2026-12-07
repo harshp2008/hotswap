@@ -877,6 +877,7 @@ browse_mount     = "~/Cloud"      # read-only rclone mount; "" to disable
 | `max_container_gb` < `size_gb` - `target_free_gb` | A container that big could never fit with free space left. |
 | `idle_days` minimum is 1 | Zero would mean "evict anything", which the rules forbid. |
 | `mode = "live"` can only be set by `hotswap go-live` | It checks that the last dry-run produced a plan and that the invariants test passes. |
+| Changing `area.require_mountpoint`, `history.enabled`, `history.keep_days`, `sync.delete_grace_hours`, `sync.max_user_delete_pct` or `sync.max_user_delete_files` while live returns to dry-run until `hotswap go-live` is run again | These decide what can be lost. The go-live record that holds their values is a plain database value: it protects against mistakes, not against an attacker (D34). |
 
 **Per-container overrides** (`.hotswap.toml` inside a container)
 

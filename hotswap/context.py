@@ -6,6 +6,7 @@ import os
 import re
 import threading
 
+from . import golive
 from .area import STAGE_DIR, AreaGuard
 from .db import Database
 from .errors import Refused
@@ -66,9 +67,32 @@ class Ctx:
         self.area.cfg = cfg
         self._store = None
 
+    def check_live(self) -> str | None:
+        """D33, D34: live holds only while the go-live record fits the settings in use. Otherwise switch to dry-run
+        and return why. Called on the way into every command, tick and job, and by every read of `dry_run`."""
+        cfg = self.cfg
+        if cfg.mode.mode != "live":
+            return None
+        v = golive.judge(self.db.get_meta(golive.RECORD_KEY), cfg, self.remote)
+        if v.ok:
+            return None
+        held = self.held_back(cfg, v)
+        if self.cfg is cfg:                          # a reload or revoke on another thread wins
+            self.set_config(held)
+        return v.why
+
+    def held_back(self, cfg, verdict):
+        """`cfg` asks for live and may not have it: the dry-run copy of it, with the notice that says why."""
+        if verdict.safety:
+            golive.suspend(self.db, verdict.why)
+        self.notice("live_refused", "urgent", f"mode=live refused: {verdict.why}. Running dry-run" +
+                    (" until you run `hotswap go-live` again." if verdict.safety else "."))
+        return cfg.with_changes(mode={"mode": "dry-run"})
+
     @property
     def dry_run(self) -> bool:
         """True in dry-run and in observe: nothing local is deleted or written by a transaction."""
+        self.check_live()
         return self.cfg.mode.mode != "live"
 
     @property
@@ -91,6 +115,7 @@ class Ctx:
 
     @property
     def store(self) -> DriveStore:
+        self.check_live()                            # D34: the Drive write guard reads the mode of the store's config
         key = (self.area_id, id(self.cfg))
         if self._store is None or self._store_key != key:
             self._store = DriveStore(self.remote, self.db, self.cfg, self.clock, self.area_id,

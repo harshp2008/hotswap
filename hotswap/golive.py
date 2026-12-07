@@ -4,6 +4,12 @@ Live mode needs TWO things (D11, D33): `[mode] mode = "live"` in the config AND 
 for the same area and Drive folder. go-live writes both; `go-live --revoke` removes both. Either one alone is dry-run,
 so editing the config back to "dry-run" is always enough to stop, even with no daemon running.
 
+The record also holds the values of the safety settings (BOUND, D34). If one of them differs, the record is marked
+suspended and the daemon runs in dry-run until go-live is run again, even if the old value is put back.
+
+The record is a plain database value: it protects against mistakes, not against an attacker. Anything running as you
+can write it.
+
 Nothing here deletes or uploads anything.
 """
 from __future__ import annotations
@@ -16,6 +22,7 @@ import platform
 import re
 import tomllib
 from dataclasses import dataclass
+from typing import NamedTuple
 
 from . import __version__
 from .config import load_config
@@ -23,6 +30,9 @@ from .errors import ConfigError
 
 RECORD_KEY = "go_live"
 DRY_RUN_KEY = "last_dry_run"
+# D34: settings that decide what may be lost. The last two are the mass-delete guard (scan.py).
+BOUND = ("area.require_mountpoint", "history.enabled", "history.keep_days", "sync.delete_grace_hours",
+         "sync.max_user_delete_pct", "sync.max_user_delete_files")
 UNIT_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "packaging", "systemd",
                          "hotswapd.service")
 
@@ -48,6 +58,19 @@ def config_hash(cfg) -> str:
     return hashlib.sha256(json.dumps(d, sort_keys=True, default=str).encode()).hexdigest()
 
 
+def safety(cfg) -> dict:
+    """The bound settings and their values."""
+    return {k: getattr(getattr(cfg, k.split(".")[0]), k.split(".")[1]) for k in BOUND}
+
+
+def _shown(v) -> str:
+    if isinstance(v, bool):
+        return "true" if v else "false"
+    if isinstance(v, float) and v.is_integer():
+        return str(int(v))
+    return "(not recorded)" if v is None else str(v)
+
+
 def versions(db, remote) -> dict:
     try:
         rclone = remote.version()
@@ -58,26 +81,53 @@ def versions(db, remote) -> dict:
 
 
 def make_record(cfg, at: float, vers: dict | None = None, **extra) -> dict:
-    return {"at": at, "config_hash": config_hash(cfg), "identity": identity(cfg), "versions": vers or {}, **extra}
+    return {"at": at, "config_hash": config_hash(cfg), "identity": identity(cfg), "safety": safety(cfg),
+            "versions": vers or {}, **extra}
 
 
-def record_allows(raw: str | None, cfg, remote=None) -> tuple[bool, str]:
+class Verdict(NamedTuple):
+    ok: bool
+    why: str = ""
+    safety: bool = False          # refused because of the bound settings: only a new go-live lifts it
+
+
+def judge(raw: str | None, cfg, remote=None) -> Verdict:
     """May `cfg` run in live mode, given the stored record and the remote the daemon actually talks to?"""
     if raw is None:
-        return False, "there is no go-live record"
+        return Verdict(False, "there is no go-live record")
     try:
         rec = json.loads(raw)
         made_for = rec["identity"]
-    except (ValueError, TypeError, KeyError):
-        return False, "the go-live record is unreadable"
-    now = identity(cfg)
-    changed = [k for k in now if made_for.get(k) != now[k]]
+        now = identity(cfg)
+        changed = [k for k in now if made_for.get(k) != now[k]]
+        suspended, bound = rec.get("suspended"), rec.get("safety")
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return Verdict(False, "the go-live record is unreadable")
     if changed:
-        return False, f"go-live was done for a different {', '.join(changed)}"
+        return Verdict(False, f"go-live was done for a different {', '.join(changed)}")
     base = getattr(remote, "base", None)
     if base is not None and base != now["drive_remote"]:
-        return False, f"the daemon talks to {base!r}, not to the configured {now['drive_remote']!r}"
-    return True, ""
+        return Verdict(False, f"the daemon talks to {base!r}, not to the configured {now['drive_remote']!r}")
+    if suspended:
+        return Verdict(False, str(suspended), True)
+    if not isinstance(bound, dict):
+        return Verdict(False, "the go-live record does not hold the safety settings (it was made by an older hotswap)", True)
+    diff = [f"{k} changed from {_shown(bound.get(k))} to {_shown(v)}" for k, v in safety(cfg).items() if bound.get(k) != v]
+    if diff:
+        return Verdict(False, f"{'; '.join(diff)} since go-live", True)
+    return Verdict(True)
+
+
+def record_allows(raw: str | None, cfg, remote=None) -> tuple[bool, str]:
+    v = judge(raw, cfg, remote)
+    return v.ok, v.why
+
+
+def suspend(db, why: str) -> None:
+    """Keep the record, but mark it unusable: putting the old value back is not enough, go-live must be run again."""
+    rec = db.get_json(RECORD_KEY)
+    if rec and not rec.get("suspended"):
+        db.set_json(RECORD_KEY, {**rec, "suspended": why})
 
 
 # ---- the config line -------------------------------------------------------------------------------------------------
