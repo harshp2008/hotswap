@@ -640,3 +640,26 @@ def test_b37_a_launcher_value_can_never_start_a_new_line():
     d = parse_desktop(text)
     assert d["Path"] == "/area/Games/odd\\nExec=evil\\\\x"
     assert d["Exec"] == '"/area/Games/odd\\nExec=evil\\\\\\\\x/bin/run.sh"'
+
+
+# ---- B38: two runs of one hook shared one private copy ------------------------------------------------------------------------------
+
+def test_b38_concurrent_runs_each_execute_the_bytes_they_hashed(hk):
+    """Promise: "the bytes that run are a private copy of the bytes that were hashed". Attack: the same hook runs
+    twice at once (a manual `hotswap hook run` on an API thread while the worker's reconciler runs it, or a new
+    version approved meanwhile). Both runs wrote the SAME private file (name = container, event, daemon pid) with
+    O_TRUNC, and bash reads its script while it runs: the first run went on executing the second run's bytes (here
+    it silently skipped its own last line), and the second run's cleanup removed the first one's file."""
+    import threading
+    env, c = hk
+    env.svc.ctx.set_config(env.svc.cfg.with_changes(hooks={"timeout_s": 20}))
+    _script(env, c, "onboard", "#!/usr/bin/env bash\nsleep 1.5\necho A-done\n")
+    out = {}
+    t = threading.Thread(target=lambda: out.setdefault("a", env.svc.ctx.hooks.run(c, "onboard", "reconcile")))
+    t.start()
+    time.sleep(0.5)
+    _script(env, c, "onboard", "#!/usr/bin/env bash\necho B\n")
+    out["b"] = env.svc.ctx.hooks.run(c, "onboard", "reconcile")
+    t.join(30)
+    assert out["b"]["output"].strip() == "B"
+    assert out["a"]["output"].strip() == "A-done", f"the first run executed other bytes: {out['a']}"

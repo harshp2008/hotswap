@@ -429,8 +429,11 @@ class HookManager:
         # run a private copy of exactly the bytes that were hashed (no swap between the check and the exec)
         rundir = os.path.join(self.paths.state_dir, "hook-run")
         os.makedirs(rundir, mode=0o700, exist_ok=True)
-        tmp = os.path.join(rundir, f"{cid}-{event}.{os.getpid()}")
-        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o700)
+        # B38: one copy per run, created exclusively (never a shared, truncated name: bash reads its script while it
+        # runs, so a second run of the same hook would otherwise rewrite the bytes the first one is executing)
+        import tempfile
+        fd, tmp = tempfile.mkstemp(prefix=f"{cid}-{event}.", dir=rundir)
+        os.fchmod(fd, 0o700)
         with os.fdopen(fd, "wb") as fh:
             fh.write(data)
         t0 = time.time()
