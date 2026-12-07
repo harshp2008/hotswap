@@ -226,6 +226,96 @@ def test_b33_offload_never_locks_in_an_entry_that_cannot_be_synced(e, make, when
     assert os.path.lexists(os.path.join(c["path"], made[0]))
 
 
+# ---- B34: the hook time limit and the hook output ---------------------------------------------------------------------------
+
+@pytest.fixture
+def hk():
+    env = Env(name="rv2h", cfg={"hooks": {"timeout_s": 2}})
+    env.start()
+    env.add_collection("Games")
+    c = env.make("Games", "g1", {"a.bin": 1000})
+    yield env, env.svc.ctx.row(c["id"])
+
+
+def _script(env, c, event, text):
+    d = env.svc.ctx.hooks.dir_for(c["id"])
+    os.makedirs(d, exist_ok=True)
+    p = os.path.join(d, f"{event}.sh")
+    with open(p, "w") as fh:
+        fh.write(text)
+    os.chmod(p, 0o700)
+    env.svc.handle("hook", {"op": "approve", "container": c["id"]})
+    return p
+
+
+def _kill_pidfile(path):
+    import signal
+    try:
+        pid = int(open(path).read().strip())
+        os.kill(pid, signal.SIGKILL)
+    except (OSError, ValueError):
+        pass
+
+
+def test_b34_time_limit_holds_when_a_child_leaves_the_process_group(hk):
+    """Invariant: a hook never runs longer than hooks.timeout_s (it runs inside offloads and on the worker thread).
+    Attack: the script starts a child in its own session (`setsid`, as anything that daemonizes does) that keeps the
+    output pipe open. The killpg at the time limit cannot reach it, and the second `communicate()` had no time limit,
+    so the worker waited for that child for ever (here 60 s): no job, offload or restore ran meanwhile."""
+    env, c = hk
+    pidfile = os.path.join(env.root, "child.pid")
+    _script(env, c, "onboard", f"#!/usr/bin/env bash\nsetsid bash -c 'echo $$ > {pidfile}; exec sleep 60' &\necho started\nsleep 30\n")
+    t = time.monotonic()
+    try:
+        res = env.svc.ctx.hooks.run(c, "onboard", "reconcile")
+    finally:
+        took = time.monotonic() - t
+        _kill_pidfile(pidfile)
+    assert took < 10, f"the hook ran {took:.1f} s with a 2 s time limit"
+    assert res["timed_out"] and res["rc"] == -9 and "started" in res["output"]
+
+
+def test_b34_a_script_that_exits_is_not_held_by_its_background_child(hk):
+    """The script itself exits 0 at once, a background child (same process group) keeps the pipe open. The run must
+    end soon after the script (not at the time limit), report the script's own exit code, and leave no child behind."""
+    env, c = hk
+    env.svc.ctx.set_config(env.svc.cfg.with_changes(hooks={"timeout_s": 20}))
+    pidfile = os.path.join(env.root, "bg.pid")
+    _script(env, c, "onboard", f"#!/usr/bin/env bash\nbash -c 'echo $$ > {pidfile}; exec sleep 60' &\necho ok\nexit 0\n")
+    t = time.monotonic()
+    try:
+        res = env.svc.ctx.hooks.run(c, "onboard", "reconcile")
+        took = time.monotonic() - t
+        time.sleep(0.3)
+        pid = int(open(pidfile).read().strip())
+        alive = os.path.exists(f"/proc/{pid}") and open(f"/proc/{pid}/stat").read().split()[2] != "Z"
+    finally:
+        _kill_pidfile(pidfile)
+    assert took < 8, f"waited {took:.1f} s for a background child"
+    assert res["rc"] == 0 and not res["timed_out"] and "ok" in res["output"], res
+    assert not alive, "the background child of the hook is still running"
+
+
+def test_b34_hook_output_is_bounded_in_memory(hk):
+    """A script that prints a lot (a debug `cat` of a big file, `yes`) must not be held in the daemon's memory: only
+    the last MAX_OUTPUT bytes are ever kept. Before the fix `communicate()` collected everything (100 MB here; `yes`
+    for the 60 s default limit is many GB, enough to get the daemon killed by the OOM killer)."""
+    import tracemalloc
+    env, c = hk
+    env.svc.ctx.set_config(env.svc.cfg.with_changes(hooks={"timeout_s": 30}))
+    _script(env, c, "onboard", "#!/usr/bin/env bash\nhead -c 100000000 /dev/zero | tr '\\0' x\necho; echo the-end\n")
+    tracemalloc.start()
+    try:
+        res = env.svc.ctx.hooks.run(c, "onboard", "reconcile")
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert res["rc"] == 0 and res["output"].rstrip().endswith("the-end"), res["output"][-100:]
+    assert peak < 20 * (1 << 20), f"the daemon held {peak >> 20} MB of hook output"
+    runs = env.svc.handle("hook", {"op": "log", "container": c["id"]})["runs"]
+    assert len(runs[0]["output"]) <= 8192
+
+
 class _window:
     """Look inside a possibly locked container from the test (as the daemon's own window does)."""
 

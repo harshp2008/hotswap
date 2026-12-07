@@ -154,6 +154,72 @@ def parse_desktop(text: str) -> dict:
     return out
 
 
+AFTER_EXIT_S = 1.0          # how long output is still read after the script itself exited (B34)
+
+
+def _exited(p: subprocess.Popen) -> bool:
+    """Has the script exited? Checked WITHOUT reaping it: while it is an unreaped zombie its pid, which is also its
+    process group id, cannot be given to another process, so the group kill below can never hit a stranger."""
+    try:
+        return os.waitid(os.P_PID, p.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None
+    except ChildProcessError:
+        return True
+
+
+def _collect(p: subprocess.Popen, limit: float) -> tuple[bytes, bool]:
+    """Read a hook's output under a hard time limit, keeping only the last MAX_OUTPUT bytes (B34).
+
+    Returns (tail of the output, timed_out). It never waits beyond `limit` (+ a moment to reap): not for a child that
+    left the process group (setsid, a daemon) and keeps the pipe open, and not for output that never ends. When the
+    script exits, its process group is killed after a short grace, so nothing it started in the background stays.
+    A child in its own session cannot be reached by the group kill; it is left running, but no longer waited for."""
+    import selectors
+    fd = p.stdout.fileno()
+    keep = bytearray()
+    end = time.monotonic() + limit
+    exited_at = None
+    timed_out = False
+    reading = True
+    sel = selectors.DefaultSelector()
+    sel.register(fd, selectors.EVENT_READ)
+    try:
+        while True:
+            now = time.monotonic()
+            if _exited(p):
+                exited_at = exited_at if exited_at is not None else now
+                if not reading or now - exited_at >= AFTER_EXIT_S:
+                    break                                   # only children may still hold the pipe: stop reading
+            if now >= end:
+                timed_out = not _exited(p)
+                break
+            wait = min(end - now, 0.2)
+            if not reading:
+                time.sleep(min(wait, 0.05))
+                continue
+            if not sel.select(timeout=wait):
+                continue
+            chunk = os.read(fd, 65536)
+            if not chunk:                                   # EOF: everything that held the pipe has closed it
+                reading = False
+                sel.unregister(fd)
+                continue
+            keep += chunk
+            if len(keep) > 2 * MAX_OUTPUT:
+                del keep[:-MAX_OUTPUT]
+    finally:
+        sel.close()
+        try:
+            os.killpg(p.pid, signal.SIGKILL)                # the time limit, or leftovers of a finished script
+        except OSError:
+            pass
+        try:
+            p.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        p.stdout.close()
+    return bytes(keep[-MAX_OUTPUT:]), timed_out
+
+
 def _first_word(cmdline: str) -> str:
     try:
         parts = shlex.split(cmdline)
@@ -368,18 +434,9 @@ class HookManager:
         try:
             p = subprocess.Popen([tmp], cwd=self.dir_for(cid), env=self._env(c, event, reason, dry), stdin=subprocess.DEVNULL,
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
-            try:
-                raw, _ = p.communicate(timeout=self.cfg.timeout_s)
-                rc = p.returncode
-            except subprocess.TimeoutExpired:
-                timed_out = True
-                try:
-                    os.killpg(p.pid, signal.SIGKILL)
-                except OSError:
-                    pass
-                raw, _ = p.communicate()
-                rc = -9
-            out = (raw or b"").decode("utf-8", "replace")
+            raw, timed_out = _collect(p, self.cfg.timeout_s)
+            rc = -9 if timed_out else p.returncode
+            out = raw.decode("utf-8", "replace")
         except OSError as e:
             out = f"could not start the script: {e}"
             rc = 126
