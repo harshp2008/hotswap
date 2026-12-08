@@ -199,7 +199,7 @@ A file's record also stores size, `mtime_ns`, inode, the local MD5 from the last
 | File absent, state SYNCED | No row | You deleted it: state USER\_DELETED |
 | Container root absent | No row | You deleted or moved the whole container: hold, ask |
 
-**Your own deletions.** A SYNCED file that vanishes with no journal row becomes USER\_DELETED. After `delete_grace_hours` (24 by default) the daemon moves its Drive copy to the Drive trash, which keeps it recoverable. If more than `max_user_delete_pct` (20 by default) of a container, or more than 500 files, vanish within one scan interval, or the whole container root disappears, nothing is propagated. The container goes to ATTENTION and you are asked whether to restore the files from Drive or confirm the deletion. This protects against an accidental `rm -r` the same way rclone's `--max-delete` does.
+**Your own deletions.** A SYNCED file that vanishes with no journal row becomes USER\_DELETED. After `delete_grace_hours` (24 by default) the daemon moves its Drive copy to the Drive trash, which keeps it recoverable. If more than `max_user_delete_pct` (20 by default) of a container, or more than 500 files, vanish within one scan interval, or the whole container root disappears, nothing is propagated. The container goes to ATTENTION and you are asked whether to restore the files from Drive or confirm the deletion. This protects against an accidental `rm -r` the same way rclone's `--max-delete` does. The grace is time that really passed, not the difference of two dates, and it waits while the daemon pauses for the clock (D63, D64; see "Clock jumping forward").
 
 **Drive-side surprises**
 
@@ -241,10 +241,12 @@ If the system clock moves backwards, the cleaner does nothing until it has run o
 **Clock jumping forward** (D51 to D53, D58 to D62). Idle time is measured with the wall clock, so a clock set far ahead would make everything look unused. At each tick, command and job the daemon compares how far the wall clock moved with how far `CLOCK_BOOTTIME` moved, which counts suspend and cannot be set. A long suspend moves both clocks and is real time. More than `clock_jump_hours` (24) of difference is a clock step:
 
 - **Ahead, on the same boot** (it can be told): the difference goes into the `clock_ledger` table (when it was seen, old time, new time, amount, reason) and is taken off the idle time and the quiet window of everything last used before it. So a date 40 days ahead does not make anything 40 days idler, however long it stays wrong. The automatic offloads also pause until the next tick, with an urgent notice.
-- **Set back**: entered in the ledger with a minus sign, which cancels what it undoes, so a corrected fault is not subtracted a second time. A step back smaller than `clock_jump_hours` is left out. What was used while the date was ahead looks just used until the date catches up.
+- **Set back**: entered in the ledger with a minus sign, which cancels what it undoes, so a corrected fault is not subtracted a second time. A step back smaller than `clock_jump_hours` is left out; because of that, a time that was on the clock more than once is read as the later of the two within `clock_jump_hours` as well (D66). What was used while the date was ahead looks just used until the date catches up.
 - **Cannot be told** (after a reboot, or without `CLOCK_BOOTTIME`): nothing is subtracted and nothing is guessed. Automatic offloads (cleaner, quota offloads, `make-room`, a restore that would need room made, the continuation of a crashed offload) stay paused until `hotswap resolve --action clock-ok`, or until the daemon has run for 24 hours with the clock behaving. Time asleep or switched off hardly counts towards the 24 hours. An urgent notice and `hotswap status` say so. Manual offload keeps working.
 
-**What it does not catch:** a wrong date that arrives across a reboot and is then confirmed, by you or by the 24 hours; steps ahead of `clock_jump_hours` or less, which add up; a wrong date set by the hardware clock while the laptop sleeps, which looks like time asleep.
+**The history purge and the delete grace** (D63, D64) measure ages with the same ledger: a history version's age for `keep_days`, how long ago you deleted a file, how long ago you asked to delete a container's Drive copy. Both also wait in every clock pause, the one-tick pause included, and say so once per pause (`clock_removals`). A purge that met a pause runs as soon as it ends. The ledger only ever makes things younger, so a stamp written while the date was ahead, then corrected, waits until the date has caught up with it.
+
+**What it does not catch:** a wrong date that arrives across a reboot and is then confirmed, by you or by the 24 hours; steps ahead of `clock_jump_hours` or less, which add up (with the default 24 hours of both, such a step can also end the delete grace at once); a wrong date set by the hardware clock while the laptop sleeps, which looks like time asleep.
 
 **When the cleaner runs**
 
@@ -354,7 +356,7 @@ An upload that is interrupted starts that file again; the file stays DIRTY until
 | Suspend or resume | A delay inhibitor holds suspend while a batch finishes. On resume the daemon rechecks the network and the mount before doing anything |
 | Laptop on battery under 20 percent | Optional setting `pause_below_battery_pct`: uploads pause, restores for a launch still run |
 | Clock jumps backwards | Cleaner pauses until a normal clock reading is seen |
-| Clock jumps forward by more than `clock_jump_hours` | The jump is taken off idle times and automatic offloads pause until the next tick; if it cannot be told from real time, they pause until `hotswap resolve --action clock-ok` or 24 running hours (see above) |
+| Clock jumps forward by more than `clock_jump_hours` | The jump is taken off idle times, history ages and delete graces; automatic offloads, the history purge and the grace pause until the next tick; if it cannot be told from real time, they pause until `hotswap resolve --action clock-ok` or 24 running hours (see above) |
 
 **Invariants** (a test must break each one on purpose to show the system holds)
 
@@ -606,7 +608,7 @@ The optional **catalog git repo** sits beside these: the manifests, the state ex
 
 - Applies to every Drive-side overwrite (a changed file re-uploaded) and every removal (an eviction never removes the Drive copy; a user delete after the 24 hour grace does).
 - This replaces the Drive trash as the first safety net for deletions. The daemon controls it, shows it in the app, and can restore from it with `hotswap history restore <path> --at <time>`. The Drive trash is still used as a second net for anything the history purge finally removes.
-- Retention: `keep_days` (default 30) and `max_gb` (default 200). When either is passed, the oldest versions are purged, never the newest version of a path. Purge is a toggle (`auto_purge`, default on for this layer, since without it history would grow forever). With it off, nothing is purged and the app warns as usage climbs.
+- Retention: `keep_days` (default 30) and `max_gb` (default 200). When either is passed, the oldest versions are purged, never the newest version of a path (the newest by the time in its folder name and the newest by its counter are both kept, D65). Ages are time that passed, and nothing is purged in a clock pause. Purge is a toggle (`auto_purge`, default on for this layer, since without it history would grow forever). With it off, nothing is purged and the app warns as usage climbs.
 - Restoring a version puts it back on Drive. If the container is local, the app asks before replacing the local file. If the container is offloaded, the restored version is simply what the next restore downloads.
 
 **Layer 3: snapshots (off by default)**
@@ -647,7 +649,7 @@ The optional **catalog git repo** sits beside these: the manifests, the state ex
 | Two snapshots overlap | A lock prevents it; the second is skipped. |
 | History purge during a restore from that history | The purge skips paths under an open restore. |
 | Dry-run mode | Snapshots are read-only on the area, so they are allowed. History moves are not made in dry-run, only planned in the log. |
-| Clock jumps | Snapshot and history names use a monotonic counter as well as the time, so ordering is not lost. |
+| Clock jumps | Snapshot and history names carry a monotonic counter after the time. Names still sort by the time first, so the history purge looks at the counter too (D65). |
 | A snapshot restore target is on a full disk | Refused before starting, with the numbers. |
 | Per-change mode produces hundreds of snapshots | The retention thinning (when auto-delete is on) keeps all recent ones, then daily, then weekly. With auto-delete off the app warns about the count. |
 

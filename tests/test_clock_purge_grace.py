@@ -322,6 +322,86 @@ def test_the_newest_version_stays_when_a_fault_stamped_an_older_one_later():
     assert last in left, "the newest version of the path was purged"
 
 
+def test_a_version_stamped_in_the_second_of_a_jump_is_not_read_as_older():
+    """B77, first case: a version's name keeps whole seconds only, so a move in the very second a jump was recorded read
+    as made before it, and was placed in an earlier stretch of the clock that had shown the same dates."""
+    e, c, _old = world(cfg={"history": {"keep_days": 5.0}})
+    jump(e, 8)
+    tick(e, 10 * DAY)                                         # the wrong date runs for a while
+    jump(e, -8)
+    write(e, c, "a", b"x" * 900)
+    tick(e, 100.5 - e.clock.now() % 1)                        # half way into a second
+    e.clock.step(days=2)
+    e.svc.ctx.clock_guard.observe(tick=True)
+    before = history(e)
+    e.svc.db.exec("UPDATE containers SET last_change_seen = NULL")
+    e.svc.handle("sync", {"container": c["id"], "force": True})
+    e.svc.run_jobs()
+    (version,) = [k for k in history(e) - before if k.endswith("/a")]
+    write(e, c, "a", b"y" * 900)
+    e.sync(c["id"])                                           # a newer one: the first may be purged once old enough
+    jump(e, 8)
+    tick(e)
+    assert version in history(e), "a version made minutes ago was purged as older than 5 days"
+
+
+def _dates_shown_twice(e):
+    """A wrong date ran for ten days and was corrected: the dates around now have been on the clock before."""
+    jump(e, 8)
+    tick(e, 10 * DAY)
+    jump(e, -8)
+    tick(e)
+
+
+def test_a_small_step_back_does_not_move_an_older_version_into_an_earlier_stretch():
+    """B77, second case: a step back under clock_jump_hours is not entered, so after a later jump the ledger believed
+    the clock had never shown the stamp, and matched it to the earlier time the same dates were on the clock."""
+    e, c, _old = world(cfg={"history": {"keep_days": 5.0}})
+    _dates_shown_twice(e)
+    before = history(e)
+    write(e, c, "a", b"x" * 900)
+    e.sync(c["id"])
+    (version,) = [k for k in history(e) - before if k.endswith("/a")]
+    write(e, c, "a", b"y" * 900)
+    e.sync(c["id"])
+    jump(e, -2 / 24)
+    tick(e)
+    jump(e, 8)
+    tick(e)
+    assert version in history(e), "a version made minutes ago was purged as older than 5 days"
+
+
+def test_a_step_back_too_small_to_be_noticed_is_covered_too():
+    """B77, third case: twenty minutes back after twenty-two quiet ones. The wall clock still reads later than at the
+    last look, so nothing is detected at all."""
+    e, c, _old = world(cfg={"history": {"keep_days": 5.0}})
+    _dates_shown_twice(e)
+    before = history(e)
+    write(e, c, "a", b"x" * 900)
+    e.sync(c["id"])
+    (version,) = [k for k in history(e) - before if k.endswith("/a")]
+    write(e, c, "a", b"y" * 900)
+    e.sync(c["id"])                                           # two syncs, 22 minutes, and no tick
+    e.clock.step(seconds=-1200)
+    assert e.svc.ctx.clock_guard.jump() is None
+    tick(e)
+    jump(e, 8)
+    tick(e)
+    assert version in history(e)
+
+
+def test_a_small_step_back_does_not_make_a_used_container_look_idle():
+    e, c, _old = world()
+    _dates_shown_twice(e)
+    e.svc.handle("touch", {"container": c["id"]})
+    tick(e)
+    jump(e, -2 / 24)
+    tick(e)
+    jump(e, 8)
+    tick(e)
+    assert e.svc.ctx.idle_days(e.svc.ctx.row(c["id"])) < 1
+
+
 # ---- dry-run, observe and the go-live record -----------------------------------------------------------------------------
 @pytest.mark.expects_dry_run
 @pytest.mark.parametrize("how", ["dry-run", "observe", "revoked", "keep_days changed"])

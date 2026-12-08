@@ -527,13 +527,19 @@ hotswap go-live --revoke
 
 If the daemon is not running, open `~/.config/hotswap/config.toml` and set `mode = "dry-run"`.
 
+**If the daemon was killed in the middle of an offload and now runs in dry-run**, and `restore` says `manifest_missing`
+or `go-live` says `unfinished Drive operation(s)` (B70): no data is lost, but `go-live` refuses until this is repaired.
+In the Drive web page, in that container's folder under `HotSwap/`, move the file `.hotswap-manifest.json.hotswap-tmp`
+(only that one) to the trash. Within a few seconds the running daemon writes the manifest again; then continue.
+
 There are two clock notices. Check the laptop's date for either.
 
 **"the system clock jumped forward ... without that time having passed"**: the extra days are not counted as idle time,
-so nothing needs doing. If the date is wrong, correct it.
+as the age of Drive history or towards the delete grace, so nothing needs doing. If the date is wrong, correct it.
 
-**"the daemon cannot tell whether the date is right"** (after a reboot): automatic offloads stay paused. If the date is
-wrong, correct it first. Then, and only when the date is right, run:
+**"the daemon cannot tell whether the date is right"** (after a reboot): automatic offloads stay paused, and so do the
+Drive history purge and the delete grace (a second, quieter notice says so). If the date is wrong, correct it first.
+Then, and only when the date is right, run:
 
 ```bash
 hotswap resolve --action clock-ok

@@ -134,6 +134,10 @@ class ClockGuard:
             lo.append(r["after_lo"])
         hi = [r["before_hi"] for r in rows] + [float("inf")]
         could = [g for g, a, b in zip(gained, lo, hi) if a <= at <= b] or [g for g, a in zip(gained, lo) if a <= at]
+        # B77: the ends of a stretch are not exact. A step under the limit is not entered, so the clock can have shown
+        # dates that far outside them (and a history name keeps whole seconds only). Those stretches may be it too.
+        loose = self.ctx.cfg.activity.clock_jump_hours * 3600
+        could += [g for g, a, b in zip(gained, lo, hi) if a - loose <= at <= b + loose]
         return max(0.0, gained[-1] - min(could, default=0.0))
 
     def age(self, at: float) -> float:

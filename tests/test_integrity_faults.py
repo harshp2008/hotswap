@@ -71,6 +71,24 @@ def test_b70_going_live_again_repairs_it_with_nothing_lost():
     assert e.restore(c["id"])["state"] == "done" and tree(e, c) == want
 
 
+def test_b70_go_live_refuses_the_state_and_removing_the_leftover_repairs_it():
+    """The test above puts the go-live record there itself. The real command refuses while the manifest write is
+    unfinished, so the runbook's repair is by hand: remove the scratch object, and dry-run may then ADD the manifest."""
+    e, c, _ = _killed_manifest_replace_then_dry_run()
+
+    def journal():
+        return next(x for x in e.svc.handle("go-live", {"check": True})["checks"] if x["name"] == "journal")
+
+    assert not journal()["ok"] and "unfinished Drive operation" in journal()["detail"]
+    (leftover,) = [k for k in e.fd.all_objects() if k.endswith(".hotswap-manifest.json.hotswap-tmp")]
+    e.fd.delete_raw(leftover)                                   # "Move to trash" in the Drive web page
+    e.clock.advance(seconds=61)
+    e.svc.tick()
+    e.svc.run_jobs()
+    assert e.svc.ctx.dry_run and journal()["ok"]
+    assert e.svc.handle("verify", {"container": c["id"]})["result"]["ok"]
+
+
 # ---- restore: a stale or partial listing ------------------------------------------------------------------------------
 def test_b55_a_file_missing_from_one_stale_listing_is_restored_by_the_next_restore():
     """Before: a listing that missed a.bin once marked it LOST, and no later restore looked at it again although Drive
