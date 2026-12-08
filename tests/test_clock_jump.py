@@ -99,7 +99,7 @@ def test_an_automatic_job_that_runs_before_any_tick_saw_the_jump_does_nothing():
 def test_a_restore_that_would_need_an_automatic_offload_is_refused_while_paused():
     e = new_env()
     a = e.make("Games", "a", {"x": 8_000_000})
-    b = e.make("Games", "b", {"y": 8_000_000}, idle=2)
+    b = e.make("Games", "b", {"y": 8_000_000}, idle=40)         # truly idle: only the pause can keep it
     e.offload(a["id"])
     e.svc.tick()
     e.space.extra = e.capacity - 10_000_000                       # no room for a without offloading b
@@ -180,14 +180,14 @@ def test_a_jump_made_while_the_daemon_was_stopped_is_seen_on_the_same_boot():
     assert e.svc.clock_hold and local(e, c) and notices(e, "clock_forward")
 
 
-def test_across_a_reboot_boottime_says_nothing_so_the_simple_rule_applies_with_a_notice():
+def test_across_a_reboot_boottime_says_nothing_so_the_pause_stays_with_an_urgent_notice():
     e, _ = used_recently()
     e.clock.reboot(off_seconds=72 * HOUR)
     e.svc.tick()
     n = notices(e, "clock_forward")
-    assert e.svc.clock_hold and n and n[0]["severity"] == "info" and "reboot" in n[0]["message"], n
+    assert e.svc.clock_hold and n and n[0]["severity"] == "urgent" and "reboot" in n[0]["message"], n
     tick(e)
-    assert not e.svc.clock_hold
+    assert e.svc.clock_hold                                   # D60: until `clock-ok` or 24 hours of sane ticks
 
 
 def test_a_short_power_off_is_not_noticed():
@@ -202,14 +202,14 @@ class NoBootTime(FakeClock):
         return None
 
 
-def test_without_clock_boottime_the_simple_rule_applies():
+def test_without_clock_boottime_every_forward_jump_is_unconfirmed():
     e = new_env()
     e.clock.__class__ = NoBootTime
     c = e.make("Games", "g1", FILES, idle=2)
     e.svc.tick()
     e.clock.advance(seconds=60 * HOUR)
     e.svc.tick()
-    assert e.svc.clock_hold and notices(e, "clock_forward")[0]["severity"] == "info" and local(e, c)
+    assert e.svc.clock_hold and notices(e, "clock_forward")[0]["severity"] == "urgent" and local(e, c)
 
 
 def test_the_real_clock_has_boottime_and_a_boot_id():

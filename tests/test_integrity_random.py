@@ -4,7 +4,8 @@ Built on tests/test_random_ops.py (its model, its crash children killed with kil
 Added here: bit rot that keeps size, time and inode; a program holding a file open while an offload is asked for;
 the clock jumping back; a stale Drive listing during a restore; `hotswap verify`; a second daemon with another
 database (Q2: nothing local is deleted while its heartbeat is fresh); the clock jumping forward (Q4: no automatic
-offload in the pause); the manifest deleted by hand and rewritten (Q5).
+offload in the pause); the manifest deleted by hand and rewritten (Q5); a forward clock fault that stays, its
+correction, and a jump across a reboot that cannot be classified (clock offset, D58 to D62); `touch`.
 
   I1  Drive saw no overwrite or removal without a history move.
   I2  every file of the model is recoverable: present with the model's bytes (or, for a rotten file, with the rotten
@@ -18,6 +19,8 @@ offload in the pause); the manifest deleted by hand and rewritten (Q5).
       ATTENTION. No Drive object anywhere (history included) holds rotten bytes.
   I7  an open LOCAL container has its own mode back and no leftover lock attribute; a container with a program
       holding a file open is never locked or deleted from.
+  I8  no automatic offload picks a container whose TRUE idle time is under idle_days. The harness knows how far it has
+      set the wall clock from the time that really passed, so it knows when every stamp was really written.
   End: rotten files are found (verify reports them), repaired by an offload + restore, and every container's tree
       equals the model exactly.
 
@@ -40,6 +43,9 @@ from hotswap.lock import SAVED_MODE_XATTR, is_locked, window
 from hotswap.service import Service
 from tests.test_random_ops import Run, md5
 
+DAY = 86400
+SIGNALS = ("registered_at", "last_launch", "last_active", "last_edit", "last_git", "last_touch", "last_restore_end")
+SLACK_DAYS = 0.05
 N_SEEDS = int(os.environ.get("HOTSWAP_IRANDOM_SEEDS", "4"))
 STEPS = int(os.environ.get("HOTSWAP_IRANDOM_STEPS", "60"))
 SEED_BASE = int(os.environ.get("HOTSWAP_IRANDOM_SEED_BASE", "500000"))
@@ -55,12 +61,172 @@ class _Null:
 
 class IRun(Run):
     OPS = Run.OPS + [("op_rot", 2), ("op_inuse", 2), ("op_clock_back", 1), ("op_stale_restore", 1),
-                     ("op_verify", 1), ("op_second_daemon", 1), ("op_clock_forward", 1), ("op_lose_manifest", 1)]
+                     ("op_verify", 1), ("op_second_daemon", 1), ("op_clock_forward", 1), ("op_lose_manifest", 1),
+                     ("op_use", 2), ("op_clock_fault", 1), ("op_clock_correct", 1), ("op_clock_unclassified", 1)]
 
     def __init__(self, seed: int):
         super().__init__(seed)
         self.rotten: dict[str, dict[str, bytes]] = {p: {} for p in self.model}
         self.modes = {p: stat.S_IMODE(os.lstat(p).st_mode) for p in self.model}
+        self.eras = [(float("-inf"), 0.0)]     # (true time it began, wall minus true)
+        self.seen: dict = {}                   # (container, signal) -> (stamp, true time it was written)
+        self.early: list = []                  # I8 violations
+        self.faults: list = []                 # forward faults not yet corrected
+        self.n_mtime = 0
+        self._note()
+        self._watch()
+
+    # ---- the true time (I8) -------------------------------------------------------------------------------------
+    def _true_now(self) -> float:
+        return self.e.clock.now() - self.eras[-1][1]
+
+    def _truth(self, stamp: float) -> float:
+        """When a stamp was really written: the newest stretch of the clock that could have produced it."""
+        for i in range(len(self.eras) - 1, -1, -1):
+            start, delta = self.eras[i]
+            end = self.eras[i + 1][0] if i + 1 < len(self.eras) else self._true_now()
+            if start - 1 <= stamp - delta <= end + 1:
+                return stamp - delta
+        return min(self._true_now(), stamp - self.eras[-1][1])
+
+    def _note(self):
+        for r in self.e.svc.db.q("SELECT * FROM containers"):
+            for col in SIGNALS:
+                v = r[col]
+                if v is not None and self.seen.get((r["id"], col), (None,))[0] != v:
+                    self.seen[(r["id"], col)] = (v, self._truth(v))
+
+    def _true_idle(self, cid: str) -> float:
+        self._note()
+        r = self.e.svc.db.one("SELECT * FROM containers WHERE id=?", (cid,))
+        used = [self.seen[(cid, col)][1] for col in SIGNALS if r[col] is not None]
+        return (self._true_now() - max(used)) / DAY
+
+    def _watch(self):
+        engine = self.e.svc.offload_engine
+        real = engine.offload
+
+        def offload(cid, files=None, **kw):
+            if kw.get("who") == "auto" and kw.get("rules") != "crash_recovery":   # the cleaner's own pick
+                idle = self._true_idle(cid)
+                if idle < self.e.cfg.eviction.idle_days - SLACK_DAYS:
+                    self.early.append((self.e.svc.ctx.row(cid)["name"], round(idle, 2), kw.get("rules")))
+            return real(cid, files, **kw)
+
+        engine.offload = offload
+
+    def recover(self):
+        super().recover()
+        self._watch()
+
+    def settle(self):
+        """Past the quiet window. Not by moving `last_change_seen` back as the base does: that can put it into a stretch
+        the wall clock skipped over, a value the daemon never writes (and reads as "just changed")."""
+        self.e.svc.db.exec("UPDATE containers SET last_change_seen = NULL")
+        self.e.clock.advance(minutes=11)
+
+    def _wall_step(self, seconds: float):
+        """The wall clock alone is set (a fault, or its correction): no time passes."""
+        self._note()
+        at, delta = self._true_now(), self.eras[-1][1] + seconds
+        self.e.clock.step(seconds=seconds)
+        self.eras.append((at, delta))
+
+    def _pass_tick(self, *, low: bool = False):
+        """A minute passes and the daemon ticks; `low`: the area is full, so the cleaner takes what it may."""
+        extra = self.e.space.extra
+        if low:
+            self.e.space.extra = self.e.capacity
+        try:
+            self.e.clock.advance(seconds=61)
+            self.e.svc.tick(force_scan=True)
+            self.e.svc.run_jobs()
+        finally:
+            self.e.space.extra = extra
+
+    # ---- files carry the wall clock's time, as on a real system ------------------------------------------------
+    def _stamp_file(self, msg: str):
+        if ": nothing" not in msg:
+            name, rel = msg.split(" ", 1)[1].split("/", 1)
+            self.n_mtime += 1
+            ns = int(self.e.clock.now() * 1e9) + self.n_mtime
+            os.utime(os.path.join(self.e.area, "Games", name, rel), ns=(ns, ns))
+        return msg
+
+    def op_edit(self):
+        return self._stamp_file(super().op_edit())
+
+    def op_add(self):
+        return self._stamp_file(super().op_add())
+
+    def op_use(self):
+        p = self.some_container()
+        res = self.call("touch", {"container": self.row(p)["id"]})
+        return f"touch {os.path.basename(p)} -> {res.get('refused', 'ok')}"
+
+    # ---- the clock offset ----------------------------------------------------------------------------------------
+    def op_clock_fault(self):
+        """The date is wrong from here on."""
+        self._pass_tick()
+        jump = self.rnd.choice([2, 8, 40]) * DAY
+        self._wall_step(jump)
+        self._pass_tick(low=True)
+        assert self.e.svc.clock_hold, "a forward fault did not pause"
+        self.faults.append(jump)
+        self._pass_tick(low=True)
+        return f"clock-fault +{jump // DAY} d, left wrong"
+
+    def op_clock_correct(self):
+        if not self.faults:
+            return "clock-correct: nothing"
+        jump = self.faults.pop(self.rnd.randrange(len(self.faults)))
+        self._pass_tick()
+        self._wall_step(-jump)
+        self.clock_back_s = getattr(self, "clock_back_s", 0) + jump
+        self._pass_tick(low=True)
+        self._pass_tick(low=True)
+        return f"clock-correct -{jump // DAY} d"
+
+    def op_clock_unclassified(self):
+        """Off for days and booted again (that time is real), sometimes with a wrong date on top."""
+        self._pass_tick()
+        self._note()
+        self.e.svc.close()
+        off = self.rnd.choice([2, 8, 40]) * DAY
+        self.e.clock.reboot(off_seconds=off)
+        wrong = self.rnd.choice([0, 0, 40 * DAY])
+        if wrong:
+            self.eras.append((self._true_now(), self.eras[-1][1] + wrong))
+            self.e.clock.step(seconds=wrong)
+        self.recover()
+        guard = self.e.svc.ctx.clock_guard
+        evicted = self._evicted()
+        self._pass_tick(low=True)
+        assert guard.pending() and self.e.svc.clock_hold, "an unclassifiable jump did not pause"
+        res = self.call("make-room", {"bytes": 10 ** 9, "absolute": False, "wait": 60})
+        self.e.svc.run_jobs()
+        assert res.get("refused") == "clock_hold", f"make-room with the clock unconfirmed: {res}"
+        assert not self._evicted() - evicted, "an automatic offload ran with the clock unconfirmed"
+        if wrong:                                            # the user puts the date right before confirming it
+            self._wall_step(-wrong)
+            self.clock_back_s = getattr(self, "clock_back_s", 0) + wrong
+            self._pass_tick(low=True)
+            assert guard.pending(), "correcting the date alone confirmed it"
+        how = self.rnd.choice(["clock-ok", "a day", "left"])
+        if how == "clock-ok":
+            res = self.call("resolve", {"action": "clock-ok"})
+            assert res.get("confirmed"), res
+        elif how == "a day":
+            for _ in range(150):
+                self.e.clock.advance(seconds=600)
+                self.e.svc.tick()
+                self.e.svc.run_jobs()
+                if not guard.pending():
+                    break
+            assert not guard.pending(), "a day of sane ticks did not confirm the clock"
+        if how != "left":
+            self._pass_tick(low=True)
+        return f"reboot after {off // DAY} d{f', date +{wrong // DAY} d wrong' if wrong else ''}, {how}"
 
     # ---- the new operations ------------------------------------------------------------------------------------
     def _synced_unchanged(self, p):
@@ -132,7 +298,7 @@ class IRun(Run):
     def op_clock_back(self):
         back = self.rnd.choice([300, 7200, 86400])
         self.clock_back_s = getattr(self, "clock_back_s", 0) + back
-        self.e.clock.advance(seconds=-back)
+        self._wall_step(-back)
         try:
             self.e.svc.tick(force_scan=True)
         except Exception as x:                        # noqa: BLE001 - the clock check may refuse; the state is checked
@@ -252,7 +418,7 @@ class IRun(Run):
         extra = self.e.space.extra
         self.e.space.extra = self.e.capacity                # the cleaner would want everything it can get
         try:
-            self.e.clock.step(seconds=jump)
+            self._wall_step(jump)
             rep = self.e.svc.tick(force_scan=True)
             self.e.svc.run_jobs()
             assert self.e.svc.clock_hold, "Q4 a forward jump did not pause"
@@ -266,14 +432,17 @@ class IRun(Run):
             self.e.space.extra = extra
         back = self.rnd.random() < 0.5
         if back:                                            # the user corrects the clock
-            self.e.clock.step(seconds=-jump)
+            self._wall_step(-jump)
             self.clock_back_s = getattr(self, "clock_back_s", 0) + jump
             self.e.svc.tick(force_scan=True)
             self.e.svc.run_jobs()
+        if not back:
+            self.faults.append(jump)
         self.e.clock.advance(seconds=61)
         self.e.svc.tick(force_scan=True)
         self.e.svc.run_jobs()
-        assert not self.e.svc.clock_hold, "Q4 the pause did not end at a sane tick"
+        guard = self.e.svc.ctx.clock_guard
+        assert not guard.hold or guard.pending(), "Q4 the pause did not end at a sane tick"
         return f"clock-forward {jump // 86400} d{' and back' if back else ''}"
 
     # ---- Q5: the manifest is deleted on Drive by hand ------------------------------------------------------------
@@ -380,6 +549,8 @@ class IRun(Run):
                 self.model[p][rel] = v
         self.check_records()
         self.check_modes()
+        self._note()
+        assert not self.early, f"I8 automatic offload of a container used recently: {self.early}"
 
     def check_records(self):
         e = self.e
@@ -432,6 +603,8 @@ class IRun(Run):
     # ---- the end: rot is found and repaired, then the base end check -------------------------------------------
     def finish(self):
         self.e.fd._fail.clear()
+        if self.e.svc.ctx.clock_guard.pending():          # the date is right by now: the user says so
+            self.call("resolve", {"action": "clock-ok"})
         # past every clock jump back (a change "in the future" is active) and then past the idle threshold
         self.e.clock.advance(seconds=getattr(self, "clock_back_s", 0) + 2 * 86400)
         self._forget_healed()

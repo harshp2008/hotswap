@@ -230,10 +230,25 @@ def test_a_process_that_exits_during_the_offload_leaves_a_consistent_container(t
     e = world()
     c = e.make("Games", "g1", FILES)
     ready = str(tmp_path / "ready")
-    p = spawn(f"import time; f=open({os.path.join(c['path'], 'a.bin')!r},'rb'); open({ready!r},'w'); time.sleep(0.5)",
+    p = spawn(f"import time; f=open({os.path.join(c['path'], 'a.bin')!r},'rb'); open({ready!r},'w'); time.sleep(60)",
               cwd=str(tmp_path), ready=ready)
-    res = offload_result(e, c, force=True)
-    p.wait(10)
+    real = e.svc.ctx.handles_fn
+
+    def seen_then_gone(path):
+        # the process exits right after the check saw it: in the middle of the offload however slow the machine is
+        # (a helper that slept 0.5 s was gone before the check ran on a loaded one)
+        found = real(path)
+        if found:
+            stop(p)
+        return found
+
+    e.svc.ctx.handles_fn = seen_then_gone
+    try:
+        res = offload_result(e, c, force=True)
+    finally:
+        e.svc.ctx.handles_fn = real
+    assert p.poll() is not None, "the check never saw the process"
+    stop(p)
     assert res.get("state") in ("refused", "failed"), res        # it was in use when asked: refused, nothing changed
     untouched(e, c, FILES)
     assert e.offload(c["id"], force=True)["state"] == "done"
@@ -366,7 +381,8 @@ def test_recent_change_window_defaults_to_six_hours_and_cannot_go_below_ten_minu
 def test_the_guarding_settings_are_bound_to_go_live():
     from hotswap import golive
     s = golive.safety(_cfg())
-    for k in ("eviction.idle_days", "activity.recent_change_minutes", "activity.in_use_check"):
+    for k in ("eviction.idle_days", "activity.recent_change_minutes", "activity.in_use_check",
+              "activity.clock_jump_hours"):
         assert k in s, s
 
 

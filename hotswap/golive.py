@@ -34,7 +34,9 @@ DRY_RUN_KEY = "last_dry_run"
 BOUND = ("area.require_mountpoint", "history.enabled", "history.keep_days", "sync.delete_grace_hours",
          "sync.max_user_delete_pct", "sync.max_user_delete_files",
          # integrity campaign, Stage 4: what decides that a container is not in use
-         "eviction.idle_days", "activity.recent_change_minutes", "activity.in_use_check")
+         "eviction.idle_days", "activity.recent_change_minutes", "activity.in_use_check",
+         # D62: which clock jumps are subtracted from idle time, or hold automatic offloads
+         "activity.clock_jump_hours")
 UNIT_FILE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "packaging", "systemd",
                          "hotswapd.service")
 
@@ -288,7 +290,9 @@ def preflight(svc, *, drive_up: bool, unit_file: str) -> list[Check]:
     if busy:
         problems.append(f"{len(busy)} job(s) queued or running: wait for them or `hotswap cancel`")
     if svc.clock_hold:
-        problems.append("the system clock jumped (cleaner paused)")
+        problems.append("the system clock jumped (cleaner paused)"
+                        + (": check the date, then `hotswap resolve --action clock-ok`"
+                           if svc.ctx.clock_guard.pending() else ""))
     add("journal", problems, "nothing unfinished")
 
     rows = db.q("SELECT name,attention FROM containers WHERE attention IS NOT NULL ORDER BY name")

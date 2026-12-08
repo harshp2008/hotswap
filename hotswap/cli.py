@@ -73,8 +73,9 @@ def _parser() -> argparse.ArgumentParser:
         flag("--at"), flag("--version"), flag("--replace-local", action="store_true"))
     add("rebuild", "rebuild the database from markers and Drive manifests", flag("--dry", action="store_true"))
     add("touch", "mark a container as used now", pos("container"))
-    add("resolve", "resolve an Attention state", pos("container"),
-        flag("--action", required=True, help="restore, confirm_delete, reupload, clear or rewrite_manifest"))
+    add("resolve", "resolve an Attention state, or confirm the clock", pos("container", nargs="?"),
+        flag("--action", required=True, help="restore, confirm_delete, reupload, clear or rewrite_manifest for a "
+             "container; clock-ok (no container) says the date is right after a clock jump"))
     add("make-room", "free at least N GB now", flag("--gb", type=float, required=True))
     add("sync", "sync now", pos("container", nargs="?"))
     add("scan", "rescan the area")

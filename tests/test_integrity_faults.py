@@ -39,6 +39,38 @@ def dpath(e, c, rel):
     return f"{e.area_id}/{e.svc.ctx.row(c['id'])['drive_path']}/{rel}"
 
 
+# ---- B70 (open): a manifest replace killed, then the daemon is in dry-run ----------------------------------------------
+def _killed_manifest_replace_then_dry_run():
+    e = new_env()
+    c = e.make("Games", "g1", {"a.bin": 3000, "b.bin": 3000, "c.bin": 3000})
+    want = tree(e, c)
+    e.svc.offload_engine.offload(c["id"], ["a.bin"], who="user", reason="t", rules="t")
+    g = e.svc.ctx.row(c["id"])["generation"]
+    e.svc.db.update("containers", "id", c["id"], generation=g + 1)
+    _crash_child(e, "offload", c["id"], "manifest.after_history_move#1")
+    e.restart(e.cfg.with_changes(mode={"mode": "dry-run"}))     # what `go-live --revoke` and a kill -9 leave
+    e.start()
+    return e, c, want
+
+
+@pytest.mark.xfail(strict=True, reason="B70 open: dry-run refuses the manifest rewrite while its scratch object is on Drive")
+def test_b70_the_manifest_is_whole_again_in_dry_run():
+    """Found by the Stage 0 suite of clock-offset (the revoke and daemon-kill test, under load): `verify` reported the
+    manifest MISSING and its scratch object EXTRA. B64's recovery writes the manifest again, but a leftover scratch
+    object makes that write an overwrite, which the dry-run guard refuses."""
+    e, c, _ = _killed_manifest_replace_then_dry_run()
+    v = e.svc.handle("verify", {"container": c["id"]})["result"]
+    assert v["ok"], v["counts"]
+
+
+def test_b70_going_live_again_repairs_it_with_nothing_lost():
+    e, c, want = _killed_manifest_replace_then_dry_run()
+    e.restart(e.cfg)
+    e.start()
+    assert e.svc.handle("verify", {"container": c["id"]})["result"]["ok"]
+    assert e.restore(c["id"])["state"] == "done" and tree(e, c) == want
+
+
 # ---- restore: a stale or partial listing ------------------------------------------------------------------------------
 def test_b55_a_file_missing_from_one_stale_listing_is_restored_by_the_next_restore():
     """Before: a listing that missed a.bin once marked it LOST, and no later restore looked at it again although Drive

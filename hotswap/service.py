@@ -89,8 +89,6 @@ class Service:
         self._cv = threading.Condition(self._jl)
         self.state = "STARTING"
         self.recovery_report: dict = {}
-        self.clock_hold = False
-        self._hold_why = ""
         self._last_scan = 0.0
         self._last_pscan = 0.0
         self._last_cleaner = 0.0
@@ -112,6 +110,11 @@ class Service:
         return golive.record_allows(self.db.get_meta(golive.RECORD_KEY), cfg or self.cfg, self.ctx.remote)[0]
 
     # ---- start ---------------------------------------------------------------------------------------------------------
+    @property
+    def clock_hold(self) -> bool:
+        """Automatic offloads are paused because of the clock (hotswap/clockguard.py)."""
+        return self.ctx.clock_guard.held
+
     def start(self) -> dict:
         """Recovery pass first, then READY (or AREA_UNMOUNTED)."""
         self.claim_area()                                    # Q2: before recovery touches anything
@@ -180,6 +183,7 @@ class Service:
         self.ctx.check_live()
         if self.ctx.observe and (cmd in OBSERVE_REFUSED or (cmd == "rebuild" and not args.get("dry"))):
             raise Refused(f"observe mode is read-only: '{cmd}' would write to the area or to Drive", code="observe_mode")
+        self.ctx.clock_guard.observe(tick=False)            # D58: a jump is recorded before anything reads an idle time
         return fn(args, who)
 
     def _refuse_if_queued(self, cid: str) -> None:
@@ -280,8 +284,7 @@ class Service:
                 warnings.append({"kind": "loose_files", "message": f"{c['name']}: {len(c['loose_files'])} loose file(s) ignored "
                                  f"({', '.join(c['loose_files'][:3])})"})
         if self.clock_hold:
-            warnings.append({"kind": "clock_hold", "message": f"{self._hold_why}: the cleaner and automatic offloads are "
-                             "paused"})
+            warnings.append({"kind": "clock_hold", "message": ctx.clock_guard.why()})
         notices = [dict(n) for n in ctx.db.q("SELECT id,ts,kind,severity,message,container_id FROM notices WHERE delivered=0 ORDER BY id")]
         return {
             "daemon_state": self.state, "mode": self.cfg.mode.mode, "dry_run": ctx.dry_run,
@@ -422,7 +425,7 @@ class Service:
                           f"{TRIAL_CONTAINER}", code="trial_only")
         if ctx.is_active(c, handles=[], quiet_override=trial):
             if not trial and ctx.changed_recently(c):
-                ago = (self.clock.now() - c["last_change_seen"]) / 60
+                ago = ctx.clock_guard.age(c["last_change_seen"]) / 60
                 win = self.cfg.activity.recent_change_minutes
                 raise Refused(f"{c['name']} changed {ago:.0f} minutes ago: nothing is offloaded within "
                               f"{win:g} minutes of a change (activity.recent_change_minutes)", code="active",
@@ -657,6 +660,7 @@ class Service:
         self.events.emit("job", op=job.kind, container=job.container_id, state="running", job=job.id)
         job.error = None
         try:
+            ctx.clock_guard.observe(tick=False)                # D58
             if job.kind in NETWORK_JOBS and not self._drive_up():
                 raise Offline("Drive does not answer")
             if job.parked and job.kind == "offload" and job.who != "auto" and self._used_since(job):
@@ -734,8 +738,8 @@ class Service:
         who = job.who if job.who in ("user", "app", "auto") else "user"
         kind = "undo" if a.get("undo_of") else ("auto_offload" if who == "auto" else "offload")
         sync_errors: list = []
-        if who == "auto" and self._auto_paused():            # Q4
-            raise Refused(self.PAUSED, code="clock_hold")
+        if who == "auto" and ctx.clock_guard.paused():       # Q4
+            raise Refused(ctx.clock_guard.why(), code="clock_hold")
         if a.get("manual") or a.get("files") is None:
             try:                                           # B19: files added since the last scan are synced first
                 scan_container(ctx.db, ctx.journal, ctx.cfg, ctx.clock, c)
@@ -783,8 +787,8 @@ class Service:
             if plan is None or n["could_free_bytes"] < n["shortfall_bytes"]:
                 raise Refused("area full: not enough room and nothing eligible to offload", code="area_full",
                               data={k: v for k, v in n.items() if k != "plan"})
-            if self._auto_paused():                          # Q4: making room is an automatic offload
-                raise Refused(f"this restore needs room first. {self.PAUSED}", code="clock_hold")
+            if ctx.clock_guard.paused():                     # Q4: making room is an automatic offload
+                raise Refused(f"this restore needs room first. {ctx.clock_guard.why()}", code="clock_hold")
             self._execute_plan(plan, who="auto", reason=f"restore of {c['name']} needs {human(prep.needed_bytes)}, "
                                f"{human(n['free_bytes'])} free", cancel=job.cancel)
             if ctx.free_bytes() < prep.needed_bytes:
@@ -803,7 +807,7 @@ class Service:
 
     def _job_cleaner(self, job: Job) -> dict:
         ctx = self.ctx
-        if self._auto_paused():                              # Q4: also a job queued or parked before the jump
+        if ctx.clock_guard.paused():                         # Q4: also a job queued or parked before the jump
             return {"actions": [], "notices": [], "freed_bytes": 0, "shortfall_bytes": 0, "skipped": "clock_hold"}
         if job.kind == "quota":
             plan = plan_quota(self.views(), self.params())
@@ -886,8 +890,8 @@ class Service:
 
     def cmd_make_room(self, args, who) -> dict:
         self._need_area()
-        if self._auto_paused():                              # Q4: it picks by idle time, like the cleaner
-            raise Refused(self.PAUSED, code="clock_hold")
+        if self.ctx.clock_guard.paused():                    # Q4: it picks by idle time, like the cleaner
+            raise Refused(self.ctx.clock_guard.why(), code="clock_hold")
         need = int(args.get("bytes") or gb(float(args["gb"])))
         free = self.ctx.free_bytes()
         absolute = args.get("absolute", True)
@@ -926,82 +930,12 @@ class Service:
                 "problems": sum(r["problems"] for r in reps)}
 
     # ---- the tick -----------------------------------------------------------------------------------------------------------------------
-    PAUSED = ("the system clock jumped: the cleaner and automatic offloads are paused until the daemon has seen a sane "
-              "clock (a few seconds). Offloading a container by hand still works.")
-
-    def _clock_jump(self) -> tuple[str, float, float] | None:
-        """Compare the clock with the last tick's: None when sane, else (what, then, now). Writes nothing.
-
-        CLOCK_BOOTTIME runs through suspend and cannot be set, so on the same boot it says how much time really passed:
-        only the wall clock running further than that is a fault (Q4). Across a reboot, or without CLOCK_BOOTTIME,
-        there is nothing to compare with: "forward_unknown" (it may well be real time)."""
-        db = self.ctx.db
-        now = self.clock.now()
-        last = float(db.get_meta("clock_last", "0") or 0)
-        if not last:
-            return None
-        if now < last - 120:
-            return ("backwards", last, now)
-        limit = self.cfg.activity.clock_jump_hours * 3600
-        if now - last <= limit:
-            return None
-        boot, before = self.clock.boottime(), db.get_meta("clock_last_boot", "") or ""
-        bid = self.clock.boot_id()
-        if boot is not None and before and bid and db.get_meta("clock_boot_id", "") == bid and boot >= float(before):
-            return ("forward", last, now) if (now - last) - (boot - float(before)) > limit else None
-        return ("forward_unknown", last, now)
-
-    def _auto_paused(self) -> bool:
-        """Asked by every automatic job when it runs: the jump may be newer than the last tick."""
-        return self.clock_hold or self._clock_jump() is not None
-
-    def _clock_check(self) -> None:
-        ctx = self.ctx
-        jump = self._clock_jump()
-        now = self.clock.now()
-        last = float(ctx.db.get_meta("clock_last", "0") or 0)
-        boot = self.clock.boottime()
-        with ctx.db.tx():                                    # new reference: the NEXT sane tick lifts the hold
-            ctx.db.set_meta("clock_last", now)
-            ctx.db.set_meta("clock_last_boot", "" if boot is None else boot)
-            ctx.db.set_meta("clock_boot_id", self.clock.boot_id())
-        if jump is None:
-            if self.clock_hold:
-                self.clock_hold = False
-                ctx.clear_notice("clock_backwards")          # "clock_forward" stays until it has been read
-            elif last and now - last > 2 * DAY:
-                ctx.oplog.record("auto", "touch", f"clock moved forward by {(now - last) / DAY:.1f} days (suspend)")
-            return
-        what, then, now = jump
-        old, new = (time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t)) for t in (then, now))
-        if what == "backwards":
-            self._hold_why = "the system clock moved backwards"
-            if not self.clock_hold:
-                ctx.notice("clock_backwards", "urgent", "the system clock moved backwards: the cleaner is paused until it "
-                           "has run once with a sane clock")
-        else:
-            self._hold_why = "the system clock jumped forward"
-            if what == "forward":
-                ctx.clear_notice("clock_forward")
-                ctx.notice("clock_forward", "urgent", f"the system clock jumped forward from {old} to {new} without that "
-                           "time having passed. The cleaner and automatic offloads paused for this one check and resume "
-                           "at the next. If the date is wrong, correct it now or stop the daemon: while it is wrong, folders "
-                           "look unused for longer than they were.")
-            else:
-                ctx.notice("clock_forward", "info", f"the system clock is far ahead of the last check ({old} to {new}) "
-                           "after a reboot, or on a system without CLOCK_BOOTTIME, so a wrong clock cannot be told from "
-                           "time really passed. The cleaner and automatic offloads paused for one check. If the date is "
-                           "wrong, correct it.")
-        ctx.oplog.record("auto", "touch", f"{self._hold_why}: from {old} to {new}"
-                         + (" (cannot tell a wrong clock from real time)" if what == "forward_unknown" else ""))
-        self.clock_hold = True
-
     def tick(self, *, force_scan: bool = False) -> dict:
         """One pass of the loop: scan, sync jobs, user-delete grace, cleaner check, daily chores."""
         ctx = self.ctx
         rep: dict = {}
         ctx.check_live()
-        self._clock_check()
+        ctx.clock_guard.observe(tick=True)                   # Q4, D58
         st = ctx.area.check()
         if not st.ok:
             self.state = "AREA_UNMOUNTED"
@@ -1400,8 +1334,15 @@ class Service:
 
     def _resolve(self, args, who) -> dict:
         ctx = self.ctx
-        c = ctx.resolve(args.get("container", ""))
         action = args.get("action")
+        if action == "clock-ok":                             # D60: about the clock, not about one container
+            done = ctx.clock_guard.confirm(who)
+            if done is None:
+                raise Refused("there is no unconfirmed clock jump to confirm", code="bad_state")
+            return done
+        if not args.get("container"):
+            raise Refused(f"'resolve --action {action}' needs a container", code="bad_request")
+        c = ctx.resolve(args["container"])
         if not c["attention"]:
             raise Refused("this container does not need attention", code="bad_state")
         self._refuse_if_queued(c["id"])

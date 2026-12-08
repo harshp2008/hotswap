@@ -527,10 +527,19 @@ hotswap go-live --revoke
 
 If the daemon is not running, open `~/.config/hotswap/config.toml` and set `mode = "dry-run"`.
 
-A notice that **the system clock jumped** means the date moved more than 24 hours without that time passing (or, as an
-info notice after a reboot, that this cannot be told). The automatic pause lasts only a few seconds. If the date on the
-laptop is wrong, run the revoke above (or stop the daemon) first, then correct the date: with a date weeks ahead, every
-folder looks unused.
+There are two clock notices. Check the laptop's date for either.
+
+**"the system clock jumped forward ... without that time having passed"**: the extra days are not counted as idle time,
+so nothing needs doing. If the date is wrong, correct it.
+
+**"the daemon cannot tell whether the date is right"** (after a reboot): automatic offloads stay paused. If the date is
+wrong, correct it first. Then, and only when the date is right, run:
+
+```bash
+hotswap resolve --action clock-ok
+```
+
+Without it the pause also ends by itself after 24 hours of running, whether or not the date is right.
 
 Then paste:
 

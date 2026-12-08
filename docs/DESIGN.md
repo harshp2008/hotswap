@@ -238,7 +238,13 @@ One number, `idle_days = 30`, decides who may be offloaded; five rules decide wh
 
 If the system clock moves backwards, the cleaner does nothing until it has run once with a sane clock.
 
-**Clock jumping forward** (D51 to D53). Idle time is measured with the wall clock, so a clock set far ahead makes everything look unused. At each tick the daemon compares how far the wall clock moved with how far `CLOCK_BOOTTIME` moved, which counts suspend and cannot be set. More than `clock_jump_hours` (24) of difference is a clock fault: the cleaner, quota offloads, `make-room`, a restore that would need room made and the continuation of a crashed offload all pause, the jump is logged with the old and new time, and an urgent notice is raised. A long suspend moves both clocks and does not trigger it. Across a reboot there is nothing to compare with, so any gap over the limit pauses, with an info notice. Manual offload keeps working. The pause ends at the next tick that sees a sane clock, a few seconds later. **It does not protect against a clock that stays wrong**: after the pause the cleaner goes by the wrong date. A wrong date that arrives across a suspend or a reboot cannot be told from real time.
+**Clock jumping forward** (D51 to D53, D58 to D62). Idle time is measured with the wall clock, so a clock set far ahead would make everything look unused. At each tick, command and job the daemon compares how far the wall clock moved with how far `CLOCK_BOOTTIME` moved, which counts suspend and cannot be set. A long suspend moves both clocks and is real time. More than `clock_jump_hours` (24) of difference is a clock step:
+
+- **Ahead, on the same boot** (it can be told): the difference goes into the `clock_ledger` table (when it was seen, old time, new time, amount, reason) and is taken off the idle time and the quiet window of everything last used before it. So a date 40 days ahead does not make anything 40 days idler, however long it stays wrong. The automatic offloads also pause until the next tick, with an urgent notice.
+- **Set back**: entered in the ledger with a minus sign, which cancels what it undoes, so a corrected fault is not subtracted a second time. A step back smaller than `clock_jump_hours` is left out. What was used while the date was ahead looks just used until the date catches up.
+- **Cannot be told** (after a reboot, or without `CLOCK_BOOTTIME`): nothing is subtracted and nothing is guessed. Automatic offloads (cleaner, quota offloads, `make-room`, a restore that would need room made, the continuation of a crashed offload) stay paused until `hotswap resolve --action clock-ok`, or until the daemon has run for 24 hours with the clock behaving. Time asleep or switched off hardly counts towards the 24 hours. An urgent notice and `hotswap status` say so. Manual offload keeps working.
+
+**What it does not catch:** a wrong date that arrives across a reboot and is then confirmed, by you or by the 24 hours; steps ahead of `clock_jump_hours` or less, which add up; a wrong date set by the hardware clock while the laptop sleeps, which looks like time asleep.
 
 **When the cleaner runs**
 
@@ -348,7 +354,7 @@ An upload that is interrupted starts that file again; the file stays DIRTY until
 | Suspend or resume | A delay inhibitor holds suspend while a batch finishes. On resume the daemon rechecks the network and the mount before doing anything |
 | Laptop on battery under 20 percent | Optional setting `pause_below_battery_pct`: uploads pause, restores for a launch still run |
 | Clock jumps backwards | Cleaner pauses until a normal clock reading is seen |
-| Clock jumps forward by more than `clock_jump_hours` | Automatic offloads pause until the next tick; logged, with a notice (see above) |
+| Clock jumps forward by more than `clock_jump_hours` | The jump is taken off idle times and automatic offloads pause until the next tick; if it cannot be told from real time, they pause until `hotswap resolve --action clock-ok` or 24 running hours (see above) |
 
 **Invariants** (a test must break each one on purpose to show the system holds)
 
@@ -849,7 +855,7 @@ max_container_gb = 70             # a container bigger than this is refused at r
 settle_minutes   = 10             # a file must be unchanged this long before it counts as stable
 scan_interval_min = 5             # how often the full scan runs
 process_scan_sec = 60             # how often running processes are checked against containers
-clock_jump_hours = 24             # wall clock this far ahead of the time that passed: pause (minimum 1)
+clock_jump_hours = 24             # wall clock this far ahead of the time that passed: a clock step (minimum 1)
 
 [sync]
 tpslimit         = 4              # Drive API calls per second
@@ -893,7 +899,7 @@ small_median_mb  = 1.0            # ... whose median size is under this
 | `max_container_gb` < `size_gb` - `target_free_gb` | A container that big could never fit with free space left. |
 | `idle_days` minimum is 1 | Zero would mean "evict anything", which the rules forbid. |
 | `mode = "live"` can only be set by `hotswap go-live` | It checks that the last dry-run produced a plan and that the invariants test passes. |
-| Changing `area.require_mountpoint`, `history.enabled`, `history.keep_days`, `sync.delete_grace_hours`, `sync.max_user_delete_pct` or `sync.max_user_delete_files` while live returns to dry-run until `hotswap go-live` is run again | These decide what can be lost. The go-live record that holds their values is a plain database value: it protects against mistakes, not against an attacker (D34). |
+| Changing `area.require_mountpoint`, `history.enabled`, `history.keep_days`, `sync.delete_grace_hours`, `sync.max_user_delete_pct`, `sync.max_user_delete_files`, `eviction.idle_days`, `activity.recent_change_minutes`, `activity.in_use_check` or `activity.clock_jump_hours` while live returns to dry-run until `hotswap go-live` is run again | These decide what can be lost. The go-live record that holds their values is a plain database value: it protects against mistakes, not against an attacker (D34). |
 
 **Per-container overrides** (`.hotswap.toml` inside a container)
 

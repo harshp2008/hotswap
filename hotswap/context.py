@@ -8,6 +8,7 @@ import threading
 
 from . import golive
 from .area import STAGE_DIR, AreaGuard
+from .clockguard import ClockGuard
 from .db import Database
 from .errors import Refused
 from .events import EventBus
@@ -61,6 +62,7 @@ class Ctx:
         self.history_lock = threading.RLock()
         self.open_history_restores: set[str] = set()
         self.hooks = HookManager(self)
+        self.clock_guard = ClockGuard(self)
         self.heartbeat = Heartbeat(self)
 
     # ---- config-derived ---------------------------------------------------------------------------------------
@@ -174,14 +176,16 @@ class Ctx:
         return "ATTENTION" if r["attention"] else r["state"]
 
     def idle_days(self, r) -> float:
+        """Days since the newest sign of use, in time that really passed (D58: recorded clock jumps taken off)."""
         now = self.clock.now()
+        age = self.clock_guard.age
         sig = [r["registered_at"], r["last_launch"], r["last_active"], r["last_edit"], r["last_git"],
                r["last_touch"], r["last_restore_end"]]
         # a restore that stalls for 24 h stops counting as activity (design: Edge cases)
-        if r["state"] == "RESTORING" and r["restore_progress_at"] and now - r["restore_progress_at"] < DAY:
+        if r["state"] == "RESTORING" and r["restore_progress_at"] and age(r["restore_progress_at"]) < DAY:
             sig.append(r["restore_progress_at"])
-        newest = max((min(s, now) for s in sig if s is not None), default=now)
-        return max(0.0, (now - newest) / DAY)
+        youngest = min((age(min(s, now)) for s in sig if s is not None), default=0.0)
+        return max(0.0, youngest / DAY)
 
     def settle_s(self) -> float:
         return self.cfg.activity.settle_minutes * 60
@@ -216,7 +220,7 @@ class Ctx:
         return self.cfg.activity.recent_change_minutes * 60
 
     def changed_recently(self, r) -> bool:
-        return bool(r["last_change_seen"]) and self.clock.now() - r["last_change_seen"] < self.recent_change_s()
+        return bool(r["last_change_seen"]) and self.clock_guard.age(r["last_change_seen"]) < self.recent_change_s()
 
     def is_active(self, r, handles=None, *, quiet_override: bool = False) -> bool:
         """Active: process handle inside, changed within recent_change_minutes (D44; `quiet_override` is the trial's

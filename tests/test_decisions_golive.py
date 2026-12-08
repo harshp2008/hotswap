@@ -22,6 +22,9 @@ BOUND = [
     # integrity campaign, Stage 4: what decides that a container is not in use
     ("eviction", "idle_days", 7, "30", "7"),
     ("activity", "recent_change_minutes", 60.0, "10", "60"),
+    # D62: which clock jumps are subtracted from idle time, or hold automatic offloads
+    ("activity", "clock_jump_hours", 48.0, "24", "48"),
+    ("activity", "clock_jump_hours", 100000.0, "24", "100000"),
 ]
 
 
@@ -40,7 +43,8 @@ def test_go_live_records_the_bound_values(w):
     assert record(w)["safety"] == {
         "area.require_mountpoint": True, "history.enabled": True, "history.keep_days": 30.0,
         "sync.delete_grace_hours": 24.0, "sync.max_user_delete_pct": 20.0, "sync.max_user_delete_files": 500,
-        "eviction.idle_days": 30, "activity.recent_change_minutes": 10.0, "activity.in_use_check": True}
+        "eviction.idle_days": 30, "activity.recent_change_minutes": 10.0, "activity.in_use_check": True,
+        "activity.clock_jump_hours": 24.0}
 
 
 @pytest.mark.expects_dry_run

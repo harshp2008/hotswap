@@ -159,6 +159,17 @@ CREATE TABLE IF NOT EXISTS hook_offers(               -- launchers an installer 
   path TEXT PRIMARY KEY, container_id TEXT, state TEXT NOT NULL DEFAULT 'offered', first_seen REAL NOT NULL, mtime REAL
 );
 
+CREATE TABLE IF NOT EXISTS clock_ledger(        -- D58: steps of the wall clock that were not time passing
+  id INTEGER PRIMARY KEY,
+  detected_at REAL NOT NULL,
+  old_time REAL NOT NULL, new_time REAL NOT NULL,  -- the clock at the last tick, and when the step was seen
+  amount REAL NOT NULL,                            -- the step (negative: set back)
+  counted REAL NOT NULL,                           -- what idle times use of it (0: could not be classified)
+  open REAL NOT NULL,                              -- of a forward step: what no later step back has undone yet
+  before_hi REAL NOT NULL, after_lo REAL NOT NULL, -- where the stretch before it ends and the one after it begins
+  reason TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS notices(
   id INTEGER PRIMARY KEY,
   ts REAL NOT NULL,

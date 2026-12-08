@@ -107,8 +107,7 @@ class Env:
         self.paths = resolve_paths(self.cfg)
         self.fd = FakeDrive(self.drive_dir, strict=strict_drive)
         saved = self._saved_clock()                       # the same boot as the process that saved it
-        self.clock = FakeClock(max(time.time(), saved.get("clock", 0.0)), up=saved.get("up", 1000.0),
-                               boot=saved.get("boot", 1))
+        self.clock = FakeClock(saved.get("clock") or time.time(), up=saved.get("up", 1000.0), boot=saved.get("boot", 1))
         self.space = FakeSpace(self.capacity, os.path.join(self.area, ".hotswap-stage"))
         self.handles = FakeHandles()
         self.mounted = True
