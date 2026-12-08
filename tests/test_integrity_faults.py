@@ -349,10 +349,11 @@ def test_a_partial_listing_at_the_offload_never_counts_as_verified():
     e.fd.lsjson = lambda path="", recursive=False: [x for x in real(path, recursive) if not x.path.endswith("a.bin")]
     e.offload(c["id"])
     e.fd.lsjson = real
-    # not on Drive as far as the listing says: kept, and re-uploaded by the next sync (DIRTY) - never deleted
-    assert e.files(c["id"])["a.bin"] in ("SYNCED", "DIRTY") and e.files(c["id"])["b.bin"] == "EVICTED"
-    with window(c["path"]):
-        assert os.path.exists(os.path.join(c["path"], "a.bin"))
+    # not on Drive as far as the listing says: kept, and re-uploaded by the next sync (DIRTY) - never deleted. Since
+    # B80 the whole offload is cancelled before any delete, so a.bin is not held DIRTY inside a locked folder
+    assert e.files(c["id"])["a.bin"] in ("SYNCED", "DIRTY") and e.files(c["id"])["b.bin"] == "SYNCED"
+    assert e.container(c["id"])["state"] == "LOCAL" and not is_locked(c["path"])
+    assert os.path.exists(os.path.join(c["path"], "a.bin"))
     no_lies(e, c)
     finish(e, c, want)
 

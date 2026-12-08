@@ -454,6 +454,8 @@ hotswap history-restore hotswap-trial --path file1.txt --replace-local
 **Expect:** `"restored": "file1.txt"`, `"replaced_local": true`. `cat` of the file shows `hotswap trial file 1` again.
 Without `--replace-local` it refuses to overwrite. **Leaves behind:** the old versions stay in Drive `.history/`
 (30 days).
+If the date was wrong while some versions were written, `history-restore` without `--version` refuses with
+`version_order` and lists the versions in the order they were written; run it again with `--version <name>` (D69).
 
 **Undo** (reverses one log entry). Try it on something harmless:
 

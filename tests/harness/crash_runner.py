@@ -25,6 +25,8 @@ def main() -> int:
         r = e.restore(ref, **extra)
     elif op == "sync":
         r = e.svc.handle("sync", {"container": ref, "force": True} if ref else {"force": True})
+    elif op == "tick":                     # one daemon tick (user-delete grace, remote deletes, recovery retries)
+        r = e.svc.tick()
     elif op == "cmd":
         r = e.svc.handle(extra.pop("_cmd"), extra)
     else:

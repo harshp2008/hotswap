@@ -82,6 +82,12 @@ class Clock:
         except (AttributeError, OSError):
             return None
 
+    def monotonic(self) -> float:
+        """Seconds on a clock that setting the date does not move, for intervals (D68): CLOCK_BOOTTIME (it counts
+        suspend), else CLOCK_MONOTONIC. Only differences between two readings of one process mean anything."""
+        b = self.boottime()
+        return b if b is not None else time.monotonic()
+
     def boot_id(self) -> str:
         """Which boot `boottime` counts from; "" when it cannot be told."""
         try:

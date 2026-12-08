@@ -227,6 +227,18 @@ class DriveStore:
         if op:
             self._op_status(op, "DONE")
 
+    def put_back(self, hrel: str, rel: str, *, md5: str, size: int) -> RemoteEntry:
+        """Undo a history move whose replacement never arrived (D67): copy the history version back to the live path,
+        server side. Only ADDS an object (refused if anything is at `rel`); the version stays in history. Verified."""
+        self._guard(f"putting {rel} back from history", destructive=False)
+        if self.stat(rel) is not None:
+            raise Refused(f"{rel} is on Drive again; nothing is put back over it", code="exists")
+        self.remote.copyto(self.p(hrel), self.p(rel))
+        got = self.stat(rel)
+        if got is None or got.md5 != md5 or got.size != size:
+            raise VerifyMismatch(f"the copy of {rel} put back from history does not match", data={"rel": rel})
+        return got
+
     def remove(self, rel: str, *, container_id: str | None = None) -> str | None:
         """Remove a Drive object: history move only (the object leaves its live path, a copy stays in history)."""
         self._guard(f"removal of {rel}", destructive=True)
@@ -278,6 +290,14 @@ class DriveStore:
                 vs = self.versions(path=path)
                 if not vs:
                     raise RemoteError(f"no history for {path}", code="no_history", data={"path": path})
+                written = sorted(vs, key=lambda v: (v.seq, v.version))
+                if not version and [v.version for v in written] != [v.version for v in vs]:
+                    # B76 (D69): the names sort by the wall clock, which was wrong for some of them; "the newest" and
+                    # "live at that time" cannot be told from the names. Nothing is guessed, nothing moved yet.
+                    raise Refused(f"the history versions of {path} do not sort by name in the order they were written "
+                                  "(the date was wrong for some of them); pick one with --version: "
+                                  + ", ".join(v.version for v in written), code="version_order",
+                                  data={"path": path, "versions": [v.to_dict() for v in written]})
                 if version:
                     pick = [v for v in vs if v.version == version]
                 elif at is not None:

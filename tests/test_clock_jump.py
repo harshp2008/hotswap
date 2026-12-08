@@ -54,6 +54,7 @@ def test_forty_days_forward_between_two_ticks_pauses_the_cleaner():
     low_space(e)
     old = e.clock.now()
     e.clock.step(days=40)
+    e.clock.advance(61)                          # D68: the cleaner's interval is running time, not the date
     rep = e.svc.tick()
     e.svc.run_jobs()
     assert rep["cleaner"] == {"skipped": "clock_hold"} and e.svc.clock_hold and local(e, c)

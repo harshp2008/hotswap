@@ -91,7 +91,7 @@ class Service:
         self.recovery_report: dict = {}
         self._last_scan = 0.0
         self._last_pscan = 0.0
-        self._last_cleaner = 0.0
+        self._last_cleaner: float | None = None         # B75: on clock.monotonic(), never on the date (D68)
         self._last_daily = 0.0
         self._purge_waiting = False                          # the daily purge met a clock pause: run it when that ends
         self._area_notified = False
@@ -973,8 +973,9 @@ class Service:
                         pass
         else:
             ctx.notice("drive_unreachable", "info", "Drive is unreachable: uploads queue, the cleaner is disabled")
-        if now - self._last_cleaner >= 60 or force_scan:
-            self._last_cleaner = now
+        mono = self.clock.monotonic()
+        if force_scan or self._last_cleaner is None or not 0 <= mono - self._last_cleaner < 60:
+            self._last_cleaner = mono
             rep["cleaner"] = self.cleaner_check(online)
         if now - self._last_daily >= DAY or not self._last_daily or now < self._last_daily:     # B74: clock set back
             self._last_daily = now

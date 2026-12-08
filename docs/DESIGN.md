@@ -199,6 +199,18 @@ A file's record also stores size, `mtime_ns`, inode, the local MD5 from the last
 | File absent, state SYNCED | No row | You deleted it: state USER\_DELETED |
 | Container root absent | No row | You deleted or moved the whole container: hold, ask |
 
+**An unfinished Drive replace** (`remote_ops` left open by a crash, or by an upload that failed after the old copy went
+to history) is compared with what is there now, at the start and at every tick (D67):
+
+| Found | Action |
+| --- | --- |
+| The old copy was never moved | Cancelled |
+| The file is not SYNCED or EVICTED (being synced, deleted by you, lost) | Closed: the sync, delete or restore owns it |
+| Drive's live copy has the recorded MD5 | Closed, nothing changes: a later upload finished it |
+| No live copy, the history copy has the recorded MD5 | Copied back from history on Drive (adds, never overwrites) |
+| Drive lacks the recorded copy, container open | The file is marked DIRTY and the next sync uploads it |
+| Drive lacks the recorded copy, container locked | Nothing inside the lock is touched; notice `drive_op_waiting`; handled once the container is restored |
+
 **Your own deletions.** A SYNCED file that vanishes with no journal row becomes USER\_DELETED. After `delete_grace_hours` (24 by default) the daemon moves its Drive copy to the Drive trash, which keeps it recoverable. If more than `max_user_delete_pct` (20 by default) of a container, or more than 500 files, vanish within one scan interval, or the whole container root disappears, nothing is propagated. The container goes to ATTENTION and you are asked whether to restore the files from Drive or confirm the deletion. This protects against an accidental `rm -r` the same way rclone's `--max-delete` does. The grace is time that really passed, not the difference of two dates, and it waits while the daemon pauses for the clock (D63, D64; see "Clock jumping forward").
 
 **Drive-side surprises**
@@ -252,7 +264,7 @@ If the system clock moves backwards, the cleaner does nothing until it has run o
 
 | Trigger | Behaviour |
 | --- | --- |
-| Free space below `low_free_gb` (6) | Frees space until free space reaches `target_free_gb` (12). The daemon checks every 60 seconds, and every 10 seconds while free space is under twice the low mark |
+| Free space below `low_free_gb` (6) | Frees space until free space reaches `target_free_gb` (12). The daemon checks every 60 seconds of running time (setting the date does not delay or hurry it, D68), and every 10 seconds while free space is under twice the low mark |
 | A restore needs more room than is free | Runs before the download starts and frees the shortfall plus a margin of 2 GB |
 | `hotswap make-room 55G` | Frees that much now. Run it before installing a new game, because the installer does not ask the system for space |
 | `hotswap offload <container>` | Offloads that one container. Idle and active checks apply unless `--force` is given. The Drive proof is never skipped |

@@ -17,7 +17,7 @@ import os
 import shutil
 import stat
 
-from .errors import Offline, Refused, RemoteError
+from .errors import Offline, Refused, RemoteError, VerifyMismatch
 from .lock import SAVED_MODE_XATTR, describe, is_locked, lock_dir, saved_mode_of, unlock_dir, window
 from .policy import cleaner_need
 from .restore import unplaced
@@ -258,19 +258,24 @@ class Recovery:
         except Exception:
             return False
 
-    # ---- Drive history ops: a crash between the move and the new upload --------------------------------------------------
+    # ---- Drive history ops: an operation left open between the move and the new object -----------------------------
     def recover_remote(self) -> dict:
-        """remote_ops left PLANNED or MOVED. The old copy is always safe in history (or still in place); the file
-        is simply marked DIRTY so the next sync verifies / re-uploads it (put_file skips an identical object)."""
+        """remote_ops left PLANNED or MOVED: by a crash, or by a transfer or verify that failed (put_file, put_batch
+        and put_bytes leave the op open then). The old copy is always safe in history (or still in place). An open op is
+        a claim about the past, not an instruction: it is reconciled against what is there now (D67, B78)."""
         ctx = self.ctx
         ops = ctx.db.q("SELECT * FROM remote_ops WHERE status IN ('PLANNED','MOVED') ORDER BY id")
-        out = {"checked": len(ops), "marked_dirty": 0, "cancelled": 0, "done": 0, "deferred": 0}
+        out = {"checked": len(ops), "marked_dirty": 0, "cancelled": 0, "done": 0, "deferred": 0, "stale": 0,
+               "put_back": 0, "waiting": 0}
         if not ops:
             return out
         if not self._drive_up():
             out["deferred"] = len(ops)
             return out
         for op in ops:
+            if op["container_id"] and op["container_id"] in ctx.busy:
+                out["deferred"] += 1                 # a job is running on it: its own op may be in flight
+                continue
             try:
                 status = op["status"]
                 if status == "PLANNED":
@@ -281,20 +286,34 @@ class Recovery:
                     ctx.db.update("remote_ops", "id", op["id"], status="CANCELLED")
                     out["cancelled"] += 1
                     continue
-                self._after_move(op)
+                outcome = self._after_move(op)
+                if outcome == "waiting":
+                    out["waiting"] += 1
+                    continue
                 ctx.db.update("remote_ops", "id", op["id"], status="DONE")
-                out["marked_dirty"] += 1
+                out[outcome] = out.get(outcome, 0) + 1
                 out["done"] += 1
-            except (RemoteError, Offline, Refused):
+            except (RemoteError, Offline, Refused, VerifyMismatch):
                 out["deferred"] += 1
         return out
 
-    def _after_move(self, op) -> None:
+    def _after_move(self, op) -> str:
+        """What an open op that did move the old copy away means now. Returns the outcome counted in the report.
+
+        The record (`files` row) is compared with the live Drive object, then with the history copy:
+          - the file is not SYNCED / EVICTED (NEW, DIRTY, USER_DELETED, LOST, UNVERIFIED, RESTORING, no row): the
+            sync, the delete propagation or a restore owns it; nothing to replay
+          - the live object holds the recorded bytes: the op is stale (a later upload finished it; B78). Nothing changes
+          - nothing live, and the history copy holds the recorded bytes: put back server side (B79). Nothing is read
+            from or written into the container folder
+          - otherwise Drive does not hold the recorded bytes: in an open LOCAL container the file becomes DIRTY and the
+            next sync uploads it (as before). In a locked container nothing is marked: DIRTY there is never synced and
+            would make the record lie. The op stays open, with a notice, until the container is open again."""
         ctx = self.ctx
         rel = op["rel"]
         c = ctx.db.one("SELECT * FROM containers WHERE substr(?, 1, length(drive_path) + 1) = drive_path || '/'", (rel,))
         if c is None:
-            return
+            return "done"
         sub = rel[len(c["drive_path"]) + 1:]
         if sub == MANIFEST:
             ctx.db.update("containers", "id", c["id"], manifest_gen=0)          # rewrite the manifest at the next sync
@@ -303,11 +322,36 @@ class Recovery:
             # now from the database (the op stays open and is retried if this fails).
             if self.sync is not None and ctx.store.stat(rel) is None:
                 self.sync.write_manifest(ctx.row(c["id"]))
-            return
+            return "manifest"
         f = ctx.db.one("SELECT * FROM files WHERE container_id=? AND rel=?", (c["id"], sub))
-        if f and f["state"] == "SYNCED":
+        if f is None or f["type"] != "file" or f["state"] not in ("SYNCED", "EVICTED"):
+            ctx.db.update("containers", "id", c["id"], generation=c["generation"] + 1)
+            return "done"
+        live = ctx.store.stat(rel)
+        if live is not None and live.md5 == f["drive_md5"] and live.size == f["size"]:
+            return "stale"
+        if live is None and op["history_rel"]:
+            h = ctx.store.stat(op["history_rel"])
+            if h is not None and h.md5 == f["drive_md5"] and h.size == f["size"]:
+                ctx.store.put_back(op["history_rel"], rel, md5=f["drive_md5"], size=f["size"])
+                ctx.oplog.record("recovery", "put_back", f"{sub} in {c['name']}: an interrupted Drive replace was "
+                                 "undone; the recorded copy is back from history", container_id=c["id"], subject=sub)
+                return "put_back"
+        is_open = c["state"] == "LOCAL" and not c["locked"] and not (c["kind"] == "dir" and is_locked(c["path"]))
+        if f["state"] == "SYNCED" and is_open:
             ctx.journal.set_file_state(f["id"], "DIRTY", error="interrupted Drive replace: re-verify / re-upload")
-        ctx.db.update("containers", "id", c["id"], generation=c["generation"] + 1)
+            ctx.db.update("containers", "id", c["id"], generation=c["generation"] + 1)
+            ctx.clear_notice("drive_op_waiting", c["id"])
+            return "marked_dirty"
+        if f["state"] == "SYNCED":
+            msg = ("Nothing is changed inside the locked folder; the file is uploaded again once the container is "
+                   "restored.")
+        else:
+            msg = "No history copy matches the record either: `hotswap history-list` shows the versions there are."
+        ctx.notice("drive_op_waiting", "urgent" if f["state"] == "EVICTED" else "info",
+                   f"{c['name']}: Drive does not hold the recorded copy of {sub} after an interrupted replace. {msg}",
+                   container_id=c["id"], data={"rel": sub})
+        return "waiting"
 
     # ---- locks ------------------------------------------------------------------------------------------------------------
     def reconcile_locks(self, rep=None) -> None:

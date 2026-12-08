@@ -169,6 +169,7 @@ class OffloadEngine:
                 if n:
                     raise Refused(f"{c['name']} has {n} file(s) that are not on Drive yet; they are synced before any "
                                   "offload", code="unsynced", data={"files": n})
+        was_open = c["state"] == "LOCAL" and not c["locked"]
         rows = self._plan_rows(c, files)
         if not rows:
             return {"container": c["name"], "files": 0, "bytes": 0, "skipped": "nothing_evictable"}
@@ -231,6 +232,20 @@ class OffloadEngine:
             crashpoint("evict.after_evicting_marks")
             pending = self._verify_all(c, tid, rows, cancel, cancelled)
             crashpoint("evict.after_verify_all")
+            first = self._upload_first(c, rows) if (is_dir and was_open) else []
+            if first and pending:
+                # B80: a row the verify made DIRTY (missing on Drive, or changed) would sit inside the lock, where
+                # nothing is ever synced: the record would say "not on Drive" until a restore. Nothing is deleted yet,
+                # so the whole offload is cancelled: the container opens again and the next sync uploads them.
+                why = f"{len(first)} file(s) must be uploaded first ({first[0]})"
+                self._cancel_rows_back(tid, pending, why)
+                cancelled += [(r["rel"], why) for r in pending]
+                ctx.db.update("containers", "id", cid, generation=ctx.row(cid)["generation"] + 1)
+                self._finish_lock_state(c, saved, tid, f"cancelled: {why}; nothing was deleted")
+                ctx.oplog.record(who, oplog_kind, f"{c['name']}: offload cancelled, {why}; nothing was deleted",
+                                 container_id=cid, txn_id=tid)
+                return {"container": c["name"], "refused": "upload_first", "txn": tid, "files": first[:10],
+                        "cancelled": cancelled}
             other = None
             while pending:
                 if cancel.cancelled or ctx.dry_run:              # revoked or reloaded out of live: delete nothing more
@@ -448,6 +463,14 @@ class OffloadEngine:
         else:
             j.set_file_state(r["id"], "SYNCED", error=note)
         j.cancel_rows(tid, [r["rel"]], note)
+
+    def _upload_first(self, c, rows) -> list[str]:
+        """Planned rows the verify pass made DIRTY: they need an upload before this container may be locked."""
+        ids = [r["id"] for r in rows]
+        if not ids:
+            return []
+        q = ",".join("?" * len(ids))
+        return sorted(r["rel"] for r in self.ctx.db.q(f"SELECT rel FROM files WHERE id IN ({q}) AND state='DIRTY'", ids))
 
     def _cancel_rows_back(self, tid, rows, note) -> None:
         with self.ctx.db.tx():
