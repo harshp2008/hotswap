@@ -62,7 +62,10 @@ def test_inv2_delete_only_when_local_md5_equals_live_drive_md5(e):
     e.offload("g1")
     st = e.files("g1")
     assert st["a"] != "EVICTED" and st["b"] != "EVICTED", st
-    assert st["c"] == "EVICTED"
+    # B80: b must be uploaded first, so the offload is cancelled before any delete: c is kept too, and b is not held
+    # DIRTY inside a locked folder (before, c was evicted and the container locked PARTIAL around a DIRTY b)
+    assert st["c"] == "SYNCED" and st["b"] == "DIRTY", st
+    assert e.container("g1")["base_state"] == "LOCAL"
     # every EVICTED row has a Drive object whose md5 equals the DB record
     for r in e.svc.ctx.file_rows(e.svc.ctx.resolve("g1")["id"]):
         if r["state"] == "EVICTED":
