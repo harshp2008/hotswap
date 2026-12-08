@@ -7,7 +7,8 @@ journaled in `remote_ops` first, so a crash between the move and the new upload 
 (the old copy sits in history, the file is still DIRTY locally, the next sync uploads it again).
 
 With `history.enabled = false` the old object goes to the Drive trash instead (still never a permanent delete).
-The history purge removes old versions through the Drive trash, never the newest version of a path.
+The history purge removes old versions through the Drive trash, never the newest version of a path. It measures a
+version's age with the corrected clock and removes nothing while the clock guard pauses (D63, D64).
 """
 from __future__ import annotations
 
@@ -36,9 +37,17 @@ class Version:
     def to_dict(self) -> dict:
         return {"version": self.version, "path": self.path, "size": self.size, "ts": self.ts, "md5": self.md5}
 
+    @property
+    def seq(self) -> int:
+        """The database's counter at the move: the order of writing, whatever the clock said."""
+        tail = self.version.rsplit("-", 1)[-1]
+        return int(tail) if tail.isdigit() else -1
+
 
 class DriveStore:
-    def __init__(self, remote: Remote, db: Database, cfg, clock: Clock, area_id: str, *, lock=None, open_restores=None):
+    def __init__(self, remote: Remote, db: Database, cfg, clock: Clock, area_id: str, *, lock=None, open_restores=None,
+                 guard=None):
+        self.guard = guard                 # the daemon's ClockGuard; None only for a store without a daemon (tests)
         self.remote = remote
         self.db = db
         self.cfg = cfg
@@ -303,10 +312,19 @@ class DriveStore:
         with self.lock:                                  # B11: never interleaved with a history-restore
             return self._purge(dry_run)
 
+    def _held(self) -> bool:
+        return self.guard is not None and self.guard.holds_removals()
+
+    def _age(self, v: Version) -> float:
+        return self.guard.age(v.ts) if self.guard is not None else self.clock.now() - v.ts
+
     def _purge(self, dry_run: bool) -> dict:
         h = self.cfg.history
         report = {"removed": [], "kept_newest": 0, "usage_before": 0, "usage_after": 0, "dry_run": dry_run,
-                  "auto_purge": h.auto_purge, "warn": False}
+                  "auto_purge": h.auto_purge, "warn": False, "paused": False}
+        if self._held():
+            report["paused"] = True
+            return report
         vs = self.versions()
         usage = sum(v.size for v in vs)
         report["usage_before"] = usage
@@ -315,15 +333,21 @@ class DriveStore:
             report["warn"] = usage >= 0.8 * cap
             report["usage_after"] = usage
             return report
-        newest: dict[str, str] = {}
+        # B73: names sort by the wall clock, which may have been wrong; the counter does not, but starts again with a
+        # new database. The newest by either is kept.
+        by_name: dict[str, Version] = {}
+        by_seq: dict[str, Version] = {}
         for v in vs:
-            if v.path not in newest or v.version > newest[v.path]:
-                newest[v.path] = v.version
-        report["kept_newest"] = len(newest)
-        cutoff = self.clock.now() - h.keep_days * 86400
-        cand = [v for v in vs if newest[v.path] != v.version and v.path not in self.open_history_restores]
-        cand.sort(key=lambda v: (v.version, v.path))               # oldest first
-        doomed = [v for v in cand if v.ts < cutoff]
+            if v.path not in by_name or v.version > by_name[v.path].version:
+                by_name[v.path] = v
+            if v.path not in by_seq or v.seq > by_seq[v.path].seq:
+                by_seq[v.path] = v
+        report["kept_newest"] = len(by_name)
+        kept = {(v.path, v.version) for v in (*by_name.values(), *by_seq.values())}
+        age = {(v.path, v.version): self._age(v) for v in vs}
+        cand = [v for v in vs if (v.path, v.version) not in kept and v.path not in self.open_history_restores]
+        cand.sort(key=lambda v: (-age[v.path, v.version], v.version, v.path))               # oldest first
+        doomed = [v for v in cand if age[v.path, v.version] > h.keep_days * 86400]
         left = usage - sum(v.size for v in doomed)
         for v in cand:
             if left <= cap:
@@ -332,6 +356,9 @@ class DriveStore:
                 continue
             doomed.append(v)
             left -= v.size
+        if self._held():                                  # asked again: the clock may have jumped during the listing
+            report.update(paused=True, usage_after=usage)
+            return report
         for v in doomed:
             report["removed"].append(v.to_dict())
             if not dry_run:

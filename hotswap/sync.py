@@ -360,14 +360,19 @@ class SyncEngine:
     # ---- user deletions: after the grace period the Drive copy goes to history --------------------------------------
     def propagate_user_deletes(self) -> list:
         ctx = self.ctx
+        guard = ctx.clock_guard
         grace = ctx.cfg.sync.delete_grace_hours * 3600
-        now = ctx.clock.now()
         out = []
+        if guard.holds_removals():                       # D64
+            return out
         for c in ctx.db.q("SELECT * FROM containers WHERE managed=1 AND attention IS NULL"):
-            rows = ctx.db.q("SELECT * FROM files WHERE container_id=? AND state='USER_DELETED' AND deleted_at IS NOT NULL "
-                            "AND deleted_at + ? <= ?", (c["id"], grace, now))
+            rows = [r for r in ctx.db.q("SELECT * FROM files WHERE container_id=? AND state='USER_DELETED' AND "
+                                        "deleted_at IS NOT NULL", (c["id"],))
+                    if guard.age(r["deleted_at"]) >= grace]               # D63: time that passed, not the date
             if not rows or c["id"] in ctx.busy:
                 continue
+            if guard.holds_removals():                   # a jump since the ages were measured
+                break
             plan = [(r["rel"], r["size"], r["drive_md5"]) for r in rows]
             if ctx.dry_run:
                 ctx.journal.begin_txn("REMOTE_DELETE", c["id"], who="auto", rules="user_deleted+grace",
@@ -410,14 +415,19 @@ class SyncEngine:
     def process_remote_deletes(self) -> list:
         """Whole-container 'Delete from Drive' requests whose grace period ended (D22)."""
         ctx = self.ctx
+        guard = ctx.clock_guard
         out = []
-        now = ctx.clock.now()
+        if guard.holds_removals():                       # D64
+            return out
         for t in ctx.journal.unfinished("REMOTE_DELETE"):
             params = json.loads(t["params_json"] or "{}")
-            if not params.get("whole_container") or (t["due_at"] or 0) > now or ctx.dry_run:
+            grace = (t["due_at"] or t["created_at"]) - t["created_at"]       # the grace in force when it was asked
+            if not params.get("whole_container") or guard.age(t["created_at"]) < grace or ctx.dry_run:
                 continue
             if not ctx.store.reachable():
                 continue
+            if guard.holds_removals():                   # a jump since the age was measured
+                break
             n = ctx.store.remove_tree(params["drive_path"], container_id=t["container_id"])
             ctx.journal.mark_done(t["id"], [r["rel"] for r in ctx.journal.pending_rows(t["id"])])
             ctx.journal.finish(t["id"], "DONE", f"{n} Drive object(s) moved to history")

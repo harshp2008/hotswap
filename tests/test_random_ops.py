@@ -54,11 +54,13 @@ def md5(b: bytes) -> str:
 
 
 class Run:
+    ENV_CFG: dict | None = None
+
     def __init__(self, seed: int):
         self.seed = seed
         self.rnd = random.Random(seed)
         self.log: list[str] = []
-        self.e = Env(name=f"r{seed % 100000}")
+        self.e = Env(name=f"r{seed % 100000}", cfg=self.ENV_CFG)
         self.e.start()
         self.e.add_collection("Games")
         self.outside = os.path.join(self.e.root, "outside")

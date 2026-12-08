@@ -123,7 +123,8 @@ class Ctx:
         key = (self.area_id, id(self.cfg))
         if self._store is None or self._store_key != key:
             self._store = DriveStore(self.remote, self.db, self.cfg, self.clock, self.area_id,
-                                     lock=self.history_lock, open_restores=self.open_history_restores)
+                                     lock=self.history_lock, open_restores=self.open_history_restores,
+                                     guard=self.clock_guard)
             self._store_key = key
         return self._store
 

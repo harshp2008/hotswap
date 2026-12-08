@@ -16,6 +16,8 @@ The ledger cuts the wall clock into stretches, one between each two steps. A sta
 stretch it was written in. After a step back the same wall time can belong to two stretches; then the reading that makes
 the stamp younger is taken.
 Jumps of up to `activity.clock_jump_hours` are not looked at.
+
+The Drive history purge and the delete grace measure ages here too, and wait in every pause (D63, D64).
 """
 from __future__ import annotations
 
@@ -29,12 +31,15 @@ CREDIT_S = 900.0                   # the most one gap between two ticks can coun
 BACK_S = 120.0                     # the wall clock reading itself going back by more than this pauses (as before)
 LOOSE_S = 3600.0                   # how far the end of a stretch can be off when CLOCK_BOOTTIME cannot say
 PENDING = "clock_unconfirmed"      # meta: {"old", "new", "ok_s"}
+NOTED = "clock_removals_noted"     # meta: set once the current pause has said that Drive removals wait
 
 PAUSED = ("the system clock jumped: the cleaner and automatic offloads are paused until the daemon has seen a sane clock "
           "(a few seconds). Offloading a container by hand still works.")
 UNCONFIRMED = ("the daemon cannot tell whether the date is right: automatic offloads stay paused until you check the date "
                "and run `hotswap resolve --action clock-ok`, or until the clock has behaved for 24 hours of running. "
                "Offloading a container by hand still works.")
+REMOVALS = ("the system clock jumped: the Drive history purge and the delete grace wait until the pause ends, so nothing "
+            "is removed from Drive by age. `hotswap status` says what ends the pause.")
 
 
 class Jump(NamedTuple):
@@ -95,6 +100,21 @@ class ClockGuard:
     def paused(self) -> bool:
         """Asked by every automatic job when it runs: the jump may be newer than the last look."""
         return self.held or self.jump() is not None
+
+    def holds_removals(self) -> bool:
+        """Asked by the history purge and the delete grace before anything on Drive is removed by age (D64). Ask after
+        the ages were measured: a jump that came in between is then still seen. Says so once per pause."""
+        if not self.paused():
+            return False
+        if not self.ctx.db.get_meta(NOTED):
+            self.ctx.db.set_meta(NOTED, 1)
+            self.ctx.notice("clock_removals", "info", REMOVALS)
+        return True
+
+    def _removals_resume(self) -> None:
+        if self.ctx.db.get_meta(NOTED):
+            self.ctx.db.set_meta(NOTED, None)
+            self.ctx.clear_notice("clock_removals")
 
     def why(self) -> str:
         """The message for a status warning or a refusal."""
@@ -168,6 +188,8 @@ class ClockGuard:
                 kind, severity, message = note
                 ctx.clear_notice(kind)
                 ctx.notice(kind, severity, message)
+        if tick and not self.held:
+            self._removals_resume()
 
     def _record(self, jump: Jump, pend: dict | None, notes: list) -> None:
         ctx = self.ctx
@@ -246,4 +268,5 @@ class ClockGuard:
                              f"from {stamp(pend['old'])} to {stamp(pend['new'])})")
         self.hold = ""
         ctx.clear_notice("clock_forward")
+        self._removals_resume()
         return {"confirmed": True, "from": pend["old"], "to": pend["new"]}

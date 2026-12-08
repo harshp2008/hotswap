@@ -93,6 +93,7 @@ class Service:
         self._last_pscan = 0.0
         self._last_cleaner = 0.0
         self._last_daily = 0.0
+        self._purge_waiting = False                          # the daily purge met a clock pause: run it when that ends
         self._area_notified = False
         self._drive_ok_cache: tuple[float, bool] = (0.0, True)
         self.unit_file = golive.UNIT_FILE
@@ -948,7 +949,7 @@ class Service:
         if not ctx.other_daemon():
             ctx.clear_notice("other_daemon")
         now = self.clock.now()
-        if force_scan or now - self._last_scan >= self.cfg.activity.scan_interval_min * 60:
+        if force_scan or now - self._last_scan >= self.cfg.activity.scan_interval_min * 60 or now < self._last_scan:
             self._last_scan = now
             rep["scan"] = self.scan_all()
         if now - self._last_pscan >= self.cfg.activity.process_scan_sec or now < self._last_pscan:
@@ -975,9 +976,11 @@ class Service:
         if now - self._last_cleaner >= 60 or force_scan:
             self._last_cleaner = now
             rep["cleaner"] = self.cleaner_check(online)
-        if now - self._last_daily >= DAY or not self._last_daily:
+        if now - self._last_daily >= DAY or not self._last_daily or now < self._last_daily:     # B74: clock set back
             self._last_daily = now
             rep["daily"] = self.daily()
+        elif self._purge_waiting and online and not ctx.clock_guard.paused():
+            rep["history"] = self.purge_history()
         return rep
 
     def _drive_up(self) -> bool:
@@ -1076,12 +1079,19 @@ class Service:
         ctx = self.ctx
         out = {"oplog_pruned": ctx.oplog.prune(self.cfg.log.log_keep_days)}
         if ctx.store.reachable():
-            out["history"] = ctx.store.purge(dry_run=ctx.dry_run)
-            if out["history"].get("warn"):
-                ctx.notice("history_usage", "info", "Drive history usage is above 80% of max_gb and auto_purge is "
-                           f"{'off' if not self.cfg.history.auto_purge else 'unable to free more (newest versions are kept)'}")
+            out["history"] = self.purge_history()
             self.backup_state(quiet=True)
         return out
+
+    def purge_history(self) -> dict:
+        ctx = self.ctx
+        self._purge_waiting = False                          # a purge that fails waits for the next day, as before
+        rep = ctx.store.purge(dry_run=ctx.dry_run)
+        self._purge_waiting = rep["paused"]
+        if rep["warn"]:
+            ctx.notice("history_usage", "info", "Drive history usage is above 80% of max_gb and auto_purge is "
+                       f"{'off' if not self.cfg.history.auto_purge else 'unable to free more (newest versions are kept)'}")
+        return rep
 
     def backup_state(self, quiet: bool = False) -> bool:
         """Copy the state DB to Drive (`<area-id>/_state/state.db`); the old copy goes to history like any overwrite."""

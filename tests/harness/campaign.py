@@ -50,7 +50,7 @@ def one(task: tuple[int, int]) -> dict:
                 kinds["fault"] += 1
             if "in a child killed at" in line:
                 kinds["sigkill_child"] += 1
-        out.update(ok=True, ops=dict(kinds))
+        out.update(ok=True, ops=dict(kinds), purged=r.n_purged, expired=r.n_expired, whole=r.n_whole)     # what I9 judged
     except BaseException as x:                                  # noqa: BLE001 - every failure is a result
         out.update(ok=False, error=str(x)[-4000:], sandbox=sb)
     out["secs"] = round(time.time() - t0, 2)

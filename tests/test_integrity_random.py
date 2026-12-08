@@ -1,11 +1,12 @@
-"""Integrity campaign, Stage 5: random operation sequences with faults, and the invariants I1-I7 after EVERY operation.
+"""Integrity campaign, Stage 5: random operation sequences with faults, and the invariants I1-I9 after EVERY operation.
 
 Built on tests/test_random_ops.py (its model, its crash children killed with kill -9 at crash points, its Drive faults).
 Added here: bit rot that keeps size, time and inode; a program holding a file open while an offload is asked for;
 the clock jumping back; a stale Drive listing during a restore; `hotswap verify`; a second daemon with another
 database (Q2: nothing local is deleted while its heartbeat is fresh); the clock jumping forward (Q4: no automatic
 offload in the pause); the manifest deleted by hand and rewritten (Q5); a forward clock fault that stays, its
-correction, and a jump across a reboot that cannot be classified (clock offset, D58 to D62); `touch`.
+correction, and a jump across a reboot that cannot be classified (clock offset, D58 to D62); `touch`; a folder
+unmarked with 'delete from Drive' (D63).
 
   I1  Drive saw no overwrite or removal without a history move.
   I2  every file of the model is recoverable: present with the model's bytes (or, for a rotten file, with the rotten
@@ -21,6 +22,9 @@ correction, and a jump across a reboot that cannot be classified (clock offset, 
       holding a file open is never locked or deleted from.
   I8  no automatic offload picks a container whose TRUE idle time is under idle_days. The harness knows how far it has
       set the wall clock from the time that really passed, so it knows when every stamp was really written.
+  I9  no history version is purged before keep_days of TRUE time, no delete grace (a file you deleted, or a whole
+      container) ends before delete_grace_hours of TRUE time, and neither happens in a clock pause. Both limits are
+      short here (5 days, 72 h) and max_gb is far away, so that only keep_days purges.
   End: rotten files are found (verify reports them), repaired by an offload + restore, and every container's tree
       equals the model exactly.
 
@@ -31,6 +35,7 @@ Reproduce one seed:  HOTSWAP_IRANDOM_SEED=<seed> HOTSWAP_IRANDOM_STEPS=60 python
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import stat
 
@@ -41,6 +46,7 @@ from hotswap.config import resolve_paths
 from hotswap.errors import Refused
 from hotswap.lock import SAVED_MODE_XATTR, is_locked, window
 from hotswap.service import Service
+from hotswap.util import parse_ts_name
 from tests.test_random_ops import Run, md5
 
 DAY = 86400
@@ -62,7 +68,9 @@ class _Null:
 class IRun(Run):
     OPS = Run.OPS + [("op_rot", 2), ("op_inuse", 2), ("op_clock_back", 1), ("op_stale_restore", 1),
                      ("op_verify", 1), ("op_second_daemon", 1), ("op_clock_forward", 1), ("op_lose_manifest", 1),
-                     ("op_use", 2), ("op_clock_fault", 1), ("op_clock_correct", 1), ("op_clock_unclassified", 1)]
+                     ("op_use", 2), ("op_clock_fault", 1), ("op_clock_correct", 1), ("op_clock_unclassified", 1),
+                     ("op_drop_container", 1)]
+    ENV_CFG = {"history": {"keep_days": 5.0}, "sync": {"delete_grace_hours": 72.0}}
 
     def __init__(self, seed: int):
         super().__init__(seed)
@@ -73,8 +81,70 @@ class IRun(Run):
         self.early: list = []                  # I8 violations
         self.faults: list = []                 # forward faults not yet corrected
         self.n_mtime = 0
+        self.born: dict = {}                   # history object -> true time it was moved there
+        self.due: dict = {}                    # a deletion on record -> true time its grace began
+        self.removed_early: list = []          # I9 violations
+        self.n_purged = self.n_expired = self.n_whole = self.n_drop = 0
         self._note()
         self._watch()
+        self._watch_drive()
+
+    # ---- Drive removals by age (I9) -----------------------------------------------------------------------------
+    def _written(self, key: str) -> float:
+        return self._truth(parse_ts_name(key.split("/.history/", 1)[1].split("/", 1)[0]))
+
+    def _check_removal(self, what: str, since: float, limit: float):
+        waited = self._true_now() - since
+        if waited < limit - SLACK_DAYS * DAY:
+            self.removed_early.append((what, f"after {waited / DAY:.2f} d of {limit / DAY:.2f} d"))
+        if self.e.svc.ctx.clock_guard.paused():
+            self.removed_early.append((what, "in a clock pause"))
+
+    def _check_expiry(self, history_key: str):
+        """A move into history that is a REMOVAL (not a replace) is a delete grace ending."""
+        db = self.e.svc.db
+        op = db.one("SELECT * FROM remote_ops WHERE history_rel=?", (history_key.split("/", 1)[1],))
+        if op is None or op["kind"] != "REMOVE":
+            return
+        self._note()
+        rel = op["rel"]
+        since = None
+        for t in self.e.svc.ctx.journal.unfinished("REMOTE_DELETE"):
+            params = json.loads(t["params_json"] or "{}")
+            if params.get("whole_container") and rel.startswith(params["drive_path"] + "/"):
+                since = self.due[("txn", t["id"])]
+                self.n_whole += 1
+        if since is None:
+            c = db.one("SELECT * FROM containers WHERE substr(?, 1, length(drive_path) + 1) = drive_path || '/'", (rel,))
+            f = db.one("SELECT * FROM files WHERE container_id=? AND rel=?", (c["id"], rel[len(c["drive_path"]) + 1:]))
+            assert f["state"] == "USER_DELETED", f"a removal of {rel}, whose row is {f['state']}"
+            since = self.due[("file", f["id"], f["deleted_at"])]
+        self.n_expired += 1
+        self._check_removal(f"delete grace of {rel}", since, self.e.cfg.sync.delete_grace_hours * 3600)
+
+    def _watch_drive(self):
+        fd = self.e.fd                                        # the same object over every restart
+        move, trash = fd.moveto, fd.trash
+
+        def moveto(src, dst):
+            if "/.history/" in dst:
+                try:
+                    self._check_expiry(dst)
+                except Exception as x:                        # noqa: BLE001 - never lost inside the daemon
+                    self.removed_early.append(("could not be judged", dst, repr(x)))
+            move(src, dst)
+            if "/.history/" in dst:
+                self.born[dst] = self._true_now()
+
+        def trash_(path):
+            if "/.history/" in path:
+                born = self.born.get(path)
+                self.n_purged += 1
+                self._check_removal(f"purge of {path}", self._written(path) if born is None else born,
+                                    self.e.cfg.history.keep_days * DAY)
+            trash(path)
+
+        fd.moveto, fd.trash = moveto, trash_
 
     # ---- the true time (I8) -------------------------------------------------------------------------------------
     def _true_now(self) -> float:
@@ -95,6 +165,13 @@ class IRun(Run):
                 v = r[col]
                 if v is not None and self.seen.get((r["id"], col), (None,))[0] != v:
                     self.seen[(r["id"], col)] = (v, self._truth(v))
+        for f in self.e.svc.db.q("SELECT id, deleted_at FROM files WHERE state='USER_DELETED' AND deleted_at IS NOT NULL"):
+            key = ("file", f["id"], f["deleted_at"])
+            if key not in self.due:
+                self.due[key] = self._truth(f["deleted_at"])
+        for t in self.e.svc.db.q("SELECT id, created_at FROM txns WHERE kind='REMOTE_DELETE'"):
+            if ("txn", t["id"]) not in self.due:
+                self.due[("txn", t["id"])] = self._truth(t["created_at"])
 
     def _true_idle(self, cid: str) -> float:
         self._note()
@@ -163,6 +240,30 @@ class IRun(Run):
         p = self.some_container()
         res = self.call("touch", {"container": self.row(p)["id"]})
         return f"touch {os.path.basename(p)} -> {res.get('refused', 'ok')}"
+
+    def op_drop_container(self):
+        """A folder outside the model is registered, synced and unmarked with 'delete from Drive' (D22's grace)."""
+        self.n_drop += 1
+        p = os.path.join(self.e.area, "Games", f"drop{self.n_drop}")
+        os.makedirs(p)
+        full = os.path.join(p, "d.bin")
+        with open(full, "wb") as fh:
+            fh.write(self.rnd.randbytes(100))
+        ns = int(self.e.clock.now() * 1e9)
+        os.utime(full, ns=(ns, ns))
+        res = self.call("register", {"path": p})
+        if "refused" in res:
+            return f"drop: register -> {res['refused']}"
+        cid = res["container"]["id"]
+        self.settle()
+        self.call("sync", {"container": cid, "force": True})
+        self.e.svc.run_jobs()
+        res = self.call("unregister", {"container": cid, "delete_from_drive": True})
+        if "refused" not in res:                              # the user then deletes the local folder
+            for name in os.listdir(p):
+                os.unlink(os.path.join(p, name))
+            os.rmdir(p)
+        return f"drop drop{self.n_drop} -> {res.get('refused', 'ok')}"
 
     # ---- the clock offset ----------------------------------------------------------------------------------------
     def op_clock_fault(self):
@@ -551,6 +652,10 @@ class IRun(Run):
         self.check_modes()
         self._note()
         assert not self.early, f"I8 automatic offload of a container used recently: {self.early}"
+        for key in self.e.fd.all_objects():                   # versions made by a crash child
+            if "/.history/" in key and key not in self.born:
+                self.born[key] = self._written(key)
+        assert not self.removed_early, f"I9 removed from Drive too early: {self.removed_early}"
 
     def check_records(self):
         e = self.e
@@ -607,6 +712,10 @@ class IRun(Run):
             self.call("resolve", {"action": "clock-ok"})
         # past every clock jump back (a change "in the future" is active) and then past the idle threshold
         self.e.clock.advance(seconds=getattr(self, "clock_back_s", 0) + 2 * 86400)
+        for seconds in (61, 6 * DAY):                     # past both limits: the purge and the graces run (I9)
+            self.e.clock.advance(seconds=seconds)
+            self.e.svc.tick(force_scan=True)
+            self.e.svc.run_jobs()
         self._forget_healed()
         for p in self.model:                              # Q5: the user writes the missing manifests again
             r = self.row(p)
