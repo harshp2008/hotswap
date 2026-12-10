@@ -42,8 +42,8 @@ CRASH_POINTS = {
     "restore": ["restore.plan_committed", "restore.plan_file_written", "restore.after_plan_marks",
                 "restore.after_download", "restore.after_verify", "restore.after_rename", "restore.after_done_mark",
                 "restore.before_finish"],
-    "sync": ["sync.before_upload", "sync.after_upload", "upload.after_transfer", "history.after_op_planned",
-             "history.after_move", "manifest.after_tmp_written", "manifest.after_history_move",
+    "sync": ["sync.before_upload", "upload.after_planned", "sync.after_upload", "upload.after_transfer",
+             "history.after_op_planned", "history.after_move", "manifest.after_tmp_written", "manifest.after_history_move",
              "manifest.after_rename", "remote_delete.after_history_move"],
 }
 FAULT_OPS = ("upload", "download", "moveto", "copyto", "stat", "lsjson")

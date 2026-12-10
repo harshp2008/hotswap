@@ -69,7 +69,7 @@ class IRun(Run):
     OPS = Run.OPS + [("op_rot", 2), ("op_inuse", 2), ("op_clock_back", 1), ("op_stale_restore", 1),
                      ("op_verify", 1), ("op_second_daemon", 1), ("op_clock_forward", 1), ("op_lose_manifest", 1),
                      ("op_use", 2), ("op_clock_fault", 1), ("op_clock_correct", 1), ("op_clock_unclassified", 1),
-                     ("op_drop_container", 1)]
+                     ("op_drop_container", 1), ("op_leftover", 1)]
     ENV_CFG = {"history": {"keep_days": 5.0}, "sync": {"delete_grace_hours": 72.0}}
 
     def __init__(self, seed: int):
@@ -264,6 +264,48 @@ class IRun(Run):
                 os.unlink(os.path.join(p, name))
             os.rmdir(p)
         return f"drop drop{self.n_drop} -> {res.get('refused', 'ok')}"
+
+    # ---- an interrupted upload whose file is gone before the next scan (B69, D70) -------------------------------------
+    def op_leftover(self):
+        p = self.local_container()
+        if not p or self.row(p)["attention"]:
+            return "leftover: nothing"
+        r = self.row(p)
+        self.n_new += 1
+        rel = f"left{self.n_new}.bin"
+        full = os.path.join(p, rel)
+        data = self.rnd.randbytes(self.rnd.randint(1, 4000))
+        with open(full, "wb") as fh:
+            fh.write(data)
+        self._stamp_file(f"add {os.path.basename(p)}/{rel}")
+        self.settle()
+        point = self.rnd.choice(["upload.after_planned", "upload.after_transfer", "sync.after_upload"]) + "#1"
+        key = f"{self.e.svc.ctx.area_id}/{r['drive_path']}/{rel}"      # before the child: it closes our database
+        rc, _out = self.child("sync", r["id"], {}, point)
+        was = self.e.fd.all_objects().get(key)
+        new = os.path.join(p, f"kept{self.n_new}.bin") if self.rnd.random() < 0.5 else \
+            os.path.join(self.e.root, f"gone{self.n_new}.bin")
+        os.rename(full, new)                                   # renamed, or taken out of the area: deleted for hotswap
+        what = "renamed" if new.startswith(p) else "deleted"
+        if what == "renamed":
+            self.model[p][os.path.basename(new)] = data
+        self.recover()
+        for _ in range(2):
+            self.e.clock.advance(seconds=61)
+            self.e.svc.tick(force_scan=True)
+            self.e.svc.run_jobs()
+        msg = f"leftover {os.path.basename(p)}/{rel}, killed at {point} -> rc {rc}, {what}"
+        row = self.row(p)
+        f = self.e.svc.db.one("SELECT state FROM files WHERE container_id=? AND rel=?", (r["id"], rel))
+        if f is not None or row["attention"]:                  # it had been recorded after all, or the container is held
+            return msg + f" ({f['state'] if f is not None else row['attention']})"
+        objs = self.e.fd.all_objects()
+        assert key not in objs, f"B69 {msg}: the object is still on Drive and nothing names it"
+        assert not self.e.svc.db.q("SELECT * FROM uploads WHERE rel=?", (key.split("/", 1)[1],)), f"B69 {msg}: entry left"
+        if was == md5(data):
+            assert any("/.history/" in k and k.endswith("/" + rel) and v == was for k, v in objs.items()), f"B69 {msg}: lost"
+            msg += " (cleared)"
+        return msg
 
     # ---- the clock offset ----------------------------------------------------------------------------------------
     def op_clock_fault(self):
@@ -561,6 +603,12 @@ class IRun(Run):
             assert extra, f"Q5 rewrite_manifest of {r['name']} refused with nothing unknown on Drive: {res}"
             mine = {k[len(prefix):] for k in extra} & set(self.model[r["path"]])
             assert not mine, f"Q5 files of the user's are unknown to the database: {mine}"
+            # D70: what was written down before its transfer is recovery's to clear; only an object whose bytes were
+            # never written down (a corrupted or changed-under-us transfer) can still be here
+            objs = self.e.fd.all_objects()
+            ours = {u["rel"] for u in self.e.svc.db.q("SELECT * FROM uploads")
+                    if objs.get(f"{self.e.svc.ctx.area_id}/{u['rel']}") == u["md5"]}
+            assert not ours & {k.split("/", 1)[1] for k in extra}, f"B69 leftovers of ours were not cleared: {ours}"
             for k in extra:
                 self.e.fd.delete_raw(k)
             left = f" after {len(extra)} leftover(s)"

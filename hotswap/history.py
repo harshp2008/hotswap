@@ -128,6 +128,35 @@ class DriveStore:
         self._op_status(op, "MOVED")
         return op, None
 
+    # ---- uploads written down before the transfer (D70) ----------------------------------------------------------
+    def _plan_uploads(self, container_id: str | None, items: list) -> None:
+        """items = [(rel, md5, size)]: the objects the next transfer creates, in one commit, before it starts. An entry
+        says what hotswap meant to put there; it proves nothing about what is there now."""
+        if container_id is None or not items:
+            return
+        now = self.clock.now()
+        with self.db.tx():
+            for rel, md5, size in items:
+                self.db.exec("INSERT OR REPLACE INTO uploads(rel,container_id,md5,size,created_at) VALUES(?,?,?,?,?)",
+                             (rel, container_id, md5, size, now))
+        crashpoint("upload.after_planned")
+
+    def upload_settled(self, rel: str) -> None:
+        """The record names the object (or it is known not to be ours): the entry has served its purpose."""
+        self.db.exec("DELETE FROM uploads WHERE rel=?", (rel,))
+
+    def retire_leftover(self, rel: str, *, md5: str, size: int, container_id: str) -> bool:
+        """Move an interrupted upload's object to the history. False (and nothing is touched) when what is there now is
+        not exactly what was written down before the transfer."""
+        cur = self.stat(rel)
+        if cur is None or cur.md5 != md5 or cur.size != size:
+            return False
+        op, _h = self.preserve(rel, kind="LEFTOVER", container_id=container_id)
+        crashpoint("leftover.after_history_move")
+        if op:
+            self._op_status(op, "DONE")
+        return True
+
     # ---- guarded writes --------------------------------------------------------------------------------------
     def put_file(self, local: str, rel: str, *, md5: str, size: int, container_id: str | None = None) -> RemoteEntry:
         """Upload `local` to `rel`. The old Drive copy (if different) is moved to history first.
@@ -139,6 +168,7 @@ class DriveStore:
         op = None
         if cur is not None:
             op, _h = self.preserve(rel, kind="REPLACE", container_id=container_id)
+        self._plan_uploads(container_id, [(rel, md5, size)])
         self.remote.upload(local, self.p(rel))
         crashpoint("upload.after_transfer")
         got = self.stat(rel)
@@ -188,6 +218,7 @@ class DriveStore:
             send.append((rel, md5, size))
         if not send:
             return out
+        self._plan_uploads(container_id, [(f"{prefix}/{rel}", md5, size) for rel, md5, size in send])
         failure = None
         try:
             self.remote.upload_many(local_root, self.p(prefix), [s[0] for s in send], nbytes=sum(s[2] for s in send))

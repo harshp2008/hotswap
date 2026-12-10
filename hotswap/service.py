@@ -1107,6 +1107,8 @@ class Service:
             dst = sqlite3.connect(tmp)
             with ctx.db.lock:
                 ctx.db.conn.backup(dst)
+            dst.execute("DELETE FROM uploads")       # D70: they name what THIS daemon was about to create; in a backup
+            dst.commit()                             # put back later they could name a file recorded long since
             dst.close()
             md5 = md5_file(tmp)
             ctx.store.put_file(tmp, "_state/state.db", md5=md5, size=os.path.getsize(tmp))

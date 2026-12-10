@@ -99,11 +99,21 @@ CREATE INDEX IF NOT EXISTS plan_txn ON plan(txn_id, status);
 
 CREATE TABLE IF NOT EXISTS remote_ops(
   id INTEGER PRIMARY KEY,
-  kind TEXT NOT NULL,           -- REPLACE | REMOVE | MANIFEST
+  kind TEXT NOT NULL,           -- REPLACE | REMOVE | LEFTOVER
   container_id TEXT,
   rel TEXT NOT NULL,            -- path under the area folder on the remote
   history_rel TEXT,             -- where the old copy was (or will be) moved
   status TEXT NOT NULL CHECK(status IN ('PLANNED','MOVED','DONE','CANCELLED')),
+  created_at REAL NOT NULL
+);
+
+-- D70: an object hotswap is about to create on Drive, committed BEFORE the transfer and struck out in the commit that
+-- records the file as SYNCED. What is left here after a crash names the only objects recovery may call its own leftovers.
+CREATE TABLE IF NOT EXISTS uploads(
+  rel TEXT PRIMARY KEY,         -- path under the area folder on the remote
+  container_id TEXT NOT NULL,
+  md5 TEXT NOT NULL,
+  size INTEGER NOT NULL,
   created_at REAL NOT NULL
 );
 

@@ -21,7 +21,7 @@ from .errors import Offline, Refused, RemoteError, VerifyMismatch
 from .lock import SAVED_MODE_XATTR, describe, is_locked, lock_dir, saved_mode_of, unlock_dir, window
 from .policy import cleaner_need
 from .restore import unplaced
-from .sync import MANIFEST
+from .sync import MANIFEST, manifest_rel
 from .util import gb
 
 
@@ -262,7 +262,13 @@ class Recovery:
     def recover_remote(self) -> dict:
         """remote_ops left PLANNED or MOVED: by a crash, or by a transfer or verify that failed (put_file, put_batch
         and put_bytes leave the op open then). The old copy is always safe in history (or still in place). An open op is
-        a claim about the past, not an instruction: it is reconciled against what is there now (D67, B78)."""
+        a claim about the past, not an instruction: it is reconciled against what is there now (D67, B78). Then the
+        uploads that were written down and never recorded (D70)."""
+        out = self._reconcile_ops()
+        out["leftovers"] = self._leftover_uploads()
+        return out
+
+    def _reconcile_ops(self) -> dict:
         ctx = self.ctx
         ops = ctx.db.q("SELECT * FROM remote_ops WHERE status IN ('PLANNED','MOVED') ORDER BY id")
         out = {"checked": len(ops), "marked_dirty": 0, "cancelled": 0, "done": 0, "deferred": 0, "stale": 0,
@@ -352,6 +358,73 @@ class Recovery:
                    f"{c['name']}: Drive does not hold the recorded copy of {sub} after an interrupted replace. {msg}",
                    container_id=c["id"], data={"rel": sub})
         return "waiting"
+
+    # ---- uploads interrupted between the transfer and the record (B69, D70) ----------------------------------------
+    def _leftover_uploads(self) -> int:
+        """Entries of `uploads`: objects hotswap was about to create and never recorded. Returns how many were moved to
+        the history. Drive is asked only about an entry no file row names:
+          - the row is NEW / DIRTY: the entry stays; the next sync recognises an identical object, or replaces it
+          - any other row, no such container, or not under its Drive folder: struck out, Drive is not touched
+          - no row: the file was renamed or deleted before it was ever recorded. The object is moved to the history
+            when its MD5 and size are the ones written down; anything else at that name is somebody else's and stays
+        Never while the container is busy, unmanaged or held, and only in live mode."""
+        ctx = self.ctx
+        if ctx.observe:
+            return 0
+        todo: dict[str, list] = {}
+        for u in ctx.db.q("SELECT * FROM uploads ORDER BY rel"):
+            c = ctx.db.one("SELECT * FROM containers WHERE id=?", (u["container_id"],))
+            if c is None or not u["rel"].startswith(c["drive_path"] + "/"):
+                ctx.store.upload_settled(u["rel"])
+                continue
+            if c["id"] in ctx.busy or not c["managed"] or c["attention"] in ("mass_delete", "root_missing", "journal_mismatch"):
+                continue
+            f = ctx.db.one("SELECT state FROM files WHERE container_id=? AND rel=?",
+                           (c["id"], u["rel"][len(c["drive_path"]) + 1:]))
+            if f is None:
+                todo.setdefault(c["id"], []).append(u)
+            elif f["state"] not in ("NEW", "DIRTY"):
+                ctx.store.upload_settled(u["rel"])
+        if not todo or ctx.dry_run or not self._drive_up():
+            return 0
+        moved = 0
+        for cid, entries in todo.items():
+            try:
+                moved += self._retire_leftovers(ctx.row(cid), entries)
+            except (RemoteError, Offline, Refused, ValueError):
+                continue                             # kept: the next tick asks again
+        return moved
+
+    def _retire_leftovers(self, c, entries: list) -> int:
+        ctx = self.ctx
+        base = c["drive_path"] + "/"
+        live: dict[str, list] = {}
+        for e in ctx.store.lsjson(c["drive_path"], recursive=True):
+            if not e.is_dir:
+                live.setdefault(e.path, []).append(e)
+        named = None
+        n = 0
+        for u in entries:
+            sub = u["rel"][len(base):]
+            es = live.get(sub, [])
+            ours = len(es) == 1 and es[0].md5 == u["md5"] and es[0].size == u["size"]
+            if ours and named is None:
+                # A database that lost commits (B57) can hold an entry of an upload that WAS recorded, perhaps even
+                # offloaded since: the manifest on Drive names it then, and it is the user's file, not a leftover.
+                # No manifest to ask: nothing is moved (RemoteError / ValueError: the entry is kept).
+                named = {m["path"] for m in ctx.store.read_json(manifest_rel(c["drive_path"]))["files"]}
+            local = os.path.join(c["path"], sub) if c["kind"] == "dir" else c["path"]
+            if ours and sub not in named:
+                if os.path.lexists(local):
+                    continue                         # it is there again: the next scan and sync decide
+                if not ctx.store.retire_leftover(u["rel"], md5=u["md5"], size=u["size"], container_id=c["id"]):
+                    continue                         # changed since the listing: looked at again
+                n += 1
+                ctx.oplog.record("recovery", "leftover_upload", f"{sub} in {c['name']}: an interrupted upload had left "
+                                 "this object on Drive and no file names it; it was moved to the Drive history",
+                                 container_id=c["id"], subject=sub)
+            ctx.store.upload_settled(u["rel"])
+        return n
 
     # ---- locks ------------------------------------------------------------------------------------------------------------
     def reconcile_locks(self, rep=None) -> None:

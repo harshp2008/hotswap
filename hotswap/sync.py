@@ -349,9 +349,11 @@ class SyncEngine:
                 ctx.journal.set_file_state(f["id"], "DIRTY")
             ctx.db.update("containers", "id", c["id"], last_change_seen=now)
             return
-        ctx.journal.set_file_state(f["id"], "SYNCED", local_md5=md5, drive_md5=entry.md5, verified_at=now, error=None,
-                                   size=st1.st_size, mtime_ns=st1.st_mtime_ns, inode=st1.st_ino)
-        ctx.db.update("containers", "id", c["id"], generation=ctx.row(c["id"])["generation"] + 1)
+        with ctx.db.tx():                                 # D70: the entry goes in the commit that names the object
+            ctx.journal.set_file_state(f["id"], "SYNCED", local_md5=md5, drive_md5=entry.md5, verified_at=now, error=None,
+                                       size=st1.st_size, mtime_ns=st1.st_mtime_ns, inode=st1.st_ino)
+            ctx.db.update("containers", "id", c["id"], generation=ctx.row(c["id"])["generation"] + 1)
+            ctx.store.upload_settled(f"{c['drive_path']}/{f['rel']}")
         self._add_uploaded(st1.st_size)
         res.uploaded += 1
         res.bytes += st1.st_size
