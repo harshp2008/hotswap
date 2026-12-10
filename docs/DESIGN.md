@@ -175,7 +175,7 @@ A file's record also stores size, `mtime_ns`, inode, the local MD5 from the last
 2. It writes the transaction and every plan row in one database commit. No file has been touched yet.
 3. It takes a systemd delay inhibitor so suspend or shutdown waits for the current batch.
 4. It locks the container root (`chmod 000`) and checks that no process has an open file, working directory or mapping inside it. Any hit cancels the transaction and unlocks.
-5. For each planned file it re-verifies: size, `mtime_ns` and inode equal the record, the local MD5 is recomputed, and Drive reports the same size and MD5. The stat is read again after hashing. Any difference marks the file DIRTY and removes it from the plan.
+5. For each planned file it re-verifies: size, `mtime_ns` and inode equal the record, the local MD5 is recomputed, and Drive reports the same size and MD5. The stat is read again after hashing. Any difference marks the file DIRTY and removes it from the plan. A planned file that is missing on Drive cancels the whole offload before any delete: a container that was open is opened again and the file uploaded (B80). In a container that was already locked, a file that is missing or differs on Drive does the same, with nothing marked in the lock and an urgent notice that asks for a restore (D72).
 6. It deletes files in batches. After each batch it commits DONE for those rows and sets those files to EVICTED.
 7. It removes empty subfolders, keeps the locked container root, sets the container to PARTIAL or OFFLOADED, writes the summary to the log and sends a notification.
 
@@ -210,6 +210,11 @@ to history) is compared with what is there now, at the start and at every tick (
 | No live copy, the history copy has the recorded MD5 | Copied back from history on Drive (adds, never overwrites) |
 | Drive lacks the recorded copy, container open | The file is marked DIRTY and the next sync uploads it |
 | Drive lacks the recorded copy, container locked | Nothing inside the lock is touched; notice `drive_op_waiting`; handled once the container is restored |
+
+**An unfinished upload.** Before each upload the daemon writes the object's path, MD5 and size to the `uploads` table. If
+it is killed after the bytes reach Drive and the file is then renamed or deleted, recovery finds the object by that entry
+and, only if its MD5 and size match and nothing else names it, moves it to the Drive history (D70). An object without an
+entry is never touched.
 
 **Your own deletions.** A SYNCED file that vanishes with no journal row becomes USER\_DELETED. After `delete_grace_hours` (24 by default) the daemon moves its Drive copy to the Drive trash, which keeps it recoverable. If more than `max_user_delete_pct` (20 by default) of a container, or more than 500 files, vanish within one scan interval, or the whole container root disappears, nothing is propagated. The container goes to ATTENTION and you are asked whether to restore the files from Drive or confirm the deletion. This protects against an accidental `rm -r` the same way rclone's `--max-delete` does. The grace is time that really passed, not the difference of two dates, and it waits while the daemon pauses for the clock (D63, D64; see "Clock jumping forward").
 
