@@ -1,0 +1,15 @@
+dir  history.after_op_planned    restore {'local_outcome': 'placed'}  row SYNCED row==live True violations 0 dup 0 lost [] three-in-drive False backoff 1
+dir  upload.after_planned        restore {'local_outcome': 'placed'}  row SYNCED row==live True violations 0 dup 0 lost [] three-in-drive False backoff 1
+dir  drive.upload_started        restore {'local_outcome': 'placed'}  row SYNCED row==live True violations 1 dup 1 lost [] three-in-drive False backoff 0
+dir  upload.after_transfer       restore {'local_outcome': 'placed'}  row SYNCED row==live True violations 0 dup 0 lost [] three-in-drive True backoff 1
+dir  sync.after_upload           restore {'local_outcome': 'placed'}  row SYNCED row==live True violations 0 dup 0 lost [] three-in-drive True backoff 0
+dir  manifest.after_tmp_written  restore {'local_outcome': 'placed'}  row SYNCED row==live True violations 0 dup 0 lost [] three-in-drive True backoff 1
+dir  manifest.after_history_move restore {'local_outcome': 'placed'}  row SYNCED row==live True violations 0 dup 0 lost [] three-in-drive True backoff 1
+file history.after_op_planned    restore {'local_outcome': 'placed'}  row SYNCED row==live True violations 0 dup 0 lost [] three-in-drive False backoff 1
+file upload.after_planned        restore {'local_outcome': 'placed'}  row SYNCED row==live True violations 1 dup 0 lost [] three-in-drive False backoff 1
+file drive.upload_started        restore {'local_outcome': 'placed'}  row SYNCED row==live True violations 1 dup 1 lost [] three-in-drive False backoff 0
+file upload.after_transfer       restore {'local_outcome': 'placed'}  row SYNCED row==live True violations 0 dup 0 lost [] three-in-drive True backoff 1
+file sync.after_upload           restore {'local_outcome': 'placed'}  row SYNCED row==live True violations 0 dup 0 lost [] three-in-drive True backoff 0
+file manifest.after_tmp_written  restore {'local_outcome': 'placed'}  row SYNCED row==live True violations 0 dup 0 lost [] three-in-drive True backoff 1
+file manifest.after_history_move restore {'local_outcome': 'placed'}  row SYNCED row==live True violations 0 dup 0 lost [] three-in-drive True backoff 1
+(True, '')

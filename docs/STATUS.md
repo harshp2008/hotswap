@@ -1,8 +1,9 @@
 # Status
 
-Last updated 2026-12-10, after run hardening-bundle. Final suite: `docs/experiments/2026-12-10-2106-hardening-final-rerun.md`
-(1791 run, 1773 passed, 0 failed, 18 skipped; the run before it failed one kill test, B81). `main` is at `7d133b5` (`b78-b75` merged); branch `hardening-bundle` off it (not pushed, not merged);
-report: `docs/REPORT-hardening-bundle.md`. Revert point: `7d133b5`. Campaign 2000 x 60 on the final code: 0 failed.
+Last updated 2026-12-11, after run sync-overlap. Final suites: `docs/experiments/2026-12-11-0028-sync-overlap-final-1.md` and
+`2026-12-11-0052-sync-overlap-final-2.md` (each 1965 run, 1947 passed, 0 failed, 18 skipped). `main` is at `f3ca830`
+(`hardening-bundle` merged); branch `sync-overlap` off it (not pushed, not merged); report: `docs/REPORT-sync-overlap.md`.
+Revert point: `f3ca830`. Campaign 2000 x 60 on the final code: 0 failed; 40 of 40 daemon kills passed.
 
 ## Done
 
@@ -27,6 +28,7 @@ report: `docs/REPORT-hardening-bundle.md`. Revert point: `7d133b5`. Campaign 200
 | clock-purge-grace | History purge and delete grace measure time with the clock ledger (D63) and wait in a clock pause, one notice per pause (D64); newest history version kept by name and by counter (D65); ledger stretch ends are not exact (D66); invariant I9 in the campaign; B73, B74, B77 fixed, B75, B76, B78 open; campaign 2000 x 60, 1 failed (seed 1706, B78) | `docs/REPORT-clock-purge-grace.md`, `tests/test_clock_purge_grace.py`, `docs/experiments/2026-12-08-purgegrace-summary.md` |
 | b78-b75 | Recovery reconciles an open Drive operation with the live object, the history copy and the record, and never marks DIRTY inside a lock (D67; B78, B79); an offload that must upload a file first is cancelled before any delete (B80); the cleaner runs on a monotonic clock (D68, B75); `history-restore` refuses to guess after a wrong date (D69, B76); campaign 2000 x 60, 0 failed | `docs/REPORT-b78-b75.md`, `tests/test_b78_remote_ops.py`, `test_b75_cleaner_timer.py`, `test_b76_history_restore_order.py`, `docs/experiments/2026-12-08-b78b75-summary.md` |
 | hardening-bundle | Every upload is written down before its transfer and recovery moves its own leftover to history (B69, D70); dry-run finishes a killed manifest replace (B70, D71); an offload of an already locked container is cancelled before any delete when Drive cannot vouch for a file (B80, D72); runbook rehearsed again and corrected; `_unmanaged` on the real partition left alone (tested) and ignored by the real-area check (D73); B81 found, open | `docs/REPORT-hardening-bundle.md`, `tests/test_b69_leftover_uploads.py`, `test_b70_dry_run_repair.py`, `test_b80_partial_container.py`, `test_hardening_stage4.py`, `test_unmanaged_folder.py`, `test_real_area_check.py`, `docs/experiments/2026-12-10-hardening-summary.md` |
+| sync-overlap | A typed `hotswap sync` never runs beside the daemon's own sync (B82, D74); the "nothing can be offloaded" notice names a clock set-back, the folders and the date (D75); `hotswap verify` knows `PENDING_REPAIR` (D76); a failing daemon-kill test keeps its sandbox and evidence; campaign step `overlap`; B83, B84 found, open | `docs/REPORT-sync-overlap.md`, `tests/test_sync_overlap.py`, `test_set_back_notice.py`, `test_pending_repair.py`, `tests/harness/overlap.py`, `killproof.py`, `docs/experiments/2026-12-11-sync-overlap-summary.md` |
 
 ## Not built on purpose
 
@@ -39,10 +41,10 @@ report: `docs/REPORT-hardening-bundle.md`. Revert point: `7d133b5`. Campaign 200
 ## To do next
 
 1. **Your steps: follow `docs/PHASE7-RUNBOOK.md` and paste the outputs back** (the real first run). Before it, merge
-   `hardening-bundle` into `main` if you are happy with `docs/REPORT-hardening-bundle.md` ("Read this first").
+   `sync-overlap` into `main` if you are happy with `docs/REPORT-sync-overlap.md` ("Read this first"): step 3.3 types `hotswap sync`.
 2. Phase 8: the systemd unit and linger.
 3. Build the quarantine before the first container that holds irreplaceable data (D57).
-4. Decide the two questions of `docs/REPORT-hardening-bundle.md` (neither blocks step 1) and the open points in `docs/REPORT-q2-q4-q5.md` (3 and 4) and `docs/REPORT-review.md`.
+4. Decide the three questions of `docs/REPORT-sync-overlap.md` (none blocks step 1) and the open points in `docs/REPORT-q2-q4-q5.md` (3 and 4) and `docs/REPORT-review.md`.
 5. A GUI over the hook form.
 
 ## Known limitations of the tests
@@ -52,7 +54,8 @@ report: `docs/REPORT-hardening-bundle.md`. Revert point: `7d133b5`. Campaign 200
 - Hooks and `.desktop` files were never displayed by a real desktop or run under systemd.
 - Locking is `chmod 000` by the same user: it stops accidents and launchers, not the user or root.
 - Several concurrent API clients are exercised lightly (one writer thread); there is no stress test. Races found in review
-  (B10, B11) are fixed one by one; there is no global lock.
+  (B10, B11) are fixed one by one. Since B82 one lock covers the worker's jobs, its ticks and a typed sync (D74); other commands
+  that write to Drive, such as `history-restore` (B84), do not take it.
 - The random test (`tests/test_random_ops.py`) runs 6 seeds by default; `HOTSWAP_RANDOM_SEEDS`, `HOTSWAP_RANDOM_STEPS` and
   `HOTSWAP_RANDOM_SEED_BASE` widen it (150 x 60 ran once in review2). The integrity random test
   (`tests/test_integrity_random.py`, adds rot, in-use, clock jumps, stale listings) runs a few seeds in the suite;
@@ -63,6 +66,9 @@ report: `docs/REPORT-hardening-bundle.md`. Revert point: `7d133b5`. Campaign 200
 
 ## Bugs
 
-See `docs/BUGS.md`: 81 found, 80 fixed, 1 open: B81 (after a daemon was killed, `hotswap verify` can list hotswap's
-own scratch manifest as `EXTRA` until the next sync that is due, a minute or more). No file is affected. Suspected, not
-tested: a typed `hotswap sync` can overlap the daemon's own sync (`docs/experiments/2026-12-10-hardening-b81-cause.md`).
+See `docs/BUGS.md`: 84 found, 81 fixed, 3 open, each waiting for a decision (`docs/REPORT-sync-overlap.md`):
+
+- B81: after a daemon was killed, `hotswap verify` can list hotswap's own scratch manifest as `EXTRA` until the next sync
+  that is due. No file is affected. Since B82 was fixed: 0 of 80 kills under load (5 of 80 before).
+- B83: a file edited while the date was ahead is not uploaded by itself until the date catches up.
+- B84: `history-restore` can run beside the daemon's sync of the same container.

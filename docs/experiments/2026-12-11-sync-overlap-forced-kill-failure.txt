@@ -1,0 +1,30 @@
+Stage 4, forced failure: a byte of one file changed on Drive behind the daemon's back (2026-12-11). What pytest prints:
+E   AssertionError: {'id': 1, 'ok': True, 'result': {'job': 1, 'result': {'containers': [{'container': 'hotswap-trial', 'counts': {'MISMAT...824-4a1d-86c7-8caf477f5baf', ...}], 'counts': {'MISMATCH': 1, 'OK': 26}, 'ok': False, 'problems': 1}, 'state': 'done'}}
+E   assert ([('MISMATCH',...'d3/f03.bin')] == [('EXTRA', 'd...hotswap-tmp')]
+E     At index 0 diff: ('MISMATCH', 'drive', 'd3/f03.bin') != ('EXTRA', 'drive', '.hotswap-manifest.json.hotswap-tmp')
+E     Use -v to get more diff)
+E   AssertionError: forced: {'id': 1, 'ok': True, 'result': {'job': 1, 'result': {'containers': [{'container': 'hotswap-trial', 'counts': {'MISMAT...824-4a1d-86c7-8caf477f5baf', ...}], 'counts': {'MISMATCH': 1, 'OK': 26}, 'ok': False, 'problems': 1}, 'state': 'done'}}
+E   assert ([('MISMATCH',...'d3/f03.bin')] == [('EXTRA', 'd...hotswap-tmp')]
+E     At index 0 diff: ('MISMATCH', 'drive', 'd3/f03.bin') != ('EXTRA', 'drive', '.hotswap-manifest.json.hotswap-tmp')
+E     Use -v to get more diff)
+E     evidence: /tmp/hotswap-sandbox.fk6bkpo5/evidence.txt
+E     sandbox kept: /tmp/hotswap-sandbox.fk6bkpo5/world
+
+Sections of the kept evidence.txt:
+1:===== what failed =====
+19:===== hotswap verify hotswap-trial =====
+216:===== hotswap detail hotswap-trial =====
+274:===== hotswap status =====
+338:===== hotswap jobs =====
+745:===== journal =====
+746:-- containers: 1 row(s), newest first
+748:-- files: 27 row(s), newest first
+776:-- txns: 0 row(s), newest first
+777:-- plan: 0 row(s), newest first
+778:-- remote_ops: 0 row(s), newest first
+779:-- uploads: 0 row(s), newest first
+780:-- notices: 0 row(s), newest first
+781:-- oplog: 2 row(s), newest first
+785:===== Drive folder =====
+824:===== area =====
+862:===== daemon.log =====

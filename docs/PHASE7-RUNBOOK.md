@@ -305,7 +305,11 @@ hotswap sync hotswap-trial
 ```
 
 **Expect:** `"uploaded": 5`, `"errors": []`, `"manifest_written": true`. If the daemon already synced it on its own
-(after 10 quiet minutes), `uploaded` is 0, which is fine.
+(after 10 quiet minutes), `uploaded` is 0 and `manifest_written` is `false`, which is fine.
+
+The command can take a little longer than the upload itself: if the daemon is syncing at that moment, it waits for the
+daemon to finish and then runs (B82, D74). That is normal; leave it. You can look with `hotswap status` in a second
+terminal meanwhile. Only if it ends with `[busy]` after an hour, stop and paste.
 
 ```bash
 rclone lsf -R --files-only gdrive:HotSwap/hotswap1
@@ -454,7 +458,8 @@ hotswap verify hotswap-trial; echo "exit $?"
 ```
 
 **Expect:** `ok   hotswap-trial: OK 5` (the four files and the `.hotswap-id` marker), then `all verified: OK 5`, then
-`exit 0`. Any `MISMATCH`, `MISSING`, `EXTRA` or `UNREADABLE` line, or `exit 4`, means stop and paste it.
+`exit 0`. Any `MISMATCH`, `MISSING`, `EXTRA` or `UNREADABLE` line, or `exit 4`, means stop and paste it. A
+`PENDING_REPAIR` line is no problem: hotswap finishes an interrupted write of its own by itself (D76).
 `hotswap verify --all` does the same for every container (it reads every byte of the area: it can take long).
 **Paste back:** the output.
 

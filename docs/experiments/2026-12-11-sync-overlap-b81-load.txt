@@ -1,0 +1,176 @@
+B81 under load: 80 real daemon kills in the middle of an offload, 20 at a time (tests/test_integrity_daemon_kill.py -k 'sigkill and offload', seeds 200 to 279).
+before = hotswap/ of f3ca830 (main); after = hotswap/ of 461f003; the same tests on both sides.
+
+Fri Dec 11 12:28:17 AM IST 2026
+WatchDogs2 rc 1
+Fri Dec 11 12:32:33 AM IST 2026
+before cases that passed 80 | verify was not clean at once (B81) in 5 | waited, s: [33.7, 36.0, 39.5, 40.2, 44.8]
+0
+Fri Dec 11 12:32:33 AM IST 2026
+WatchDogs2 rc 1
+Fri Dec 11 12:36:02 AM IST 2026
+after cases that passed 80 | verify was not clean at once (B81) in 0 | waited, s: []
+0
+
+== before, one line per case
+{"op": "offload", "seed": 200, "delay": 4.094, "duration": 13.933, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 201, "delay": 11.772, "duration": 13.738, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 202, "delay": 7.322, "duration": 10.853, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 203, "delay": 8.087, "duration": 16.434, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 204, "delay": 4.493, "duration": 16.545, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 205, "delay": 6.952, "duration": 12.399, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 206, "delay": 12.17, "duration": 14.586, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 207, "delay": 8.495, "duration": 12.116, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 208, "delay": 2.662, "duration": 10.834, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 209, "delay": 9.884, "duration": 13.158, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 210, "delay": 3.908, "duration": 13.249, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 44.8, "ok": true}
+{"op": "offload", "seed": 211, "delay": 3.738, "duration": 9.536, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 212, "delay": 6.618, "duration": 11.355, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 213, "delay": 9.438, "duration": 15.213, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 214, "delay": 4.191, "duration": 11.958, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 215, "delay": 4.0, "duration": 13.386, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 40.2, "ok": true}
+{"op": "offload", "seed": 216, "delay": 6.869, "duration": 15.255, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 217, "delay": 2.988, "duration": 12.693, "left": {"open_txns": 0, "states": {"DIRTY": 1, "SYNCED": 26}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 218, "delay": 12.044, "duration": 12.729, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 219, "delay": 6.414, "duration": 10.25, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 220, "delay": 8.663, "duration": 12.272, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 221, "delay": 3.342, "duration": 10.785, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 222, "delay": 3.654, "duration": 11.062, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 223, "delay": 8.703, "duration": 10.061, "left": {"open_txns": 1, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 224, "delay": 3.165, "duration": 10.161, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 225, "delay": 4.524, "duration": 9.743, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 226, "delay": 3.441, "duration": 9.92, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 227, "delay": 9.345, "duration": 10.367, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 228, "delay": 6.098, "duration": 10.454, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 229, "delay": 2.748, "duration": 9.474, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 230, "delay": 10.434, "duration": 10.731, "left": {"open_txns": 1, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 231, "delay": 1.899, "duration": 9.655, "left": {"open_txns": 0, "states": {"DIRTY": 1, "SYNCED": 26}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 232, "delay": 5.032, "duration": 10.345, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 233, "delay": 4.995, "duration": 8.62, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 234, "delay": 3.161, "duration": 9.226, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 235, "delay": 8.521, "duration": 9.224, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 236, "delay": 4.061, "duration": 8.695, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 237, "delay": 2.136, "duration": 8.345, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 238, "delay": 2.465, "duration": 11.728, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 239, "delay": 9.203, "duration": 12.247, "left": {"open_txns": 1, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 240, "delay": 6.787, "duration": 10.469, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 241, "delay": 7.944, "duration": 10.188, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 242, "delay": 3.851, "duration": 10.948, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 243, "delay": 5.51, "duration": 11.439, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 244, "delay": 5.399, "duration": 9.97, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 245, "delay": 7.363, "duration": 9.903, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 246, "delay": 4.828, "duration": 10.354, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 247, "delay": 6.695, "duration": 10.255, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 248, "delay": 5.565, "duration": 10.212, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 249, "delay": 1.923, "duration": 10.366, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 250, "delay": 2.033, "duration": 9.754, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 251, "delay": 8.035, "duration": 9.555, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 252, "delay": 9.693, "duration": 9.795, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 253, "delay": 7.815, "duration": 9.003, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 254, "delay": 3.418, "duration": 9.975, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 255, "delay": 8.545, "duration": 8.706, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 256, "delay": 5.04, "duration": 8.921, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 257, "delay": 4.619, "duration": 8.486, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 258, "delay": 4.023, "duration": 11.863, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 33.7, "ok": true}
+{"op": "offload", "seed": 259, "delay": 11.159, "duration": 11.53, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 260, "delay": 3.384, "duration": 12.202, "left": {"open_txns": 0, "states": {"DIRTY": 1, "SYNCED": 26}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 261, "delay": 6.215, "duration": 11.831, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 262, "delay": 7.203, "duration": 13.131, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 263, "delay": 3.19, "duration": 11.833, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 264, "delay": 4.985, "duration": 12.218, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 36.0, "ok": true}
+{"op": "offload", "seed": 265, "delay": 7.275, "duration": 12.297, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 266, "delay": 3.479, "duration": 11.907, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 267, "delay": 3.905, "duration": 13.205, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 268, "delay": 3.987, "duration": 13.994, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 269, "delay": 5.591, "duration": 13.644, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 270, "delay": 4.552, "duration": 13.226, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 271, "delay": 9.294, "duration": 14.994, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 272, "delay": 2.344, "duration": 14.513, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 39.5, "ok": true}
+{"op": "offload", "seed": 273, "delay": 8.126, "duration": 16.33, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 274, "delay": 11.523, "duration": 15.027, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 275, "delay": 11.507, "duration": 15.223, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 276, "delay": 11.071, "duration": 14.263, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 277, "delay": 9.936, "duration": 10.953, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 278, "delay": 4.084, "duration": 4.16, "left": {"open_txns": 1, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 279, "delay": 2.907, "duration": 3.934, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+== after, one line per case
+{"op": "offload", "seed": 200, "delay": 4.887, "duration": 16.631, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 201, "delay": 13.238, "duration": 15.448, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 202, "delay": 12.73, "duration": 18.868, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 203, "delay": 9.425, "duration": 19.154, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 204, "delay": 4.592, "duration": 16.909, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 205, "delay": 11.471, "duration": 20.459, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 206, "delay": 14.013, "duration": 16.794, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 207, "delay": 11.01, "duration": 15.702, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 208, "delay": 4.462, "duration": 18.162, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 209, "delay": 12.497, "duration": 16.636, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 210, "delay": 5.807, "duration": 19.687, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 211, "delay": 8.048, "duration": 20.532, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 212, "delay": 10.225, "duration": 17.544, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 213, "delay": 10.124, "duration": 16.319, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 214, "delay": 6.718, "duration": 19.168, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 215, "delay": 5.762, "duration": 19.283, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 216, "delay": 6.983, "duration": 15.51, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 217, "delay": 4.211, "duration": 17.89, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 218, "delay": 17.049, "duration": 18.018, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 219, "delay": 12.483, "duration": 19.95, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 220, "delay": 6.627, "duration": 9.388, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 221, "delay": 2.88, "duration": 9.293, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 222, "delay": 3.102, "duration": 9.391, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 223, "delay": 7.975, "duration": 9.219, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 224, "delay": 2.916, "duration": 9.361, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 225, "delay": 4.266, "duration": 9.186, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 226, "delay": 3.158, "duration": 9.105, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 227, "delay": 8.269, "duration": 9.173, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 228, "delay": 5.241, "duration": 8.986, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 229, "delay": 2.647, "duration": 9.125, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 230, "delay": 8.44, "duration": 8.68, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 231, "delay": 1.761, "duration": 8.953, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 232, "delay": 4.398, "duration": 9.042, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 233, "delay": 4.943, "duration": 8.531, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 234, "delay": 3.172, "duration": 9.258, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 235, "delay": 8.925, "duration": 9.661, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 236, "delay": 4.139, "duration": 8.86, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 237, "delay": 2.41, "duration": 9.419, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 238, "delay": 1.922, "duration": 9.146, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 239, "delay": 7.017, "duration": 9.339, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 240, "delay": 6.512, "duration": 10.044, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 241, "delay": 7.509, "duration": 9.631, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 242, "delay": 3.348, "duration": 9.517, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 243, "delay": 4.645, "duration": 9.644, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 244, "delay": 5.379, "duration": 9.933, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 245, "delay": 7.17, "duration": 9.644, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 246, "delay": 4.317, "duration": 9.258, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 247, "delay": 6.181, "duration": 9.468, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 248, "delay": 4.756, "duration": 8.729, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 249, "delay": 1.752, "duration": 9.445, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 250, "delay": 2.047, "duration": 9.822, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 251, "delay": 7.756, "duration": 9.224, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 252, "delay": 9.221, "duration": 9.318, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 253, "delay": 7.958, "duration": 9.168, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 254, "delay": 2.972, "duration": 8.676, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 255, "delay": 8.901, "duration": 9.069, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 256, "delay": 5.154, "duration": 9.123, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 257, "delay": 4.856, "duration": 8.921, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 258, "delay": 3.299, "duration": 9.727, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 259, "delay": 10.001, "duration": 10.334, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 260, "delay": 3.804, "duration": 13.717, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 261, "delay": 7.154, "duration": 13.619, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 262, "delay": 7.357, "duration": 13.413, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 263, "delay": 3.452, "duration": 12.803, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 264, "delay": 5.286, "duration": 12.956, "left": {"open_txns": 1, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 265, "delay": 7.549, "duration": 12.759, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 266, "delay": 3.683, "duration": 12.604, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 267, "delay": 3.847, "duration": 13.011, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 268, "delay": 3.617, "duration": 12.695, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 269, "delay": 3.8, "duration": 9.273, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 270, "delay": 2.93, "duration": 8.515, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 271, "delay": 5.402, "duration": 8.715, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 272, "delay": 1.444, "duration": 8.941, "left": {"open_txns": 0, "states": {"SYNCED": 27}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 273, "delay": 4.672, "duration": 9.388, "left": {"open_txns": 1, "states": {"EVICTING": 26, "SYNCED": 1}, "container": "LOCAL"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 274, "delay": 6.511, "duration": 8.492, "left": {"open_txns": 1, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 275, "delay": 6.728, "duration": 8.901, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 276, "delay": 6.597, "duration": 8.499, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 277, "delay": 8.409, "duration": 9.269, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 278, "delay": 9.362, "duration": 9.536, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
+{"op": "offload", "seed": 279, "delay": 6.737, "duration": 9.116, "left": {"open_txns": 0, "states": {"EVICTED": 26, "SYNCED": 1}, "container": "OFFLOADED"}, "b81_s": 0.0, "ok": true}
