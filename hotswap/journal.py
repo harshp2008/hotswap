@@ -23,6 +23,10 @@ NEW, DIRTY, SYNCED, EVICTING, EVICTED, RESTORING, USER_DELETED, LOST = (
 UNVERIFIED = "UNVERIFIED"
 FILE_STATES = (NEW, DIRTY, SYNCED, EVICTING, EVICTED, RESTORING, USER_DELETED, LOST, UNVERIFIED)
 
+# D72: the note (`files.error`) of a SYNCED row whose Drive copy an offload found missing inside a LOCKED container. The
+# row stays SYNCED there (nothing is ever synced inside a lock); the first scan of the open container makes it DIRTY.
+MISSING_ON_DRIVE = "missing on Drive: will be uploaded again"
+
 # state -> states it may move to. Anything else raises IllegalTransition.
 ALLOWED: dict[str, frozenset[str]] = {
     NEW: frozenset({SYNCED, USER_DELETED}),                       # NEW deleted before upload simply loses its row

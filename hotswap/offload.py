@@ -24,11 +24,13 @@ import stat
 from .errors import AreaUnmounted, Cancelled, HotswapError, Offline, RemoteError, Refused
 from .events import CancelToken
 from .faults import crashpoint
+from .journal import MISSING_ON_DRIVE
 from .lock import describe, is_locked, lock_dir, unlock_dir, window
 from .safepath import UnsafePath, lstat_at, md5_at, open_dir, rmdir_at, split_rel
 
 # our own marker files: never evicted, never counted for the container state (D24)
 MARKERS = (".hotswap-id", ".hotswap-keep")
+DRIVE_DIFFERS = "Drive copy differs from the verified one"
 
 
 # walk problems that mean "there is something here the database does not describe and no sync can upload" (B33):
@@ -230,8 +232,11 @@ class OffloadEngine:
                 for r in rows:
                     ctx.journal.set_file_state(r["id"], "EVICTING")
             crashpoint("evict.after_evicting_marks")
-            pending = self._verify_all(c, tid, rows, cancel, cancelled)
+            self._not_on_drive = []
+            pending = self._verify_all(c, tid, rows, cancel, cancelled, locked=is_dir and not was_open)
             crashpoint("evict.after_verify_all")
+            if is_dir and not was_open and self._not_on_drive:
+                return self._cancel_locked(c, tid, saved, pending, cancelled, who, oplog_kind)
             first = self._upload_first(c, rows) if (is_dir and was_open) else []
             if first and pending:
                 # B80: a row the verify made DIRTY (missing on Drive, or changed) would sit inside the lock, where
@@ -271,12 +276,18 @@ class OffloadEngine:
                 live = self._live_listing(c)
                 outcomes = []
                 for r in batch:
-                    outcomes.append((r, ("to_synced", "no longer in live mode") if ctx.dry_run else self._one_guarded(c, r, live)))
+                    if is_dir and not was_open and self._not_on_drive:     # D72: nothing more is deleted after it
+                        o = ("to_synced", f"cancelled: {self._not_on_drive[0][0]} is not on Drive any more")
+                    else:
+                        o = ("to_synced", "no longer in live mode") if ctx.dry_run else self._one_guarded(c, r, live)
+                        if is_dir and not was_open:
+                            o = self._in_the_lock(r, o)
+                    outcomes.append((r, o))
                 with ctx.db.tx():
                     ok = [r["rel"] for r, o in outcomes if o[0] == "done"]
                     for r, o in outcomes:
                         if o[0] == "done":
-                            ctx.journal.set_file_state(r["id"], "EVICTED")
+                            ctx.journal.set_file_state(r["id"], "EVICTED", error=None)
                         else:
                             self._cancel_row(tid, r, o)
                             cancelled.append((r["rel"], o[1]))
@@ -284,6 +295,9 @@ class OffloadEngine:
                 done_rels += ok
                 crashpoint("evict.after_batch_done")
                 ctx.events.emit("progress", op="offload", container=cid, done=len(done_rels), total=len(rows))
+                if is_dir and not was_open and self._not_on_drive:
+                    self._tell_not_on_drive(c, done_rels)
+                    break
             if pending:                                                  # cancelled at a batch boundary
                 self._cancel_rows_back(tid, pending, "cancelled")
                 cancelled += [(r["rel"], "cancelled") for r in pending]
@@ -300,7 +314,42 @@ class OffloadEngine:
         finally:
             ctx.inhibitor.release()
 
-    def _verify_all(self, c, tid, rows, cancel, cancelled: list) -> list:
+    # ---- a container that was locked before this offload (D72) --------------------------------------------------------
+    def _in_the_lock(self, r, o: tuple) -> tuple:
+        """An outcome inside a container that was locked already. Never DIRTY there: it is never synced, so the record
+        would say "not on Drive" until a restore. The row stays SYNCED, with the reason on it (a file missing on Drive
+        becomes DIRTY at the first scan of the open container), and the file ends the offload."""
+        if o[0] == "to_dirty" or (o[0] == "to_synced" and o[1] == DRIVE_DIFFERS):
+            self._not_on_drive.append((r["rel"], o[1]))
+            return ("to_synced", o[1])
+        return o
+
+    def _cancel_locked(self, c, tid, saved, pending, cancelled, who, oplog_kind) -> dict:
+        """B80 for a PARTIAL container: the verify found a file that cannot be vouched for on Drive. Nothing has been
+        deleted yet: the whole offload is cancelled and the container stays PARTIAL and locked, exactly as it was."""
+        ctx = self.ctx
+        rels = [rel for rel, _why in self._not_on_drive]
+        code = "drive_changed" if all(why == DRIVE_DIFFERS for _rel, why in self._not_on_drive) else "upload_first"
+        why = f"{len(rels)} file(s) are not safely on Drive ({rels[0]}: {self._not_on_drive[0][1]})"
+        self._cancel_rows_back(tid, pending, why)
+        cancelled += [(r["rel"], why) for r in pending]
+        crashpoint("evict.after_cancel")
+        self._tell_not_on_drive(c, [])
+        self._finish_lock_state(c, saved, tid, f"cancelled: {why}; nothing was deleted")
+        ctx.oplog.record(who, oplog_kind, f"{c['name']}: offload cancelled, {why}; nothing was deleted",
+                         container_id=c["id"], txn_id=tid)
+        return {"container": c["name"], "refused": code, "txn": tid, "files": rels[:10], "cancelled": cancelled}
+
+    def _tell_not_on_drive(self, c, done_rels: list) -> None:
+        rels = [rel for rel, why in self._not_on_drive if why != DRIVE_DIFFERS]      # that one has its own notice
+        if rels:
+            self.ctx.notice("drive_missing", "urgent", f"{c['name']}: {rels[0]}{f' and {len(rels) - 1} more' if rels[1:] else ''} "
+                            f"cannot be offloaded ({dict(self._not_on_drive)[rels[0]]}). " +
+                            (f"The offload stopped after {len(done_rels)} file(s). " if done_rels else "Nothing was deleted. ") +
+                            "Restore the container, and what Drive lacks is uploaded again.",
+                            container_id=c["id"], data={"files": rels[:50]})
+
+    def _verify_all(self, c, tid, rows, cancel, cancelled: list, *, locked: bool = False) -> list:
         """Verify EVERY planned file (stat, local MD5, live Drive size + MD5) before the first delete. Files that
         fail leave the transaction here; returns the ones that passed. Deletes nothing."""
         ctx = self.ctx
@@ -310,6 +359,8 @@ class OffloadEngine:
             if cancel.cancelled:
                 break
             o = self._one_guarded(c, r, live, delete=False)
+            if locked:
+                o = self._in_the_lock(r, o)
             if o[0] == "done":
                 passed.append(r)
             else:
@@ -424,12 +475,12 @@ class OffloadEngine:
                     return ("to_dirty", "changed since the last verification")
                 e = live.get(f["rel"])
                 if e is None:
-                    return ("to_dirty", "missing on Drive: will be uploaded again")
+                    return ("to_dirty", MISSING_ON_DRIVE)
                 if e.size != f["size"] or e.md5 != f["drive_md5"]:
                     ctx.db.update("containers", "id", c["id"], attention="drive_changed")
                     ctx.notice("drive_changed", "urgent", f"{c['name']}: the Drive copy of {f['rel']} differs from what was "
                                "verified (changed on Drive?). Nothing was deleted.", container_id=c["id"])
-                    return ("to_synced", "Drive copy differs from the verified one")
+                    return ("to_synced", DRIVE_DIFFERS)
                 md5, hst = md5_at(pfd, name)                           # recomputed locally, never trusted from the DB
                 if (hst.st_size, hst.st_mtime_ns, hst.st_ino) != (st1.st_size, st1.st_mtime_ns, st1.st_ino):
                     return ("to_dirty", "replaced while it was being opened")

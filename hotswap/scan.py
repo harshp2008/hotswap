@@ -10,7 +10,7 @@ import tomllib
 import unicodedata
 from dataclasses import dataclass, field
 
-from .journal import Journal
+from .journal import MISSING_ON_DRIVE, Journal
 from .util import Clock, gb, is_sparse, read_xattrs
 
 ID_MARKER = ".hotswap-id"
@@ -583,6 +583,11 @@ def scan_container(db, jr: Journal, cfg, clock: Clock, c, *, mode_check=None) ->
                 if not same:
                     jr.set_file_state(r["id"], "DIRTY", **cols)
                     res.changed += 1
+                    changed_manifest = True
+                elif r["error"] == MISSING_ON_DRIVE and e.type == "file":
+                    # D72: an offload of the locked container found its Drive copy missing. Open again: uploaded now
+                    # (or recognised, if it is there after all). Not an edit: last_change_seen stays.
+                    jr.set_file_state(r["id"], "DIRTY", **cols)
                     changed_manifest = True
                 elif not meta_same:                 # only xattrs or sparseness: same bytes, a new manifest is enough
                     db.update("files", "id", r["id"], xattrs=e.xattrs, sparse=int(e.sparse))

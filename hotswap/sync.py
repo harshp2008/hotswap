@@ -237,6 +237,7 @@ class SyncEngine:
                     return res
             ctx.db.update("containers", "id", cid, last_verified=now)
             self._ok(ctx.row(cid))
+            ctx.clear_notice("drive_missing", cid)       # D72: every file of it is on Drive again
         return res
 
     def _manifest_ok(self, c) -> bool:

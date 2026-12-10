@@ -20,6 +20,7 @@ from .db import Database
 from .errors import (AreaUnmounted, AuthBroken, Cancelled, ConfigError, DiskFull, DuplicateName, HotswapError, Offline,
                      RateLimited, Refused, RemoteError, VerifyMismatch)
 from .events import CancelToken
+from .journal import MISSING_ON_DRIVE
 from .lock import describe, window
 from .offload import MARKERS, OffloadEngine
 from .oplog import UNDOABLE_OPS
@@ -230,10 +231,11 @@ class Service:
                 continue
             col = ctx.db.one("SELECT name FROM collections WHERE id=?", (r["collection_id"],))
             cid = r["id"]
-            rows = ctx.db.q("SELECT rel,size,type,state FROM files WHERE container_id=?", (cid,))
+            rows = ctx.db.q("SELECT rel,size,type,state,error FROM files WHERE container_id=?", (cid,))
             evictable = tuple((x["rel"], x["size"]) for x in rows if x["state"] == "SYNCED" and x["type"] == "file"
                               and not (r["kind"] == "dir" and x["rel"] in MARKERS))       # D24: markers stay
-            unverified = any(x["state"] in ("NEW", "DIRTY") for x in rows)
+            unverified = any(x["state"] in ("NEW", "DIRTY") or                       # D72: known to be missing on Drive
+                             (x["state"] == "SYNCED" and x["error"] == MISSING_ON_DRIVE) for x in rows)
             local = sum(x["size"] for x in rows if x["state"] in ("NEW", "DIRTY", "SYNCED", "EVICTING", "UNVERIFIED")) \
                 + r["disp_bytes"]
             h = hidx.get(cid, [])
