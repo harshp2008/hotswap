@@ -40,3 +40,8 @@ copy gone. No file was wrong. A game was running on the machine during the run (
 ## Bugs
 
 80 bug(s) logged so far in `docs/BUGS.md` (the entries for this run are listed there).
+
+## Correction (20:50 the same day)
+
+"Before the next sync" above is wrong. `verify` was job 6 of that daemon, about 25 s after its start. In every case reproduced
+later, the syncs were held off by a back-off stored before the kill: `2026-12-10-hardening-b81-cause.md`.

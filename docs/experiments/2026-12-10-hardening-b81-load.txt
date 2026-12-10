@@ -1,0 +1,24 @@
+The 22 failures of the loaded run (10 of 80 on 9a900f9, 12 of 80 on 7d133b5). Times in seconds from the restart of the daemon.
+side   kill at (part of the offload)  retry_count at kill  back-off ends  verify asked  verify OK again  files that differ
+final  0.3222                         1                    40.8           21.7          49.4             0
+final  0.2695                         1                    44.3           26.4          50.2             0
+final  0.284                          1                    43.9           30.8          49.7             0
+final  0.3193                         1                    41.1           24.6          49.1             0
+final  0.3432                         1                    42.3           23.9          50.8             0
+final  0.3081                         1                    44.9           31.4          49.6             0
+final  0.2718                         1                    43.5           32.2          50.6             0
+final  0.3286                         1                    40.0           31.2          44.6             0
+final  0.3028                         1                    38.4           29.0          42.0             0
+final  0.3206                         1                    36.9           27.3          44.1             0
+base   0.2724                         1                    33.0           22.7          39.6             0
+base   0.2736                         1                    31.6           23.3          38.5             0
+base   0.3155                         1                    41.1           24.1          48.8             0
+base   0.3222                         1                    41.8           24.5          48.5             0
+base   0.336                          1                    43.9           38.8          50.0             0
+base   0.3198                         1                    43.3           39.9          49.2             0
+base   0.2969                         1                    43.6           24.1          50.9             0
+base   0.3292                         1                    46.7           28.2          57.1             0
+base   0.3427                         1                    44.6           29.9          51.3             0
+base   0.3286                         1                    43.8           34.8          49.9             0
+base   0.3081                         1                    35.7           26.9          43.5             0
+base   0.3076                         1                    46.6           24.9          48.1             0

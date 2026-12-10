@@ -1,9 +1,8 @@
 # Status
 
-Last updated 2026-12-08, after run b78-b75. Final suite: `docs/experiments/2026-12-08-1303-b78b75-final2.md`
-(1676 run, 1657 passed, 0 failed, 19 skipped, one of them the expected failure for B70). `main` holds
-`clock-purge-grace` (fast-forwarded); branch `b78-b75` off `main` (not pushed); report: `docs/REPORT-b78-b75.md`.
-Revert point: `1761b7c`. Campaign 2000 x 60 on the final code: 0 failed.
+Last updated 2026-12-10, after run hardening-bundle. Final suite: `docs/experiments/2026-12-10-2106-hardening-final-rerun.md`
+(1791 run, 1773 passed, 0 failed, 18 skipped; the run before it failed one kill test, B81). `main` is at `7d133b5` (`b78-b75` merged); branch `hardening-bundle` off it (not pushed, not merged);
+report: `docs/REPORT-hardening-bundle.md`. Revert point: `7d133b5`. Campaign 2000 x 60 on the final code: 0 failed.
 
 ## Done
 
@@ -27,6 +26,7 @@ Revert point: `1761b7c`. Campaign 2000 x 60 on the final code: 0 failed.
 | clock-offset | Detected forward clock jumps are taken off idle time and the quiet window (ledger of signed steps, D58, D59); a jump that cannot be classified holds automatic offloads until `hotswap resolve --action clock-ok` or 24 running hours (D60, D61); `clock_jump_hours` bound to go-live (D62); invariant I8 in the campaign; B71, B72 fixed, B66 completed, B70 open; campaign 2000 x 60, 0 failed | `docs/REPORT-clock-offset.md`, `tests/test_clock_offset.py`, `docs/experiments/2026-12-08-clockoffset-summary.md` |
 | clock-purge-grace | History purge and delete grace measure time with the clock ledger (D63) and wait in a clock pause, one notice per pause (D64); newest history version kept by name and by counter (D65); ledger stretch ends are not exact (D66); invariant I9 in the campaign; B73, B74, B77 fixed, B75, B76, B78 open; campaign 2000 x 60, 1 failed (seed 1706, B78) | `docs/REPORT-clock-purge-grace.md`, `tests/test_clock_purge_grace.py`, `docs/experiments/2026-12-08-purgegrace-summary.md` |
 | b78-b75 | Recovery reconciles an open Drive operation with the live object, the history copy and the record, and never marks DIRTY inside a lock (D67; B78, B79); an offload that must upload a file first is cancelled before any delete (B80); the cleaner runs on a monotonic clock (D68, B75); `history-restore` refuses to guess after a wrong date (D69, B76); campaign 2000 x 60, 0 failed | `docs/REPORT-b78-b75.md`, `tests/test_b78_remote_ops.py`, `test_b75_cleaner_timer.py`, `test_b76_history_restore_order.py`, `docs/experiments/2026-12-08-b78b75-summary.md` |
+| hardening-bundle | Every upload is written down before its transfer and recovery moves its own leftover to history (B69, D70); dry-run finishes a killed manifest replace (B70, D71); an offload of an already locked container is cancelled before any delete when Drive cannot vouch for a file (B80, D72); runbook rehearsed again and corrected; `_unmanaged` on the real partition left alone (tested) and ignored by the real-area check (D73); B81 found, open | `docs/REPORT-hardening-bundle.md`, `tests/test_b69_leftover_uploads.py`, `test_b70_dry_run_repair.py`, `test_b80_partial_container.py`, `test_hardening_stage4.py`, `test_unmanaged_folder.py`, `test_real_area_check.py`, `docs/experiments/2026-12-10-hardening-summary.md` |
 
 ## Not built on purpose
 
@@ -34,18 +34,16 @@ Revert point: `1761b7c`. Campaign 2000 x 60 on the final code: 0 failed.
 - Packed mode for trees of many small files: only measured.
 - Installing the systemd unit, `loginctl enable-linger` (sudo), and `hotswap setup-area` on the real partition: you do these.
   Nothing in any test run writes to `/mnt/hotswap`, `~/.local/share/applications` or `~/.local/bin` (checked before and after).
-- Heroic is not installed on purpose; its four open behaviours stay unverified.
+- Your Wine game setup in `/mnt/hotswap/_unmanaged` is outside hotswap; Heroic's four open behaviours with hotswap stay unverified.
 
 ## To do next
 
-1. Read "Read this first" in `docs/REPORT-b78-b75.md`: what is still open (B69, B70, a set-back that keeps recently
-   changed containers protected, B80 for an already locked container) and the three tests whose expectation changed.
-2. Merge `b78-b75` into `main` when you are happy with it.
-3. Your steps: follow `docs/PHASE7-RUNBOOK.md` and paste the outputs back.
-4. Phase 8: the systemd unit and linger.
-5. Build the quarantine before the first container that holds irreplaceable data (D57).
-6. Decide the open points in `docs/REPORT-q2-q4-q5.md` (3 and 4) and `docs/REPORT-review.md`.
-7. A GUI over the hook form.
+1. **Your steps: follow `docs/PHASE7-RUNBOOK.md` and paste the outputs back** (the real first run). Before it, merge
+   `hardening-bundle` into `main` if you are happy with `docs/REPORT-hardening-bundle.md` ("Read this first").
+2. Phase 8: the systemd unit and linger.
+3. Build the quarantine before the first container that holds irreplaceable data (D57).
+4. Decide the two questions of `docs/REPORT-hardening-bundle.md` (neither blocks step 1) and the open points in `docs/REPORT-q2-q4-q5.md` (3 and 4) and `docs/REPORT-review.md`.
+5. A GUI over the hook form.
 
 ## Known limitations of the tests
 
@@ -65,5 +63,6 @@ Revert point: `1761b7c`. Campaign 2000 x 60 on the final code: 0 failed.
 
 ## Bugs
 
-See `docs/BUGS.md`: 80 found, 78 fixed, 2 open: B69 (an interrupted upload can leave an unnamed object on Drive) and B70
-(a killed manifest replace cannot be repaired while in dry-run). No user bytes are affected by either.
+See `docs/BUGS.md`: 81 found, 80 fixed, 1 open: B81 (after a daemon was killed, `hotswap verify` can list hotswap's
+own scratch manifest as `EXTRA` until the next sync that is due, a minute or more). No file is affected. Suspected, not
+tested: a typed `hotswap sync` can overlap the daemon's own sync (`docs/experiments/2026-12-10-hardening-b81-cause.md`).

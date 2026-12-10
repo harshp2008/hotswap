@@ -13,7 +13,7 @@ current folder is inside a container makes it "active", and the partition cannot
 Last rehearsed on 2026-12-10 (branch `hardening-bundle`): every command of sections 0 to 4 that does not need the real
 partition, `sudo`, `pipx` or GNOME, with the outputs below.
 
-**The partition already holds `/mnt/hotswap/_unmanaged`** (your games and Heroic; not managed by hotswap).
+**The partition already holds `/mnt/hotswap/_unmanaged`** (your Wine game setup; not managed by hotswap).
 
 - Leave it alone; do not register it, and do not move it into `Games`.
 - `setup-area`, the daemon and the checks tolerate it: they neither open nor list it (tested).
@@ -601,4 +601,4 @@ folder with `chmod`.
 5. Do not run `make-room`.
 6. Do not unmount the partition while a command is running.
 7. Do not switch branches in the repo while the daemon is running.
-8. Do not point Heroic or any real launcher at hotswap. (Heroic running from `_unmanaged` as it does today is fine.)
+8. Do not point Heroic or any real launcher at hotswap. (Games running from `_unmanaged` as they do today are fine.)
