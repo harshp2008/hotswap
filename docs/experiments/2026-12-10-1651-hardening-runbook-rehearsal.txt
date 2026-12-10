@@ -1,0 +1,876 @@
+
+==============================================================================================================
+## 0. Install the two commands
+==============================================================================================================
+
+$ cd ~/"Documents/GITHUB PROJECTS/hotswap" && git branch --show-current
+hardening-bundle 
+   [rc 0]
+   --- runbook says: 
+
+$ pipx install --editable .
+   [not run: pipx. Installed with pip --editable in a venv instead]
+   --- runbook says: 
+
+$ hotswap --help
+usage: hotswap [-h] [--socket SOCKET] [--json]
+               {status,list,detail,notices,job,tree,preflight,register,unregister,keep,unkeep,offload,restore,cancel,log,undo,history-list,history-restore,rebuild,touch,resolve,make-room,sync,scan,jobs,doctor,verify,reload,go-live,watch,hook,run,scan-stats,setup-area}
+               ...
+
+Control the hotswap daemon (default mode: dry-run).
+
+positional arguments:
+  {status,list,detail,notices,job,tree,preflight,register,unregister,keep,unkeep,offload,restore,cancel,log,undo,history-list,history-restore,rebuild,touch,resolve,make-room,sync,scan,jobs,doctor,verify,reload,go-live,watch,hook,run,scan-stats,setup-area}
+    status              daemon, area and notices
+    list                managed containers
+    detail              one container with its signals and journal
+    notices             unread notices
+    job                 one job
+    tree                collections / the files of a container
+    preflight           check a path before registering
+    register            register a container (or --collection)
+    unregister          stop managing a container (local data stays)
+    keep                pin a container local
+    unkeep              unpin a container
+    offload             free local space for a container
+    restore             bring a container back
+    cancel              cancel a running or queued job
+    log                 operation log
+    undo                undo a log entry
+    history-list        old versions kept on Drive
+    history-restore     restore an older version
+    rebuild             rebuild the database from markers and Drive manifests
+    touch               mark a container as used now
+    resolve             resolve an Attention state, or confirm the clock
+    make-room           free at least N GB now
+    sync                sync now
+    scan                rescan the area
+    jobs                queued and running jobs
+    doctor              self-checks
+    verify              re-hash local files and compare with the recorded hash
+                        and live Drive (read-only)
+    reload              reload the config file
+    go-live             leave dry-run: offloads delete local files for real
+                        (runs a pre-flight first)
+    watch               print the event stream
+    hook                onboarding/offboarding scripts, launchers and links of
+                        a container (phase 5b)
+    run                 restore a container if needed, then start a command
+                        (the launch wrapper)
+    scan-stats          count and size the files under a path (read-only, no
+                        daemon needed)
+    setup-area          create the area identity and the Games/Projects/Files
+                        folders (asks first)
+
+options:
+  -h, --help            show this help message and exit
+  --socket SOCKET       daemon socket (default: $HOTSWAP_SOCKET or from
+                        config)
+  --json                print the raw JSON reply 
+   [rc 0]
+   --- runbook says: **Expect:** the first prints `phase7-prep` (or `main` after you merge it). pipx reports that `hotswap` and `hotswapd` are available. The help lists commands including `scan-stats`, `setup-area` and `go-live`. **Paste back:** all three outputs. **Undo:** `pipx uninstall hotswap`. It must be `--editable`: `go-live` looks for the systemd unit file next to the code, and you are not installing the unit yet. Do not switch branches in the repo while the daemon runs.
+
+==============================================================================================================
+## 1. Look at your folders with scan-stats
+==============================================================================================================
+
+$ hotswap scan-stats "$HOME/Games/METRO_LAST_LIGHT_REDUX_FOLDER"
+/tmp/w11c-sandbox.C9xM2k/home/sample
+files             3
+total size        5.86 KiB
+median file size  1.95 KiB
+empty files       0
+symlinks          0 (not followed)
+longest path      2 characters: f1
+size histogram
+  <4 KB    3
+  <64 KB   0
+  <1 MB    0
+  <16 MB   0
+  <256 MB  0
+  larger   0
+plain mirror is fine 
+   [rc 0]
+   --- runbook says: 
+
+$ hotswap scan-stats "$HOME/Games/ANOTHER_CANDIDATE_FOLDER"
+/tmp/w11c-sandbox.C9xM2k/home/sample
+files             3
+total size        5.86 KiB
+median file size  1.95 KiB
+empty files       0
+symlinks          0 (not followed)
+longest path      2 characters: f1
+size histogram
+  <4 KB    3
+  <64 KB   0
+  <1 MB    0
+  <16 MB   0
+  <256 MB  0
+  larger   0
+plain mirror is fine 
+   [rc 0]
+   --- runbook says: **Expect:** the path, `files`, `total size`, `median file size`, `empty files`, `symlinks`, `longest path`, a size histogram, and as the last line one of: - `plain mirror is fine`: the folder suits hotswap as it is built. - `many small files: consider packed mode`: more than 2000 files **and** a median under 1 MB. Packed mode does not exist. At the measured 1.1 to 1.4 new files a second, the first upload takes about 25 to 30 minutes per 2000 files (extrapolated). A line saying folders `could not be read` means the figures are incomplete. A size matters too: a container over 70 GB is refused (`max_container_gb`). **Paste back:** the whole output for each folder.
+
+==============================================================================================================
+## 2. Set up the partition
+==============================================================================================================
+
+==============================================================================================================
+### 2.1 Check what is there
+==============================================================================================================
+
+$ findmnt -o TARGET,SOURCE,UUID,LABEL,OPTIONS /mnt/hotswap
+   [not run: needs the real partition]
+   --- runbook says: 
+
+$ ls -ld /mnt/hotswap && ls -A /mnt/hotswap
+drwxrwxr-x 4 harsh harsh 4096 Dec 10 16:51 /tmp/w11c-sandbox.C9xM2k/area
+_unmanaged
+lost+found 
+   [rc 0]
+   --- runbook says: **Expect:** the UUID and label above; owner `harsh harsh`; only `lost+found`. **Paste back:** both outputs. If you are repeating this after the daemon has run here, `.hotswap-daemon` is also listed: the daemon's heartbeat file.
+
+==============================================================================================================
+### 2.2 Check the mount guard (the `chattr +i` on the empty mount point)
+==============================================================================================================
+
+$ sudo umount /mnt/hotswap
+   [faked: the mount check now says not mounted]
+   --- runbook says: 
+
+$ lsattr -d /mnt/hotswap
+   [not run: needs the real partition]
+   --- runbook says: **Expect:** an `i` among the flags, for example `----i---------e-------`. If there is **no** `i`, run this, then the `lsattr` again:
+
+$ sudo chattr +i /mnt/hotswap
+   [not run: needs the real partition]
+   --- runbook says: Now prove it:
+
+$ sudo touch /mnt/hotswap/must-fail
+   [not run: needs the real partition]
+   --- runbook says: **Expect:** `Operation not permitted`. If it succeeds instead, run `sudo rm /mnt/hotswap/must-fail`, stop and paste.
+
+$ sudo mount /mnt/hotswap
+   [faked: mounted again]
+   --- runbook says: 
+
+$ findmnt /mnt/hotswap
+   [not run: needs the real partition]
+   --- runbook says: **Expect:** one line with `/mnt/hotswap` again. **Paste back:** the `lsattr`, `touch` and `findmnt` outputs. **Undo of the guard:** with the partition unmounted, `sudo chattr -i /mnt/hotswap`.
+
+==============================================================================================================
+### 2.3 Write the config
+==============================================================================================================
+
+$ mkdir -p ~/.config/hotswap && ( set -C; cat > ~/.config/hotswap/config.toml <<'EOF'
+[area]
+mount = "/mnt/hotswap"
+area_id = "hotswap1"
+uuid = "4b1a7068-40b8-4f7a-b77e-2f0efaeed538"
+label = "Hotswap Storage"
+drive_remote = "gdrive:HotSwap"
+
+[mode]
+mode = "dry-run"
+EOF
+)
+ 
+   [rc 0]
+   --- runbook says: **Expect:** no output. `cannot overwrite existing file` means a config exists: stop and paste it. **Undo:** `rm ~/.config/hotswap/config.toml`.
+
+==============================================================================================================
+### 2.4 Look at the Drive folder before anything writes to it
+==============================================================================================================
+
+$ rclone lsf gdrive:HotSwap
+2026/12/10 16:51:11 NOTICE: Config file "/tmp/w11c-sandbox.C9xM2k/home/.config/rclone/rclone.conf" not found - using defaults
+2026/12/10 16:51:11 ERROR : : error listing: directory not found
+2026/12/10 16:51:11 Failed to lsf with 2 errors: last error was: error in ListJSON: directory not found 
+   [rc 3]
+   --- runbook says: **Expect:** `directory not found`, or nothing. If it lists anything, stop and paste.
+
+==============================================================================================================
+### 2.5 setup-area
+==============================================================================================================
+
+$ hotswap setup-area
+hotswap setup-area would create in /tmp/w11c-sandbox.C9xM2k/area:
+  file   /tmp/w11c-sandbox.C9xM2k/area/.hotswap-area-id   (area identity 'hotswap1')
+  folder /tmp/w11c-sandbox.C9xM2k/area/Games   (collection (each subfolder is one container))
+  folder /tmp/w11c-sandbox.C9xM2k/area/Projects   (collection (each subfolder is one container))
+  folder /tmp/w11c-sandbox.C9xM2k/area/Files   (collection in file mode (each file is one container); register it with --mode file)
+Nothing else is written. Registering the collections is a separate step (hotswap register --collection).
+Create these? [y/N] created /tmp/w11c-sandbox.C9xM2k/area/.hotswap-area-id
+created /tmp/w11c-sandbox.C9xM2k/area/Games
+created /tmp/w11c-sandbox.C9xM2k/area/Projects
+created /tmp/w11c-sandbox.C9xM2k/area/Files 
+   [rc 0]
+   --- runbook says: **Expect:** ``` hotswap setup-area would create in /mnt/hotswap: file /mnt/hotswap/.hotswap-area-id (area identity 'hotswap1') folder /mnt/hotswap/Games (collection (each subfolder is one container)) folder /mnt/hotswap/Projects (collection (each subfolder is one container)) folder /mnt/hotswap/Files (collection in file mode (each file is one container); register it with --mode file) Nothing else is written. Registering the collections is a separate step (hotswap register --collection). Create these? [y/N] ``` Type `y`. Then four `created ...` lines. **Do not** do the "register collections" step it mentions. **Paste back:** the whole output. **Undo:** `rm /mnt/hotswap/.hotswap-area-id && rmdir /mnt/hotswap/Games /mnt/hotswap/Projects /mnt/hotswap/Files` (`rmdir` only removes empty folders). If the daemon has run since, stop it and `rm /mnt/hotswap/.hotswap-daemon` too.
+
+==============================================================================================================
+### 2.6 Check that the daemon notices an unmounted partition
+==============================================================================================================
+
+$ sudo umount /mnt/hotswap
+   [faked: the mount check now says not mounted]
+   --- runbook says: In terminal **A**:
+
+$ hotswapd 2>&1 | tee -ai ~/hotswapd-trial.log
+   [daemon started under strace]
+   --- runbook says: In terminal **B**:
+
+$ hotswap status
+daemon AREA_UNMOUNTED  mode dry-run (dry-run)
+area /tmp/w11c-sandbox.C9xM2k/area: 150.59 GiB free of 376.04 GiB (low 6.00 GiB, target 12.00 GiB)  
+containers: 
+warning: config size_gb = 92 but the filesystem is 376.04 GiB (only a sanity check; the real size is used)
+[urgent] AREA_UNMOUNTED: /tmp/w11c-sandbox.C9xM2k/area is not a mount point (the partition is not mounted). Nothing is scanned, synced or deleted. 
+   [rc 0]
+   --- runbook says: **Expect:** `daemon AREA_UNMOUNTED mode dry-run (dry-run)` and `[urgent] AREA_UNMOUNTED: /mnt/hotswap is not a mount point ... Nothing is scanned, synced or deleted.` **Paste back:** the status output. Press `Ctrl+C` in terminal A, then:
+   [daemon stopped, rc 0]
+
+$ sudo mount /mnt/hotswap
+   [faked: mounted again]
+   --- runbook says: Start the daemon again in terminal A (same command as above) and run `hotswap status` in B. **Expect:** `daemon READY mode dry-run (dry-run)`. Leave the daemon running. **You will now see** a new file, `/mnt/hotswap/.hotswap-daemon` (`ls -A /mnt/hotswap`). It is the daemon's heartbeat: which database is working on this area, rewritten every few seconds, also in dry-run. It is not held open, it is never uploaded, and it stays after `Ctrl+C`. Leave it alone. It stops a second daemon with a **different** config database: that one exits with `another hotswap daemon is using the area ...`, naming the first one's database and pid. If you see that, stop the other daemon and wait 3 minutes. Restarting the same daemon needs no wait. **Undo:** `Ctrl+C` stops the daemon.
+daemon READY  mode dry-run (dry-run)
+area /tmp/w11c-sandbox.C9xM2k/area: 150.58 GiB free of 376.04 GiB (low 6.00 GiB, target 12.00 GiB)  
+containers: 
+warning: config size_gb = 92 but the filesystem is 376.04 GiB (only a sanity check; the real size is used)
+
+==============================================================================================================
+## 3. First trial in dry-run: one tiny throwaway container
+==============================================================================================================
+
+==============================================================================================================
+### 3.1 Make the folder and the dummy launcher
+==============================================================================================================
+
+$ mkdir /mnt/hotswap/Games/hotswap-trial && printf '#!/bin/sh\necho hotswap trial\nsleep 5\n' > /mnt/hotswap/Games/hotswap-trial/start.sh && chmod +x /mnt/hotswap/Games/hotswap-trial/start.sh && for n in 1 2 3; do echo "hotswap trial file $n" > /mnt/hotswap/Games/hotswap-trial/file$n.txt; done
+ 
+   [rc 0]
+   --- runbook says: 
+
+$ mkdir -p ~/.local/share/applications && printf '[Desktop Entry]\nType=Application\nName=Hotswap Trial Dummy\nExec=/mnt/hotswap/Games/hotswap-trial/start.sh\nPath=/mnt/hotswap/Games/hotswap-trial\nTerminal=true\n' > ~/.local/share/applications/hotswap-trial-dummy.desktop
+ 
+   [rc 0]
+   --- runbook says: **Expect:** no output. **Undo:** `rm -r /mnt/hotswap/Games/hotswap-trial ~/.local/share/applications/hotswap-trial-dummy.desktop`.
+
+==============================================================================================================
+### 3.2 Register it (this folder only)
+==============================================================================================================
+
+$ hotswap preflight /mnt/hotswap/Games/hotswap-trial
+{
+  "path": "/tmp/w11c-sandbox.C9xM2k/area/Games/hotswap-trial",
+  "kind": "container",
+  "ok": true,
+  "errors": [],
+  "warnings": [],
+  "size_bytes": 100,
+  "file_count": 4,
+  "symlinks": 0,
+  "details": {}
+} 
+   [rc 0]
+   --- runbook says: **Expect:** `"ok": true`, `"errors": []`, `"file_count": 4`.
+
+$ hotswap register /mnt/hotswap/Games/hotswap-trial
+{
+  "container": {
+    "id": "703e0c97-92da-478b-9a6f-68781000d490",
+    "name": "hotswap-trial",
+    "collection": null,
+    "path": "/tmp/w11c-sandbox.C9xM2k/area/Games/hotswap-trial",
+    "kind": "dir",
+    "state": "LOCAL",
+    "base_state": "LOCAL",
+    "attention": null,
+    "pinned": false,
+    "pin_source": null,
+    "locked": false,
+    "size_bytes": 137,
+    "local_bytes": 137,
+    "files": {
+      "NEW": 5
+    },
+    "idle_days": 0.0,
+    "drive_path": "_containers/hotswap-trial--703e0c97",
+    "busy": null,
+    "managed": true,
+    "unsynced": 5,
+    "last_error": null,
+    "registered_at": 1796901679.8170295,
+    "last_restore_end": null,
+    "last_verified": null
+  },
+  "preflight": {
+    "path": "/tmp/w11c-sandbox.C9xM2k/area/Games/hotswap-trial",
+    "kind": "container",
+    "ok": true,
+    "errors": [],
+    "warnings": [],
+    "size_bytes": 100,
+    "file_count": 4,
+    "symlinks": 0,
+    "details": {}
+  }
+} 
+   [rc 0]
+   --- runbook says: **Expect:** JSON with `"name": "hotswap-trial"`, `"state": "LOCAL"`, `"files": {"NEW": 5}` (the fifth is `.hotswap-id`). **Paste back:** both. **Undo:** `hotswap unregister hotswap-trial`.
+
+$ hotswap list
+LOCAL           137 B  None/hotswap-trial 
+   [rc 0]
+   --- runbook says: **Expect:** one line, `LOCAL ... None/hotswap-trial` (`None` means it is in no collection). Nothing else.
+
+==============================================================================================================
+### 3.3 Scan and sync
+==============================================================================================================
+
+$ hotswap scan
+{
+  "containers": 1,
+  "new_containers": [],
+  "blocked": [],
+  "moves": []
+} 
+   [rc 0]
+   --- runbook says: **Expect:** `"containers": 1`, `"new_containers": []`, `"blocked": []`.
+
+$ hotswap sync hotswap-trial
+{
+  "synced": {
+    "hotswap-trial": {
+      "uploaded": 5,
+      "bytes": 137,
+      "deferred": null,
+      "errors": [],
+      "skipped_overwrite": 0,
+      "manifest_written": true,
+      "changed_during_upload": 0
+    }
+  }
+} 
+   [rc 0]
+   --- runbook says: **Expect:** `"uploaded": 5`, `"errors": []`, `"manifest_written": true`. If the daemon already synced it on its own (after 10 quiet minutes), `uploaded` is 0, which is fine.
+
+$ rclone lsf -R --files-only gdrive:HotSwap/hotswap1
+_containers/hotswap-trial--703e0c97/.hotswap-id
+_containers/hotswap-trial--703e0c97/.hotswap-manifest.json
+_containers/hotswap-trial--703e0c97/file1.txt
+_containers/hotswap-trial--703e0c97/file2.txt
+_containers/hotswap-trial--703e0c97/file3.txt
+_containers/hotswap-trial--703e0c97/start.sh
+2026/12/10 16:51:22 NOTICE: Config file "/tmp/w11c-sandbox.C9xM2k/home/.config/rclone/rclone.conf" not found - using defaults 
+   [rc 0]
+   --- runbook says: **Expect** exactly six files under `_containers/hotswap-trial--<8 characters>/`: `.hotswap-id`, `.hotswap-manifest.json`, `file1.txt`, `file2.txt`, `file3.txt`, `start.sh`. There should be no `.history` and no `_state` folder yet.
+
+$ ls -A /mnt/hotswap/Games/hotswap-trial && hotswap status
+.hotswap-id
+file1.txt
+file2.txt
+file3.txt
+start.sh
+daemon READY  mode dry-run (dry-run)
+area /tmp/w11c-sandbox.C9xM2k/area: 150.58 GiB free of 376.04 GiB (low 6.00 GiB, target 12.00 GiB)  
+containers: LOCAL 1
+warning: config size_gb = 92 but the filesystem is 376.04 GiB (only a sanity check; the real size is used) 
+   [rc 0]
+   --- runbook says: **Expect:** all five files still there, mode still `dry-run`. A notice offering to adopt the dummy launcher is normal. **Paste back:** all outputs of 3.3. **Undo:** `hotswap unregister hotswap-trial`; remove the Drive folder in the Drive web page if you want it gone.
+
+==============================================================================================================
+### 3.4 The dry-run offload (required before go-live)
+==============================================================================================================
+
+$ hotswap offload hotswap-trial --force --trial
+{
+  "job": 2,
+  "state": "done",
+  "result": {
+    "container": "hotswap-trial",
+    "dry_run": true,
+    "txn": 1,
+    "files": 4,
+    "bytes": 100,
+    "reason": "manual offload by user: idle 0.0 days (forced below the idle threshold)"
+  }
+} 
+   [rc 0]
+   --- runbook says: `--force` only skips the "unused for 30 days" rule. Without `--trial` this answers `[active] hotswap-trial changed N minutes ago: nothing is offloaded within 360 minutes of a change`. If any program has a file of the folder open, or runs from it or in it, the answer is `[in_use] hotswap-trial is in use by <program> (pid N, fd)`. Close it and run the command again. Nothing overrides that check. **Expect:** `"state": "done"`, `"dry_run": true`, `"files": 4`.
+
+$ ls -A /mnt/hotswap/Games/hotswap-trial
+.hotswap-id
+file1.txt
+file2.txt
+file3.txt
+start.sh 
+   [rc 0]
+   --- runbook says: **Expect:** all files still there. **Paste back:** both. **Undo:** nothing to undo.
+
+==============================================================================================================
+## 4. Go-live trial, still only this one container
+==============================================================================================================
+
+==============================================================================================================
+### 4.1 See that GNOME finds the launcher now
+==============================================================================================================
+
+==============================================================================================================
+### 4.2 Pre-flight, then go live
+==============================================================================================================
+
+$ hotswap go-live --check
+  ok   config: /tmp/w11c-sandbox.C9xM2k/home/.config/hotswap/config.toml is valid and in use
+  ok   mode: dry-run
+  ok   area: /tmp/w11c-sandbox.C9xM2k/area is area 'hotswap1' on the expected filesystem
+  ok   mountpoint guard: on, and the area is mounted
+  ok   remote: /tmp/w11c-sandbox.C9xM2k/drive/HotSwap answers
+  ok   database: integrity check ok
+  ok   journal: nothing unfinished
+  ok   attention: no container needs attention
+  ok   dry-run: 4 file(s) planned, no errors
+  ok   unit file: /home/harsh/Documents/GITHUB PROJECTS/hotswap/packaging/systemd/hotswapd.service
+ready: `hotswap go-live` would switch to live 
+   [rc 0]
+   --- runbook says: **Expect:** ten lines, each starting `ok` (config, mode, area, mountpoint guard, remote, database, journal, attention, dry-run, unit file), then ``ready: `hotswap go-live` would switch to live``. Any `FAIL`: stop and paste.
+
+$ hotswap go-live
+hotswap is now LIVE.
+What changes:
+  - /tmp/w11c-sandbox.C9xM2k/home/.config/hotswap/config.toml: [mode] mode = "live"
+  - evictions are real: once every file of a transaction is verified on Drive by MD5, the local copies are deleted and the folder is locked (offload, make-room, quotas and the automatic cleaner)
+  - restores are real: files are downloaded, verified and put back
+  - free space is 150.56 GiB; the cleaner starts below 6.00 GiB and frees up to 12.00 GiB
+  - Drive copies are overwritten and removed, the old version moved into history first: 0 changed file(s) to upload, 0 file(s) you deleted (removed 24 h after the deletion), 0 scheduled container removal(s)
+  - history is purged by its settings and the state database is backed up to Drive
+  - hooks now run automatically (they write launchers and links outside the area); no container has hooks yet
+Changing any of these returns hotswap to dry-run until go-live is run again: area.require_mountpoint, history.enabled, history.keep_days, sync.delete_grace_hours, sync.max_user_delete_pct, sync.max_user_delete_files, eviction.idle_days, activity.recent_change_minutes, activity.in_use_check, activity.clock_jump_hours
+Not checked by this command:
+  - the immutable flag (chattr +i) on the empty mount point: it cannot be seen while the partition is mounted
+  - that hotswapd is installed and enabled as a systemd user service (the unit file is only checked in the repo)
+  - your launchers: if a game starts through Heroic, try restore-on-launch with a throwaway game first
+  - the Google sign-in lifetime: with rclone's shared client ID the refresh token can expire
+To go back at once: hotswap go-live --revoke 
+   [rc 0]
+   --- runbook says: **Expect:** `hotswap is now LIVE.`, a list of what changes, and `To go back at once: hotswap go-live --revoke`. **Paste back:** both. **Undo:** `hotswap go-live --revoke`.
+
+==============================================================================================================
+### 4.3 Adopt the dummy launcher
+==============================================================================================================
+
+$ hotswap hook adopt ~/.local/share/applications/hotswap-trial-dummy.desktop
+{
+  "container": "hotswap-trial",
+  "name": "Hotswap Trial Dummy",
+  "on_offload": "park"
+} 
+   [rc 0]
+   --- runbook says: **Expect:** `"container": "hotswap-trial"`, `"on_offload": "park"`. If it says `dry_run`, go-live did not happen: stop. **Paste back:** it. **Undo:** `hotswap unregister hotswap-trial` while still live gives the launcher back unchanged.
+
+==============================================================================================================
+### 4.4 Offload
+==============================================================================================================
+
+$ hotswap offload hotswap-trial --force --trial
+{
+  "job": 3,
+  "state": "done",
+  "result": {
+    "container": "hotswap-trial",
+    "txn": 2,
+    "files": 4,
+    "bytes": 100,
+    "state": "OFFLOADED",
+    "cancelled": [],
+    "summary": "4 of 4 file(s) removed locally, 100 bytes freed"
+  }
+} 
+   [rc 0]
+   --- runbook says: `--trial` is accepted live for `hotswap-trial` only (any other container: `[trial_only]`). **Expect:** `"state": "done"`, `"cancelled": []`, `"summary": "4 of 4 file(s) removed locally, ... bytes freed"`.
+
+$ hotswap list; stat -c '%a' /mnt/hotswap/Games/hotswap-trial; ls ~/.local/share/applications/hotswap-trial-dummy.desktop; ls ~/.local/share/hotswap/parked/*/
+OFFLOADED        37 B  None/hotswap-trial
+0
+hotswap-trial-dummy.desktop
+ls: cannot access '/tmp/w11c-sandbox.C9xM2k/home/.local/share/applications/hotswap-trial-dummy.desktop': No such file or directory 
+   [rc 0]
+   --- runbook says: **Expect:** `OFFLOADED`; `0` (locked); `No such file or directory` for the launcher; the launcher listed in `parked`.
+
+$ hotswap log --limit 5
+    5 user offload      hotswap-trial: 4 of 4 file(s) removed locally, 100 bytes freed (manual offload by user: idle 0.0 days (forced below the idle threshold))
+    4 user hook         adopted launcher hotswap-trial-dummy.desktop into hotswap-trial (park on offload)
+    3 user go_live      hotswap is live: offloads delete verified local files; hooks run
+    2 user offload      dry-run: would offload 4 file(s), 100 bytes of hotswap-trial: manual offload by user: idle 0.0 days (forced below the idle threshold)
+    1 user mark         marked /tmp/w11c-sandbox.C9xM2k/area/Games/hotswap-trial as a container 
+   [rc 0]
+   --- runbook says: **Paste back:** all outputs. **Undo:** the restore in 4.6.
+
+==============================================================================================================
+### 4.5 GNOME search while offloaded
+==============================================================================================================
+
+==============================================================================================================
+### 4.6 Restore
+==============================================================================================================
+
+$ hotswap restore hotswap-trial
+{
+  "job": 4,
+  "state": "done",
+  "result": {
+    "container": "hotswap-trial",
+    "txn": 3,
+    "files": 4,
+    "bytes": 100,
+    "state": "LOCAL",
+    "lost": [],
+    "conflicts": [],
+    "kept": []
+  },
+  "needed_bytes": 100,
+  "files": 4
+} 
+   [rc 0]
+   --- runbook says: **Expect:** `"state": "done"`, `"files": 4`, `"lost": []`, `"conflicts": []`.
+
+$ cat /mnt/hotswap/Games/hotswap-trial/file*.txt; ls ~/.local/share/applications/hotswap-trial-dummy.desktop
+hotswap trial file 1
+hotswap trial file 2
+hotswap trial file 3
+/tmp/w11c-sandbox.C9xM2k/home/.local/share/applications/hotswap-trial-dummy.desktop 
+   [rc 0]
+   --- runbook says: **Expect:** the three lines `hotswap trial file 1`, `2`, `3`; the launcher path (it is back). **Paste back:** both. Press **Super**, type `hotswap trial`. **Expect:** the entry is back. Open it: a terminal shows `hotswap trial` for five seconds. Let it close.
+
+==============================================================================================================
+### 4.6b Optional: verify (read-only)
+==============================================================================================================
+
+$ hotswap verify hotswap-trial; echo "exit $?"
+ok   hotswap-trial: OK 5
+all verified: OK 5
+exit 0 
+   [rc 0]
+   --- runbook says: **Expect:** `ok hotswap-trial: OK 5` (the four files and the `.hotswap-id` marker), then `all verified: OK 5`, then `exit 0`. Any `MISMATCH`, `MISSING`, `EXTRA` or `UNREADABLE` line, or `exit 4`, means stop and paste it. `hotswap verify --all` does the same for every container (it reads every byte of the area: it can take long). **Paste back:** the output.
+
+==============================================================================================================
+### 4.7 Try the rollback tools
+==============================================================================================================
+
+$ echo changed > /mnt/hotswap/Games/hotswap-trial/file1.txt && hotswap sync hotswap-trial
+{
+  "synced": {
+    "hotswap-trial": {
+      "uploaded": 1,
+      "bytes": 8,
+      "deferred": null,
+      "errors": [],
+      "skipped_overwrite": 0,
+      "manifest_written": true,
+      "changed_during_upload": 0
+    }
+  }
+} 
+   [rc 0]
+   --- runbook says: 
+
+$ hotswap history-list hotswap-trial
+{
+  "versions": [
+    {
+      "version": "20261210-112144-000002",
+      "path": "_containers/hotswap-trial--703e0c97/file1.txt",
+      "size": 21,
+      "ts": 1796901704.0,
+      "md5": "8e4303168eee455ad8465c30c195d536"
+    },
+    {
+      "version": "20261210-112145-000003",
+      "path": "_containers/hotswap-trial--703e0c97/.hotswap-manifest.json",
+      "size": 1270,
+      "ts": 1796901705.0,
+      "md5": "53c8da7f7f8cd58ead5386d40efcd7a2"
+    }
+  ],
+  "usage_bytes": 136459,
+  "max_bytes": 214748364800,
+  "keep_days": 30.0,
+  "auto_purge": true
+} 
+   [rc 0]
+   --- runbook says: **Expect:** `"uploaded": 1`, then a version of `file1.txt` (and one of the manifest).
+
+$ hotswap history-restore hotswap-trial --path file1.txt --replace-local
+{
+  "restored": "file1.txt",
+  "version": "20261210-112144-000002",
+  "container": "hotswap-trial",
+  "replaced_local": true,
+  "local_outcome": "placed",
+  "next_restore_downloads_it": false
+} 
+   [rc 0]
+   --- runbook says: **Expect:** `"restored": "file1.txt"`, `"replaced_local": true`. `cat` of the file shows `hotswap trial file 1` again. Without `--replace-local` it refuses to overwrite. **Leaves behind:** the old versions stay in Drive `.history/` (30 days). If the date was wrong while some versions were written, `history-restore` without `--version` refuses with `version_order` and lists the versions in the order they were written; run it again with `--version <name>` (D69). **Undo** (reverses one log entry). Try it on something harmless:
+
+$ hotswap keep hotswap-trial && hotswap log --limit 3
+{
+  "pinned": true,
+  "container": "hotswap-trial"
+}
+    8 user pin          pinned hotswap-trial (never offloaded, still synced)
+    7 user history_restore file1.txt in hotswap-trial put back from history version 20261210-112144-000002
+    6 user restore      hotswap-trial: 4 file(s), 100 bytes restored (requested by user) 
+   [rc 0]
+   --- runbook says: Take the number at the start of the `pin` line and use it in place of `NUMBER`:
+
+$ hotswap undo NUMBER
+   [NUMBER -> hotswap undo 8]
+{
+  "undone": 8,
+  "entry": 9,
+  "summary": "undo of #8: unpinned"
+} 
+   [rc 0]
+   --- runbook says: **Expect:** `"summary": "undo of #NUMBER: unpinned"`. The undo of an offload entry is a restore. **Leaves behind:** both entries in the log. **Paste back:** all outputs of 4.7.
+
+==============================================================================================================
+### 4.8 Unregister, then go back to dry-run
+==============================================================================================================
+
+$ hotswap unregister hotswap-trial
+{
+  "unmarked": "hotswap-trial",
+  "delete_from_drive": false,
+  "remote_delete_txn": null
+} 
+   [rc 0]
+   --- runbook says: **Expect:** `"unmarked": "hotswap-trial"`, `"delete_from_drive": false`. **Leaves behind:** all local files (without `.hotswap-id`), the launcher without the `X-Hotswap-` lines, and the whole Drive copy with its history.
+
+$ grep -c X-Hotswap ~/.local/share/applications/hotswap-trial-dummy.desktop
+0 
+   [rc 1]
+   --- runbook says: **Expect:** `0`.
+
+$ hotswap go-live --revoke
+mode is now dry-run
+config: [mode] mode = "dry-run" 
+   [rc 0]
+   --- runbook says: **Expect:** `mode is now dry-run` and `config: [mode] mode = "dry-run"`.
+
+$ hotswap status && rclone lsf -R --files-only gdrive:HotSwap/hotswap1
+daemon READY  mode dry-run (dry-run)
+area /tmp/w11c-sandbox.C9xM2k/area: 150.55 GiB free of 376.04 GiB (low 6.00 GiB, target 12.00 GiB)  
+containers: 
+warning: config size_gb = 92 but the filesystem is 376.04 GiB (only a sanity check; the real size is used)
+[info] hotswap-trial: 4 of 4 file(s) removed locally, 100 bytes freed
+_state/state.db
+_containers/hotswap-trial--703e0c97/.hotswap-id
+_containers/hotswap-trial--703e0c97/.hotswap-manifest.json
+_containers/hotswap-trial--703e0c97/file1.txt
+_containers/hotswap-trial--703e0c97/file2.txt
+_containers/hotswap-trial--703e0c97/file3.txt
+_containers/hotswap-trial--703e0c97/start.sh
+.history/20261210-112143-000001/_state/state.db
+.history/20261210-112144-000002/_containers/hotswap-trial--703e0c97/file1.txt
+.history/20261210-112147-000005/_containers/hotswap-trial--703e0c97/.hotswap-manifest.json
+.history/20261210-112145-000003/_containers/hotswap-trial--703e0c97/.hotswap-manifest.json
+.history/20261210-112146-000004/_containers/hotswap-trial--703e0c97/file1.txt
+2026/12/10 16:51:48 NOTICE: Config file "/tmp/w11c-sandbox.C9xM2k/home/.config/rclone/rclone.conf" not found - using defaults 
+   [rc 0]
+   --- runbook says: **Expect:** `mode dry-run`; the six container files, plus `.history/...` entries and `_state/state.db`. **Paste back:** all outputs.
+
+==============================================================================================================
+### 4.9 Clean up the trial (when Claude has seen the outputs)
+==============================================================================================================
+
+$ rm -r /mnt/hotswap/Games/hotswap-trial ~/.local/share/applications/hotswap-trial-dummy.desktop
+ 
+   [rc 0]
+   --- runbook says: On Drive, leave `HotSwap/` as it is, or move `HotSwap/hotswap1` to the trash in the Drive web page **only if** it holds nothing but this trial. Then press `Ctrl+C` in terminal A.
+   [daemon stopped, rc 0]
+
+=== beyond the runbook: everything else that looks at the area, with the unmanaged folder there
+
+$ mkdir -p /tmp/w11c-sandbox.C9xM2k/area/Games/other && echo data > /tmp/w11c-sandbox.C9xM2k/area/Games/other/f.txt
+
+   [rc 0]
+
+$ hotswap scan
+{
+  "containers": 0,
+  "new_containers": [],
+  "blocked": [],
+  "moves": []
+}
+   [rc 0]
+
+$ hotswap doctor
+{
+  "area": {
+    "ok": true,
+    "reason": "",
+    "detail": "",
+    "area_id": "hotswap1"
+  },
+  "unfinished_txns": [],
+  "attention": [],
+  "drive_reachable": true,
+  "clock_hold": false,
+  "remote_ops_pending": 0,
+  "stage_dirs": []
+}
+   [rc 0]
+
+$ hotswap rebuild --dry
+{
+  "apply": false,
+  "area_id": "hotswap1",
+  "collections": [],
+  "containers": [],
+  "new_local": [],
+  "orphans_on_drive": [],
+  "skipped": [
+    {
+      "collection": "_containers",
+      "why": "folder missing locally"
+    }
+  ],
+  "already_known": [],
+  "hooks": {
+    "restored": {},
+    "needs_approval": {}
+  }
+}
+   [rc 0]
+
+$ hotswap rebuild
+{
+  "apply": true,
+  "area_id": "hotswap1",
+  "collections": [],
+  "containers": [],
+  "new_local": [],
+  "orphans_on_drive": [],
+  "skipped": [
+    {
+      "collection": "_containers",
+      "why": "folder missing locally"
+    }
+  ],
+  "already_known": [],
+  "hooks": {
+    "restored": {},
+    "needs_approval": {}
+  }
+}
+   [rc 0]
+
+$ hotswap register --collection /tmp/w11c-sandbox.C9xM2k/area/Games
+{
+  "collection": "Games",
+  "path": "/tmp/w11c-sandbox.C9xM2k/area/Games",
+  "mode": "dir",
+  "created": [
+    "other"
+  ],
+  "blocked": [],
+  "loose_files": [],
+  "preflight": {
+    "path": "/tmp/w11c-sandbox.C9xM2k/area/Games",
+    "kind": "collection",
+    "ok": true,
+    "errors": [],
+    "warnings": [],
+    "size_bytes": 0,
+    "file_count": 0,
+    "symlinks": 0,
+    "details": {}
+  }
+}
+   [rc 0]
+
+$ hotswap scan
+{
+  "containers": 1,
+  "new_containers": [],
+  "blocked": [],
+  "moves": []
+}
+   [rc 0]
+
+$ hotswap list
+LOCAL            42 B  Games/other
+   [rc 0]
+
+$ hotswap verify --all
+ok   other: PENDING 2
+all verified: PENDING 2
+   [rc 0]
+
+$ hotswap make-room 0.001
+usage: hotswap make-room [-h] --gb GB
+hotswap make-room: error: the following arguments are required: --gb
+   [rc 2]
+
+$ hotswap tree
+{
+  "collections": [
+    {
+      "name": "Games",
+      "path": "/tmp/w11c-sandbox.C9xM2k/area/Games",
+      "mode": "dir",
+      "containers": [
+        {
+          "id": "431c4143-d5df-4485-aabd-4bb4d58ffab0",
+          "name": "other",
+          "collection": "Games",
+          "path": "/tmp/w11c-sandbox.C9xM2k/area/Games/other",
+          "kind": "dir",
+          "state": "LOCAL",
+          "base_state": "LOCAL",
+          "attention": null,
+          "pinned": false,
+          "pin_source": null,
+          "locked": false,
+          "size_bytes": 42,
+          "local_bytes": 42,
+          "files": {
+            "NEW": 2
+          },
+          "idle_days": 0.0,
+          "drive_path": "G
+   [rc 0]
+
+$ hotswap status
+daemon READY  mode dry-run (dry-run)
+area /tmp/w11c-sandbox.C9xM2k/area: 150.55 GiB free of 376.04 GiB (low 6.00 GiB, target 12.00 GiB)  
+containers: LOCAL 1
+warning: config size_gb = 92 but the filesystem is 376.04 GiB (only a sanity check; the real size is used)
+[info] hotswap-trial: 4 of 4 file(s) removed locally, 100 bytes freed
+   [rc 0]
+daemon READY  mode dry-run (dry-run)
+area /tmp/w11c-sandbox.C9xM2k/area: 150.53 GiB free of 376.04 GiB (low 6.00 GiB, target 12.00 GiB)  
+containers: LOCAL 1
+warning: config size_gb = 92 but the filesystem is 376.04 GiB (only a sanity check; the real size is used)
+[info] hotswap-trial: 4 of 4 file(s) removed locally, 100 bytes freed
+
+.hotswap-area-id
+.hotswap-daemon
+.hotswap-stage
+Files
+Games
+Projects
+_unmanaged
+lost+found
+
+   [daemon stopped, rc 0]
+unmanaged entries: 16 identical (mtime, ctime, mode, size): True
+setup.strace: 0 calls on the REAL /mnt/hotswap; 0 /proc links of other programs that point there
+setup.strace: 1032 system calls, 0 naming _unmanaged, 0 listings of the top of the area
+daemon.strace: 21000 calls on the REAL /mnt/hotswap; 0 /proc links of other programs that point there
+    504335 readlink("/proc/12518/cwd", "/mnt/hotswap/_unmanaged/Prefixes"..., 4096) = 45
+    504335 readlink("/proc/12532/cwd", "/mnt/hotswap/_unmanaged/Prefixes"..., 4096) = 45
+    504335 readlink("/proc/12579/cwd", "/mnt/hotswap/_unmanaged/Prefixes"..., 4096) = 45
+    504335 readlink("/proc/12770/cwd", "/mnt/hotswap/_unmanaged/Prefixes"..., 4096) = 61
+    504335 readlink("/proc/12770/exe", "/mnt/hotswap/_unmanaged/heroic-c"..., 4096) = 109
+daemon.strace: 436454 system calls, 0 naming _unmanaged, 0 listings of the top of the area

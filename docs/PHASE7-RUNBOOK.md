@@ -10,6 +10,18 @@ partition, your Drive `HotSwap/` folder or your GNOME desktop.
 Use two terminals: **A** runs the daemon, **B** is for everything else. Keep both out of `/mnt/hotswap` (a terminal whose
 current folder is inside a container makes it "active", and the partition cannot be unmounted).
 
+Last rehearsed on 2026-12-10 (branch `hardening-bundle`): every command of sections 0 to 4 that does not need the real
+partition, `sudo`, `pipx` or GNOME, with the outputs below.
+
+**The partition already holds `/mnt/hotswap/_unmanaged`** (your games and Heroic; not managed by hotswap).
+
+- Leave it alone; do not register it, and do not move it into `Games`.
+- `setup-area`, the daemon and the checks tolerate it: they neither open nor list it (tested).
+- It shares the disk. hotswap looks at the free space of the whole partition, so if `_unmanaged` fills it, the cleaner
+  offloads *your containers* to make room, never anything in `_unmanaged`.
+- Steps 2.2 and 2.6 unmount the partition. Quit Heroic and every game that runs from `_unmanaged` first, or `umount` says
+  `target is busy`.
+
 ## 0. Install the two commands
 
 **Does:** installs `hotswap` and `hotswapd` so that they run the code in your repo folder.
@@ -27,8 +39,8 @@ pipx install --editable .
 hotswap --help
 ```
 
-**Expect:** the first prints `phase7-prep` (or `main` after you merge it). pipx reports that `hotswap` and `hotswapd`
-are available. The help lists commands including `scan-stats`, `setup-area` and `go-live`.
+**Expect:** the first prints the branch you mean to run: `main` once you have merged `hardening-bundle`. pipx reports
+that `hotswap` and `hotswapd` are available. The help lists commands including `scan-stats`, `setup-area` and `go-live`.
 **Paste back:** all three outputs. **Undo:** `pipx uninstall hotswap`.
 
 It must be `--editable`: `go-live` looks for the systemd unit file next to the code, and you are not installing the unit
@@ -78,14 +90,25 @@ findmnt -o TARGET,SOURCE,UUID,LABEL,OPTIONS /mnt/hotswap
 ls -ld /mnt/hotswap && ls -A /mnt/hotswap
 ```
 
-**Expect:** the UUID and label above; owner `harsh harsh`; only `lost+found`. **Paste back:** both outputs.
+**Expect:** the UUID and label above; owner `harsh harsh`; `lost+found` and `_unmanaged`, nothing else.
+**Paste back:** both outputs.
 
-If you are repeating this after the daemon has run here, `.hotswap-daemon` is also listed: the daemon's heartbeat file.
+If you are repeating this after the daemon has run here, hotswap's own entries are also listed: `.hotswap-area-id`, `Games`,
+`Projects`, `Files` (step 2.5), `.hotswap-daemon` (the daemon's heartbeat file) and, after a first live restore,
+`.hotswap-stage` (an empty folder it downloads into).
 
 ### 2.2 Check the mount guard (the `chattr +i` on the empty mount point)
 
 **Does:** unmounts the partition, makes sure the empty folder under it cannot be written, mounts it again.
 **Touches:** the mounted state; possibly the immutable flag of the empty folder. Needs sudo.
+
+First quit Heroic and any game running from `/mnt/hotswap/_unmanaged`, and close file windows showing the partition. If
+`umount` still says `target is busy`, this names the programs (it only reads); close them and try again. Do not use
+`umount -l` or `-f`.
+
+```bash
+fuser -vm /mnt/hotswap
+```
 
 ```bash
 sudo umount /mnt/hotswap
@@ -182,11 +205,13 @@ Create these? [y/N]
 Type `y`. Then four `created ...` lines. **Do not** do the "register collections" step it mentions.
 **Paste back:** the whole output.
 **Undo:** `rm /mnt/hotswap/.hotswap-area-id && rmdir /mnt/hotswap/Games /mnt/hotswap/Projects /mnt/hotswap/Files`
-(`rmdir` only removes empty folders). If the daemon has run since, stop it and `rm /mnt/hotswap/.hotswap-daemon` too.
+(`rmdir` only removes empty folders). If the daemon has run since, stop it and `rm /mnt/hotswap/.hotswap-daemon` too;
+after a live restore also `rmdir /mnt/hotswap/.hotswap-stage`. Leave `_unmanaged` and `lost+found`.
 
 ### 2.6 Check that the daemon notices an unmounted partition
 
 **Touches:** hotswap's own database and logs under `~/.local/share/hotswap` and `~/.local/state/hotswap`.
+Heroic and the games must still be closed (see 2.2).
 
 ```bash
 sudo umount /mnt/hotswap
@@ -310,11 +335,11 @@ in live mode only for the container named `hotswap-trial`. It never skips the in
 hotswap offload hotswap-trial --force --trial
 ```
 
-`--force` only skips the "unused for 30 days" rule. Without `--trial` this answers `[active] hotswap-trial changed
-N minutes ago: nothing is offloaded within 360 minutes of a change`.
+`--force` only skips the "unused for 30 days" rule. Without `--trial` this answers `hotswap-trial changed N minutes ago:
+nothing is offloaded within 360 minutes of a change (activity.recent_change_minutes)  [active]`.
 
-If any program has a file of the folder open, or runs from it or in it, the answer is `[in_use] hotswap-trial is in
-use by <program> (pid N, fd)`. Close it and run the command again. Nothing overrides that check.
+If any program has a file of the folder open, or runs from it or in it, the answer is `hotswap-trial is in use by
+<program> (pid N, fd): close it first ...  [in_use]`. Close it and run the command again. Nothing overrides that check.
 
 **Expect:** `"state": "done"`, `"dry_run": true`, `"files": 4`.
 
@@ -529,10 +554,14 @@ hotswap go-live --revoke
 
 If the daemon is not running, open `~/.config/hotswap/config.toml` and set `mode = "dry-run"`.
 
-**If the daemon was killed in the middle of an offload and now runs in dry-run**, and `restore` says `manifest_missing`
-or `go-live` says `unfinished Drive operation(s)` (B70): no data is lost, but `go-live` refuses until this is repaired.
-In the Drive web page, in that container's folder under `HotSwap/`, move the file `.hotswap-manifest.json.hotswap-tmp`
-(only that one) to the trash. Within a few seconds the running daemon writes the manifest again; then continue.
+**If the daemon was killed in the middle of an offload and now runs in dry-run**, there is nothing to repair by hand (B70,
+D71): the daemon finishes the interrupted manifest write by itself at its next start, or within seconds of Drive answering.
+Until then `restore` may say `manifest_missing` and `go-live` may say `unfinished Drive operation(s)`. If either is still
+there a minute after `hotswap status` says `READY` and Drive is reachable, stop and paste.
+
+**"... cannot be offloaded (missing on Drive ...)"** (`drive_missing`): an offload of a partly offloaded container found
+that Drive no longer has one of its files. The local copy is still there, inside the locked folder. Restore the container;
+the file is uploaded again at the next sync (D72).
 
 There are two clock notices. Check the laptop's date for either.
 
@@ -565,11 +594,11 @@ folder with `chmod`.
 ## What you must NOT do yet
 
 1. Do not register Metro, or move or copy it into `/mnt/hotswap`.
-2. Do not run `hotswap register --collection` on `Games`, `Projects` or `Files`: every folder you put there later would
-   be managed without asking.
+2. Do not register `/mnt/hotswap/_unmanaged` or anything in it, and do not run `hotswap register --collection` on `Games`,
+   `Projects` or `Files`: every folder you put there later would be managed without asking.
 3. Do not install the systemd unit and do not run `loginctl enable-linger` (phase 8).
 4. Do not change settings in the config while live.
 5. Do not run `make-room`.
 6. Do not unmount the partition while a command is running.
 7. Do not switch branches in the repo while the daemon is running.
-8. Do not point Heroic or any real launcher at hotswap.
+8. Do not point Heroic or any real launcher at hotswap. (Heroic running from `_unmanaged` as it does today is fine.)
