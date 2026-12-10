@@ -39,7 +39,7 @@ def dpath(e, c, rel):
     return f"{e.area_id}/{e.svc.ctx.row(c['id'])['drive_path']}/{rel}"
 
 
-# ---- B70 (open): a manifest replace killed, then the daemon is in dry-run ----------------------------------------------
+# ---- B70: a manifest replace killed, then the daemon is in dry-run ----------------------------------------------
 def _killed_manifest_replace_then_dry_run():
     e = new_env()
     c = e.make("Games", "g1", {"a.bin": 3000, "b.bin": 3000, "c.bin": 3000})
@@ -53,11 +53,10 @@ def _killed_manifest_replace_then_dry_run():
     return e, c, want
 
 
-@pytest.mark.xfail(strict=True, reason="B70 open: dry-run refuses the manifest rewrite while its scratch object is on Drive")
 def test_b70_the_manifest_is_whole_again_in_dry_run():
     """Found by the Stage 0 suite of clock-offset (the revoke and daemon-kill test, under load): `verify` reported the
-    manifest MISSING and its scratch object EXTRA. B64's recovery writes the manifest again, but a leftover scratch
-    object makes that write an overwrite, which the dry-run guard refuses."""
+    manifest MISSING and its scratch object EXTRA. B64's recovery writes the manifest again; a leftover scratch object
+    made that write an overwrite, which the dry-run guard refused. D71 lets it through for that one object."""
     e, c, _ = _killed_manifest_replace_then_dry_run()
     v = e.svc.handle("verify", {"container": c["id"]})["result"]
     assert v["ok"], v["counts"]
@@ -71,22 +70,18 @@ def test_b70_going_live_again_repairs_it_with_nothing_lost():
     assert e.restore(c["id"])["state"] == "done" and tree(e, c) == want
 
 
-def test_b70_go_live_refuses_the_state_and_removing_the_leftover_repairs_it():
-    """The test above puts the go-live record there itself. The real command refuses while the manifest write is
-    unfinished, so the runbook's repair is by hand: remove the scratch object, and dry-run may then ADD the manifest."""
+def test_b70_go_live_accepts_the_repaired_state_and_refuses_only_while_the_repair_is_open():
+    """Before D71 the real command refused this state for good and the runbook's repair was by hand (the scratch object
+    to the Drive trash). Now the daemon's own start repairs it; go-live refuses only until that has happened."""
     e, c, _ = _killed_manifest_replace_then_dry_run()
 
     def journal():
         return next(x for x in e.svc.handle("go-live", {"check": True})["checks"] if x["name"] == "journal")
 
-    assert not journal()["ok"] and "unfinished Drive operation" in journal()["detail"]
-    (leftover,) = [k for k in e.fd.all_objects() if k.endswith(".hotswap-manifest.json.hotswap-tmp")]
-    e.fd.delete_raw(leftover)                                   # "Move to trash" in the Drive web page
-    e.clock.advance(seconds=61)
-    e.svc.tick()
-    e.svc.run_jobs()
     assert e.svc.ctx.dry_run and journal()["ok"]
-    assert e.svc.handle("verify", {"container": c["id"]})["result"]["ok"]
+    assert [k for k in e.fd.all_objects() if k.endswith(".hotswap-manifest.json.hotswap-tmp")] == []
+    e.svc.db.exec("UPDATE remote_ops SET status='MOVED' WHERE kind='REPLACE'")
+    assert not journal()["ok"] and "unfinished Drive operation" in journal()["detail"]
 
 
 # ---- restore: a stale or partial listing ------------------------------------------------------------------------------

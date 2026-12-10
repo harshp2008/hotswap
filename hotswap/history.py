@@ -21,6 +21,7 @@ from .db import Database
 from .errors import AuthBroken, DuplicateName, RateLimited, Refused, RemoteError, VerifyMismatch
 from .faults import crashpoint
 from .rclone import SCRATCH_SUFFIX, Remote, RemoteEntry
+from .sync import MANIFEST
 from .util import Clock, gb, parse_ts_name, ts_name
 
 HISTORY_DIR = ".history"
@@ -246,7 +247,9 @@ class DriveStore:
     def put_bytes(self, rel: str, data: bytes, *, container_id: str | None = None) -> None:
         """Atomic small-file write: scratch name, move the old one to history, rename into place."""
         tmp = rel + SCRATCH_SUFFIX
-        self._guard(f"write of {rel}", destructive=self.stat(rel) is not None or self.stat(tmp) is not None)
+        live = self.stat(rel) is not None
+        self._guard(f"write of {rel}", destructive=live or (self.stat(tmp) is not None and
+                                                            not self._open_manifest_replace(rel, container_id)))
         self.remote.write_bytes(self.p(tmp), data)
         crashpoint("manifest.after_tmp_written")
         op = None
@@ -257,6 +260,15 @@ class DriveStore:
         crashpoint("manifest.after_rename")
         if op:
             self._op_status(op, "DONE")
+
+    def _open_manifest_replace(self, rel: str, container_id: str | None) -> bool:
+        """D71: the one thing dry-run may write over is hotswap's own scratch object of a manifest replace that was
+        killed. True only when `rel` is that very container's manifest and the journal still has its replace open. (The
+        caller asks only when no manifest is live: a live one is never replaced in dry-run.)"""
+        c = self.db.one("SELECT drive_path FROM containers WHERE id=?", (container_id,))
+        return c is not None and rel == f"{c['drive_path']}/{MANIFEST}" and self.db.one(
+            "SELECT id FROM remote_ops WHERE kind='REPLACE' AND status IN ('PLANNED','MOVED') AND rel=? AND container_id=?",
+            (rel, container_id)) is not None
 
     def put_back(self, hrel: str, rel: str, *, md5: str, size: int) -> RemoteEntry:
         """Undo a history move whose replacement never arrived (D67): copy the history version back to the live path,
