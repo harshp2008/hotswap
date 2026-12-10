@@ -1,0 +1,51 @@
+FFFFFFFFFFFFFFFFF.F.FFFFF.F...                                           [100%]
+=================================== FAILURES ===================================
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:25: TypeError: CView.__init__() got an unexpected keyword argument 'set_back_until'
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:25: TypeError: CView.__init__() got an unexpected keyword argument 'set_back_until'
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:25: TypeError: CView.__init__() got an unexpected keyword argument 'set_back_until'
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:25: TypeError: CView.__init__() got an unexpected keyword argument 'set_back_until'
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:25: TypeError: CView.__init__() got an unexpected keyword argument 'set_back_until'
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:25: TypeError: CView.__init__() got an unexpected keyword argument 'set_back_until'
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:25: TypeError: CView.__init__() got an unexpected keyword argument 'set_back_until'
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:25: TypeError: CView.__init__() got an unexpected keyword argument 'set_back_until'
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:25: TypeError: CView.__init__() got an unexpected keyword argument 'set_back_until'
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:25: TypeError: CView.__init__() got an unexpected keyword argument 'set_back_until'
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:25: TypeError: CView.__init__() got an unexpected keyword argument 'set_back_until'
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:25: TypeError: CView.__init__() got an unexpected keyword argument 'set_back_until'
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:25: TypeError: CView.__init__() got an unexpected keyword argument 'set_back_until'
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:25: TypeError: CView.__init__() got an unexpected keyword argument 'set_back_until'
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:25: TypeError: CView.__init__() got an unexpected keyword argument 'set_back_until'
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:25: TypeError: CView.__init__() got an unexpected keyword argument 'set_back_until'
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:142: KeyError: 'reason'
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:167: KeyError: 'containers'
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:184: assert ([{'container_...red': 0, ...}] == []
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:196: KeyError: 'containers'
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:215: KeyError: 'reason'
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:227: AssertionError: assert [None] == ['clock_set_back']
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:227: assert [None] == []
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_set_back_notice.py:257: assert [{'container_...red': 0, ...}] == []
+=========================== short test summary info ============================
+FAILED tests/test_set_back_notice.py::test_one_container - TypeError: CView._...
+FAILED tests/test_set_back_notice.py::test_several_containers_the_soonest_first
+FAILED tests/test_set_back_notice.py::test_many_containers_the_text_names_five_and_the_data_all
+FAILED tests/test_set_back_notice.py::test_it_is_said_next_to_containers_that_are_out_of_the_question_anyway[other0]
+FAILED tests/test_set_back_notice.py::test_it_is_said_next_to_containers_that_are_out_of_the_question_anyway[other1]
+FAILED tests/test_set_back_notice.py::test_it_is_said_next_to_containers_that_are_out_of_the_question_anyway[other2]
+FAILED tests/test_set_back_notice.py::test_it_is_said_next_to_containers_that_are_out_of_the_question_anyway[other3]
+FAILED tests/test_set_back_notice.py::test_a_container_that_is_held_by_something_else_as_well_is_not_named[why0]
+FAILED tests/test_set_back_notice.py::test_a_container_that_is_held_by_something_else_as_well_is_not_named[why1]
+FAILED tests/test_set_back_notice.py::test_a_container_that_is_held_by_something_else_as_well_is_not_named[why2]
+FAILED tests/test_set_back_notice.py::test_a_container_that_is_held_by_something_else_as_well_is_not_named[why3]
+FAILED tests/test_set_back_notice.py::test_a_container_that_is_held_by_something_else_as_well_is_not_named[why4]
+FAILED tests/test_set_back_notice.py::test_without_a_set_back_the_notice_is_what_it_was
+FAILED tests/test_set_back_notice.py::test_not_the_only_reason_another_container_is_simply_not_idle_long_enough
+FAILED tests/test_set_back_notice.py::test_the_quota_pass_says_it_too - TypeE...
+FAILED tests/test_set_back_notice.py::test_it_is_never_taken_all_the_same - T...
+FAILED tests/test_set_back_notice.py::test_the_daemon_names_reason_container_and_date
+FAILED tests/test_set_back_notice.py::test_the_daemon_names_several - KeyErro...
+FAILED tests/test_set_back_notice.py::test_it_does_not_come_back_every_tick_after_it_was_read
+FAILED tests/test_set_back_notice.py::test_it_comes_back_when_another_container_is_blocked_too
+FAILED tests/test_set_back_notice.py::test_an_unread_plain_notice_does_not_swallow_it
+FAILED tests/test_set_back_notice.py::test_it_goes_away_when_the_date_catches_up[False]
+FAILED tests/test_set_back_notice.py::test_it_goes_away_when_the_date_catches_up[True]
+FAILED tests/test_set_back_notice.py::test_it_goes_away_offline_too - assert ...

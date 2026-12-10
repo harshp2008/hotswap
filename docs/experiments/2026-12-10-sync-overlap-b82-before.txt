@@ -1,0 +1,155 @@
+Raw result of tests/test_sync_overlap.py on the UNCHANGED code of f3ca830 (hotswap/ untouched), 2026-12-10 23:5x IST.
+Command: python3 -m pytest tests/test_sync_overlap.py -q -p no:cacheprovider --tb=short
+
+FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF [ 66%]
+FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF....                                     [100%]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[sync.before_upload-auto-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[sync.before_upload-auto-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[sync.before_upload-typed-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[sync.before_upload-typed-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[history.after_op_planned-auto-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[history.after_op_planned-auto-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[history.after_op_planned-typed-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[history.after_op_planned-typed-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[history.after_move-auto-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[history.after_move-auto-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[history.after_move-typed-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[history.after_move-typed-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[upload.after_planned-auto-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[upload.after_planned-auto-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[upload.after_planned-typed-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[upload.after_planned-typed-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[drive.upload_started-auto-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[drive.upload_started-auto-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[drive.upload_started-typed-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[drive.upload_started-typed-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[upload.after_transfer-auto-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[upload.after_transfer-auto-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[upload.after_transfer-typed-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[upload.after_transfer-typed-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[sync.after_upload-auto-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[sync.after_upload-auto-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[sync.after_upload-typed-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[sync.after_upload-typed-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[manifest.after_tmp_written-auto-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[manifest.after_tmp_written-auto-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[manifest.after_tmp_written-typed-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[manifest.after_tmp_written-typed-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[manifest.after_history_move-auto-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[manifest.after_history_move-auto-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[manifest.after_history_move-typed-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[manifest.after_history_move-typed-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[manifest.after_rename-auto-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[manifest.after_rename-auto-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[manifest.after_rename-typed-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_while_the_first_replaces_a_file[manifest.after_rename-typed-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[sync.before_upload-auto-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[sync.before_upload-auto-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[sync.before_upload-typed-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[sync.before_upload-typed-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[upload.after_planned-auto-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[upload.after_planned-auto-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[upload.after_planned-typed-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[upload.after_planned-typed-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[drive.upload_started-auto-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[drive.upload_started-auto-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[drive.upload_started-typed-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[drive.upload_started-typed-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[upload.after_transfer-auto-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[upload.after_transfer-auto-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[upload.after_transfer-typed-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[upload.after_transfer-typed-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[sync.after_upload-auto-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[sync.after_upload-auto-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[sync.after_upload-typed-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[sync.after_upload-typed-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[manifest.after_tmp_written-auto-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[manifest.after_tmp_written-auto-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[manifest.after_tmp_written-typed-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[manifest.after_tmp_written-typed-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[manifest.after_history_move-auto-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[manifest.after_history_move-auto-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[manifest.after_history_move-typed-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[manifest.after_history_move-typed-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[manifest.after_rename-auto-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[manifest.after_rename-auto-file]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[manifest.after_rename-typed-dir]
+FAILED tests/test_sync_overlap.py::test_an_edit_and_a_second_sync_during_the_very_first_upload[manifest.after_rename-typed-file]
+FAILED tests/test_sync_overlap.py::test_a_version_the_second_sync_proved_is_never_lost[upload.after_planned-True-auto-dir]
+FAILED tests/test_sync_overlap.py::test_a_version_the_second_sync_proved_is_never_lost[upload.after_planned-True-auto-file]
+FAILED tests/test_sync_overlap.py::test_a_version_the_second_sync_proved_is_never_lost[upload.after_planned-True-typed-dir]
+FAILED tests/test_sync_overlap.py::test_a_version_the_second_sync_proved_is_never_lost[upload.after_planned-True-typed-file]
+FAILED tests/test_sync_overlap.py::test_a_version_the_second_sync_proved_is_never_lost[upload.after_planned-False-auto-dir]
+FAILED tests/test_sync_overlap.py::test_a_version_the_second_sync_proved_is_never_lost[upload.after_planned-False-auto-file]
+FAILED tests/test_sync_overlap.py::test_a_version_the_second_sync_proved_is_never_lost[upload.after_planned-False-typed-dir]
+FAILED tests/test_sync_overlap.py::test_a_version_the_second_sync_proved_is_never_lost[upload.after_planned-False-typed-file]
+FAILED tests/test_sync_overlap.py::test_a_version_the_second_sync_proved_is_never_lost[drive.upload_started-True-auto-dir]
+FAILED tests/test_sync_overlap.py::test_a_version_the_second_sync_proved_is_never_lost[drive.upload_started-True-auto-file]
+FAILED tests/test_sync_overlap.py::test_a_version_the_second_sync_proved_is_never_lost[drive.upload_started-True-typed-dir]
+FAILED tests/test_sync_overlap.py::test_a_version_the_second_sync_proved_is_never_lost[drive.upload_started-True-typed-file]
+FAILED tests/test_sync_overlap.py::test_a_version_the_second_sync_proved_is_never_lost[drive.upload_started-False-auto-dir]
+FAILED tests/test_sync_overlap.py::test_a_version_the_second_sync_proved_is_never_lost[drive.upload_started-False-auto-file]
+FAILED tests/test_sync_overlap.py::test_a_version_the_second_sync_proved_is_never_lost[drive.upload_started-False-typed-dir]
+FAILED tests/test_sync_overlap.py::test_a_version_the_second_sync_proved_is_never_lost[drive.upload_started-False-typed-file]
+FAILED tests/test_sync_overlap.py::test_the_same_with_no_edit_at_all[sync.before_upload-auto]
+FAILED tests/test_sync_overlap.py::test_the_same_with_no_edit_at_all[sync.before_upload-typed]
+FAILED tests/test_sync_overlap.py::test_the_same_with_no_edit_at_all[upload.after_planned-auto]
+FAILED tests/test_sync_overlap.py::test_the_same_with_no_edit_at_all[upload.after_planned-typed]
+FAILED tests/test_sync_overlap.py::test_the_same_with_no_edit_at_all[drive.upload_started-auto]
+FAILED tests/test_sync_overlap.py::test_the_same_with_no_edit_at_all[drive.upload_started-typed]
+FAILED tests/test_sync_overlap.py::test_the_same_with_no_edit_at_all[upload.after_transfer-auto]
+FAILED tests/test_sync_overlap.py::test_the_same_with_no_edit_at_all[upload.after_transfer-typed]
+FAILED tests/test_sync_overlap.py::test_the_same_with_no_edit_at_all[sync.after_upload-auto]
+FAILED tests/test_sync_overlap.py::test_the_same_with_no_edit_at_all[sync.after_upload-typed]
+FAILED tests/test_sync_overlap.py::test_the_same_with_no_edit_at_all[manifest.after_tmp_written-auto]
+FAILED tests/test_sync_overlap.py::test_the_same_with_no_edit_at_all[manifest.after_tmp_written-typed]
+FAILED tests/test_sync_overlap.py::test_the_same_with_no_edit_at_all[manifest.after_history_move-auto]
+FAILED tests/test_sync_overlap.py::test_the_same_with_no_edit_at_all[manifest.after_history_move-typed]
+FAILED tests/test_sync_overlap.py::test_the_same_with_no_edit_at_all[manifest.after_rename-auto]
+FAILED tests/test_sync_overlap.py::test_the_same_with_no_edit_at_all[manifest.after_rename-typed]
+
+== every failure's own words (paths and hashes shortened), counted
+     88 2 syncs of one container ran at once
+     20 a back-off was set: moveto: source not found: <drive>/.hotswap-manifest.json.hotswap-tmp
+     10 overwritten without a history move: ['upload onto existing object without a history move: <drive>/report.pdf']
+     10 no live manifest
+     10 attention: duplicate_names
+      8 save.dat is SYNCED and carries an error: Drive copy of Games/g1--<id>/save.dat does not match (size 1820 md5 <md5>, expected 1140 <md5>)
+      8 report.pdf is SYNCED and carries an error: Drive copy of Files/report.pdf--<id>/report.pdf does not match (size 1820 md5 <md5>, expected 1140 <md5>)
+      8 LOST: versions that were live on Drive are neither live nor in the history: {'<drive>/report.pdf': {'<md5>'}}
+      8 a back-off was set: Drive copy of Games/g1--<id>/save.dat does not match (size 1820 md5 <md5>, expected 1140 <md5>)
+      8 a back-off was set: Drive copy of Files/report.pdf--<id>/report.pdf does not match (size 1820 md5 <md5>, expected 1140 <md5>)
+      4 two objects of one name on Drive: ['<drive>/report.pdf']
+      4 two objects of one name on Drive: ['<drive>/.hotswap-id']
+      4 the typed sync failed: {'uploaded': 3, 'bytes': 3537, 'deferred': None, 'errors': ['manifest: moveto: source not found: <drive>/.hotswap-manifest.json.hotswap-tmp'], 'skipped_overwrite': 0, 'manifest_
+      4 the typed sync failed: {'uploaded': 1, 'bytes': 1140, 'deferred': None, 'errors': ['manifest: moveto: source not found: <drive>/.hotswap-manifest.json.hotswap-tmp'], 'skipped_overwrite': 0, 'manifest_
+      4 the auto sync failed: {'uploaded': 3, 'bytes': 3537, 'deferred': None, 'errors': ['manifest: moveto: source not found: <drive>/.hotswap-manifest.json.hotswap-tmp'], 'skipped_overwrite': 0, 'manifest_w
+      4 the auto sync failed: {'uploaded': 1, 'bytes': 1140, 'deferred': None, 'errors': ['manifest: moveto: source not found: <drive>/.hotswap-manifest.json.hotswap-tmp'], 'skipped_overwrite': 0, 'manifest_w
+      4 save.dat is SYNCED and carries an error: Drive copy of Games/g1--<id>/save.dat does not match (size 1820 md5 <md5>, expected 500 <md5>)
+      4 save.dat is SYNCED and carries an error: changed during upload
+      4 report.pdf is SYNCED and carries an error: Drive copy of Files/report.pdf--<id>/report.pdf does not match (size 1820 md5 <md5>, expected 500 <md5>)
+      4 report.pdf is SYNCED and carries an error: changed during upload
+      4 overwritten without a history move: ['upload onto existing object without a history move: <drive>/.hotswap-id']
+      4 a back-off was set: Drive copy of Games/g1--<id>/save.dat does not match (size 1820 md5 <md5>, expected 500 <md5>)
+      4 a back-off was set: Drive copy of Files/report.pdf--<id>/report.pdf does not match (size 1820 md5 <md5>, expected 500 <md5>)
+      4 2 at once; []; duplicates set()
+      2 two objects of one name on Drive: ['<drive>/save.dat']
+      2 the typed sync failed: {'uploaded': 1, 'bytes': 500, 'deferred': None, 'errors': ['manifest: moveto: source not found: <drive>/.hotswap-manifest.json.hotswap-tmp'], 'skipped_overwrite': 0, 'manifest_w
+      2 the typed sync failed: {'uploaded': 0, 'bytes': 0, 'deferred': None, 'errors': ['duplicate object names on Drive: Games/g1--<id>/.hotswap-id'], 'skipped_overwrite': 0, 'manifest_written': False, 'chan
+      2 the typed sync failed: {'uploaded': 0, 'bytes': 0, 'deferred': None, 'errors': ['duplicate object names on Drive: <drive>/report.pdf'], 'skipped_overwrite': 0, 'manifest_written': False, 'changed_duri
+      2 the auto sync failed: {'uploaded': 1, 'bytes': 500, 'deferred': None, 'errors': ['manifest: moveto: source not found: <drive>/.hotswap-manifest.json.hotswap-tmp'], 'skipped_overwrite': 0, 'manifest_wr
+      2 the auto sync failed: {'uploaded': 0, 'bytes': 0, 'deferred': None, 'errors': ['duplicate object names on Drive: Games/g1--<id>/.hotswap-id'], 'skipped_overwrite': 0, 'manifest_written': False, 'chang
+      2 the auto sync failed: {'uploaded': 0, 'bytes': 0, 'deferred': None, 'errors': ['duplicate object names on Drive: <drive>/report.pdf'], 'skipped_overwrite': 0, 'manifest_written': False, 'changed_durin
+      2 overwritten without a history move: ['upload onto existing object without a history move: <drive>/save.dat']
+      2 LOST: versions that were live on Drive are neither live nor in the history: {'<drive>/save.dat': {'<md5>'}}
+      2 2 at once; ['upload onto existing object without a history move: <drive>/.hotswap-id']; duplicates {'<drive>/.hotswap-id'}
+      1 the typed sync failed: {'uploaded': 2, 'bytes': 3037, 'deferred': None, 'errors': ['save.dat: Drive copy of Games/g1--<id>/save.dat does not match (size 1820 md5 <md5>, expected 500 <md5>)'], 'skipped
+      1 the typed sync failed: {'uploaded': 0, 'bytes': 0, 'deferred': None, 'errors': ['save.dat: Drive copy of Games/g1--<id>/save.dat does not match (size 1820 md5 <md5>, expected 1140 <md5>)'], 'skipped_o
+      1 the typed sync failed: {'uploaded': 0, 'bytes': 0, 'deferred': None, 'errors': ['report.pdf: Drive copy of Files/report.pdf--<id>/report.pdf does not match (size 1820 md5 <md5>, expected 500 <md5>)'],
+      1 the typed sync failed: {'uploaded': 0, 'bytes': 0, 'deferred': None, 'errors': ['report.pdf: Drive copy of Files/report.pdf--<id>/report.pdf does not match (size 1820 md5 <md5>, expected 1140 <md5>)']
+      1 the typed sync failed: {'uploaded': 0, 'bytes': 0, 'deferred': None, 'errors': ['duplicate object names on Drive: Games/g1--<id>/save.dat'], 'skipped_overwrite': 0, 'manifest_written': False, 'changed
+      1 the auto sync failed: {'uploaded': 2, 'bytes': 3037, 'deferred': None, 'errors': ['save.dat: Drive copy of Games/g1--<id>/save.dat does not match (size 1820 md5 <md5>, expected 500 <md5>)'], 'skipped_
+      1 the auto sync failed: {'uploaded': 0, 'bytes': 0, 'deferred': None, 'errors': ['save.dat: Drive copy of Games/g1--<id>/save.dat does not match (size 1820 md5 <md5>, expected 1140 <md5>)'], 'skipped_ov
+      1 the auto sync failed: {'uploaded': 0, 'bytes': 0, 'deferred': None, 'errors': ['report.pdf: Drive copy of Files/report.pdf--<id>/report.pdf does not match (size 1820 md5 <md5>, expected 500 <md5>)'], 
+      1 the auto sync failed: {'uploaded': 0, 'bytes': 0, 'deferred': None, 'errors': ['report.pdf: Drive copy of Files/report.pdf--<id>/report.pdf does not match (size 1820 md5 <md5>, expected 1140 <md5>)'],
+      1 the auto sync failed: {'uploaded': 0, 'bytes': 0, 'deferred': None, 'errors': ['duplicate object names on Drive: Games/g1--<id>/save.dat'], 'skipped_overwrite': 0, 'manifest_written': False, 'changed_

@@ -314,9 +314,10 @@ def test_a_daemon_killed_right_after_a_revoke_comes_back_in_dry_run_with_nothing
     from hotswap.config import load_config
     from hotswap.db import Database
     from tests.harness import fidelity as F
+    from tests.harness.killproof import keeping
     from tests.test_integrity_daemon_kill import cli as kcli, finish_and_check, kill, start, world
     w = world("rvk")
-    try:
+    with keeping(w, f"revoke-{delay}"):
         req = subprocess.Popen([sys.executable, "-m", "hotswap.cli", "--socket", w["sock"], "--json", "offload",
                                 "hotswap-trial", "--force", "--trial"], cwd=ROOT,
                                env=dict(os.environ, PYTHONPATH=ROOT), stdout=subprocess.DEVNULL,
@@ -351,10 +352,6 @@ def test_a_daemon_killed_right_after_a_revoke_comes_back_in_dry_run_with_nothing
             pass
         assert start(w)["result"]["mode"] == "live"
         finish_and_check(w)
-    finally:
-        if w.get("proc") and w["proc"].poll() is None:
-            w["proc"].send_signal(signal.SIGTERM)
-            w["proc"].wait(10)
 
 
 def _dump(x):

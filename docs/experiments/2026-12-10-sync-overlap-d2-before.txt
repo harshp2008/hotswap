@@ -1,0 +1,19 @@
+F..........F......FFFFF..F.                                              [100%]
+=================================== FAILURES ===================================
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_pending_repair.py:68: AssertionError: assert ('EXTRA', 'drive') == ('PENDING_REPAIR', 'drive')
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_pending_repair.py:109: AssertionError: assert [('EXTRA', 'd...RA', 'local')] == [('EXTRA', 'l...IR', 'drive')]
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_pending_repair.py:129: assert (False)
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_pending_repair.py:141: AssertionError: assert {('.hotswap-manifest.json.hotswap-tmp', 'PENDING_REPAIR', 'drive'), ('a.bin', 'MISMATCH', 'drive'), ('stray.bin', 'EXTRA', 'drive')} <= {('.hotswap-manifest.json.hotswap-tmp', 'EXTRA', 'drive'), ('a.bin', 'MISMATCH', 'drive'), ('stray.bin', 'EXTRA', 'drive')}
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_pending_repair.py:150: AssertionError: assert {('', 'MISSING', 'manifest'), ('.hotswap-manifest.json.hotswap-tmp', 'PENDING_REPAIR', 'drive')} <= {('', 'MISSING', 'manifest'), ('.hotswap-manifest.json.hotswap-tmp', 'EXTRA', 'drive')}
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_pending_repair.py:158: KeyError: 'PENDING_REPAIR'
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_pending_repair.py:158: KeyError: 'PENDING_REPAIR'
+/home/harsh/Documents/GITHUB PROJECTS/hotswap/tests/test_pending_repair.py:199: AssertionError: EXTRA      drive       g1/.hotswap-manifest.json.hotswap-tmp  (on Drive, not in the database)
+=========================== short test summary info ============================
+FAILED tests/test_pending_repair.py::test_all_three_are_true - AssertionError...
+FAILED tests/test_pending_repair.py::test_the_same_name_on_the_local_disk_is_extra
+FAILED tests/test_pending_repair.py::test_the_open_replace_of_one_container_excuses_no_other
+FAILED tests/test_pending_repair.py::test_every_other_problem_still_counts - ...
+FAILED tests/test_pending_repair.py::test_killed_one_step_later_the_missing_manifest_is_still_a_problem
+FAILED tests/test_pending_repair.py::test_clean_after_the_repair[history.after_op_planned#1]
+FAILED tests/test_pending_repair.py::test_clean_after_the_repair[history.after_move#1]
+FAILED tests/test_pending_repair.py::test_the_command_exits_0_and_prints_it_on_its_own_line

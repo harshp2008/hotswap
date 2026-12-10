@@ -6,7 +6,7 @@ the clock jumping back; a stale Drive listing during a restore; `hotswap verify`
 database (Q2: nothing local is deleted while its heartbeat is fresh); the clock jumping forward (Q4: no automatic
 offload in the pause); the manifest deleted by hand and rewritten (Q5); a forward clock fault that stays, its
 correction, and a jump across a reboot that cannot be classified (clock offset, D58 to D62); `touch`; a folder
-unmarked with 'delete from Drive' (D63).
+unmarked with 'delete from Drive' (D63); a sync typed while the daemon's own sync of that container runs (B82).
 
   I1  Drive saw no overwrite or removal without a history move.
   I2  every file of the model is recoverable: present with the model's bytes (or, for a rotten file, with the rotten
@@ -47,6 +47,7 @@ from hotswap.errors import Refused
 from hotswap.lock import SAVED_MODE_XATTR, is_locked, window
 from hotswap.service import Service
 from hotswap.util import parse_ts_name
+from tests.harness.overlap import AUTO, POINTS as OVERLAP_POINTS, TYPED, Pair
 from tests.test_random_ops import Run, md5
 
 DAY = 86400
@@ -69,7 +70,7 @@ class IRun(Run):
     OPS = Run.OPS + [("op_rot", 2), ("op_inuse", 2), ("op_clock_back", 1), ("op_stale_restore", 1),
                      ("op_verify", 1), ("op_second_daemon", 1), ("op_clock_forward", 1), ("op_lose_manifest", 1),
                      ("op_use", 2), ("op_clock_fault", 1), ("op_clock_correct", 1), ("op_clock_unclassified", 1),
-                     ("op_drop_container", 1), ("op_leftover", 1)]
+                     ("op_drop_container", 1), ("op_leftover", 1), ("op_overlap_sync", 2)]
     ENV_CFG = {"history": {"keep_days": 5.0}, "sync": {"delete_grace_hours": 72.0}}
 
     def __init__(self, seed: int):
@@ -305,6 +306,42 @@ class IRun(Run):
         if was == md5(data):
             assert any("/.history/" in k and k.endswith("/" + rel) and v == was for k, v in objs.items()), f"B69 {msg}: lost"
             msg += " (cleared)"
+        return msg
+
+    # ---- a sync typed while the daemon syncs, and the other way round (B82) -------------------------------------------
+    def op_overlap_sync(self):
+        p = self.local_container()
+        files = [r for r, v in self.model.get(p, {}).items() if not isinstance(v, tuple) and r not in self.rotten[p]
+                 and os.path.lexists(os.path.join(p, r))] if p else []
+        if not files:
+            return "overlap: nothing"
+        rel, name = self.rnd.choice(files), os.path.basename(p)
+
+        def edit():
+            data = self.rnd.randbytes(self.rnd.randint(1, 5000))
+            with open(os.path.join(p, rel), "wb") as fh:
+                fh.write(data)
+            self.model[p][rel] = data
+            self._stamp_file(f"edit {name}/{rel}")
+        edit()
+        self.settle()
+        first, point = self.rnd.choice([AUTO, TYPED]), self.rnd.choice(OVERLAP_POINTS)
+        self.call("scan", {})
+        self.maybe_fault()
+        twins = set(self.e.fd.duplicates)
+        pair = Pair(self.e, self.row(p)["id"], first=first, point=point, patience=0.05)
+        try:
+            pair.run(edit)
+        finally:
+            pair.undo()
+            self.e.fd._fail.clear()
+        msg = f"overlap {name}/{rel}, the {first} sync first, {'held at' if pair.was_held else 'never at'} {point}"
+        assert pair.syncs["most"] <= 1, f"B82 {msg}: {pair.syncs['most']} syncs of one container at once"
+        assert self.e.fd.duplicates == twins, f"B82 {msg}: two objects of one name: {self.e.fd.duplicates - twins}"
+        objs = set(self.e.fd.all_objects().values())
+        gone = {k: m - objs for k, m in pair.live.items() if not k.endswith(".hotswap-manifest.json") and m - objs}
+        assert not gone, f"B82 {msg}: live on Drive during it, and now neither live nor in the history: {gone}"
+        self.e.svc.run_jobs()
         return msg
 
     # ---- the clock offset ----------------------------------------------------------------------------------------

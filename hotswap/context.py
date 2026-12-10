@@ -8,7 +8,7 @@ import threading
 
 from . import golive
 from .area import STAGE_DIR, AreaGuard
-from .clockguard import ClockGuard
+from .clockguard import BACK_S, ClockGuard
 from .db import Database
 from .errors import Refused
 from .events import EventBus
@@ -20,6 +20,8 @@ from .lock import open_handles
 from .oplog import OpLog
 from .rclone import Remote
 from .util import DAY, Clock, gb, real_space
+
+SET_BACK_NOTED = "clock_set_back_noted"      # meta (D75): {notice kind: [[container id, until], ...]} already named to the user
 
 
 class NullInhibitor:
@@ -222,6 +224,22 @@ class Ctx:
 
     def changed_recently(self, r) -> bool:
         return bool(r["last_change_seen"]) and self.clock_guard.age(r["last_change_seen"]) < self.recent_change_s()
+
+    def set_back_until(self, r) -> float | None:
+        """D75: the date until which `r` counts as recently changed because the clock was set back (its last change then
+        carries a date that has not come yet). None: it does not, or the change really is recent."""
+        if not self.changed_recently(r):
+            return None
+        at = r["last_change_seen"]
+        until = at + self.clock_guard.offset(at) + self.recent_change_s()
+        # once the date has caught up the reason still holds for the last minutes: known from the notice that named it
+        if at > self.clock.now() + BACK_S or self.set_back_noted(r["id"], until):
+            return until
+        return None
+
+    def set_back_noted(self, cid: str, until: float, kind: str | None = None) -> bool:
+        noted = self.db.get_json(SET_BACK_NOTED) or {}
+        return any([cid, int(until)] in seen for k, seen in noted.items() if kind in (None, k))
 
     def is_active(self, r, handles=None, *, quiet_override: bool = False) -> bool:
         """Active: process handle inside, changed within recent_change_minutes (D44; `quiet_override` is the trial's

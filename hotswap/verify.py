@@ -2,7 +2,8 @@
 
 Every local file is re-hashed (MD5) and compared with the hash the database recorded, and with the live Drive listing
 and the Drive manifest. Per file it reports OK, MISMATCH, MISSING or EXTRA (and PENDING for files that are simply not
-uploaded yet, DELETED for your own deletions still in their grace period). Nothing is written: no database row, no Drive
+uploaded yet, DELETED for your own deletions still in their grace period, PENDING_REPAIR for the scratch object of a
+manifest write that was interrupted and is still open in the journal, D76). Nothing is written: no database row, no Drive
 object, no file. The one thing it does to the area is the daemon's usual read window on a locked container: the root
 is opened (0700) for the length of one listing or one file and closed again (0000) in a `finally`.
 
@@ -15,10 +16,12 @@ import stat
 
 from .errors import DuplicateName, Offline, RemoteError
 from .lock import is_locked, window
+from .rclone import SCRATCH_SUFFIX
 from .safepath import UnsafePath, lstat_at, md5_at, open_dir, split_rel
 from .sync import MANIFEST, manifest_rel
 
 WRONG = ("MISMATCH", "MISSING", "EXTRA", "UNREADABLE")
+SCRATCH = MANIFEST + SCRATCH_SUFFIX       # the manifest's reserved scratch name, at the root of the container's folder
 LOCAL_STATES = ("SYNCED", "EVICTING", "UNVERIFIED", "NEW", "DIRTY")
 
 
@@ -178,7 +181,10 @@ def verify_container(ctx, c) -> dict:
         add(rel, "EXTRA", "local", "on disk, not in the database (a new file not scanned yet?)")
     if drive_error is None:
         for rel in sorted(set(live) - set(rows)):
-            if rel != MANIFEST:
+            if rel == SCRATCH and ctx.store._open_manifest_replace(manifest_rel(c["drive_path"]), cid):     # D76, B81
+                add(rel, "PENDING_REPAIR", "drive", "hotswap's own new manifest of this folder: writing it was interrupted, and "
+                    "the daemon finishes that by itself")
+            elif rel != MANIFEST:
                 add(rel, "EXTRA", "drive", "on Drive, not in the database")
     for p in problems:
         add("", "UNREADABLE", "local", p)

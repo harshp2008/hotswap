@@ -85,7 +85,8 @@ def _parser() -> argparse.ArgumentParser:
              pos("container", nargs="?"), flag("--all", action="store_true"), flag("--verbose", action="store_true"))
     vp.description = ("Read-only integrity check. Every local file is re-hashed and compared with the hash in the database "
                       "and with the live Drive MD5 and the manifest; offloaded files are checked on Drive. Prints every "
-                      "problem (MISMATCH, MISSING, EXTRA, UNREADABLE) and a summary; --verbose prints every file. Exit "
+                      "problem (MISMATCH, MISSING, EXTRA, UNREADABLE) and a summary (a PENDING_REPAIR line is no problem: "
+                      "hotswap finishes that by itself); --verbose prints every file. Exit "
                       "code 0 when everything is right, 4 when anything is wrong. Writes nothing (a locked container is "
                       "opened for the length of one file at a time, as a restore does, and closed again).")
     add("reload", "reload the config file")

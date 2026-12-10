@@ -14,6 +14,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from .clockguard import stamp
+
 
 @dataclass(frozen=True)
 class CView:
@@ -31,6 +33,7 @@ class CView:
     disposable_bytes: int = 0
     local_bytes: int = 0
     min_idle_days: float | None = None   # per-container override; can only raise the global value
+    set_back_until: float | None = None  # D75: "recently changed" until then, only because the clock was set back
 
     @property
     def evictable_bytes(self) -> int:
@@ -192,6 +195,12 @@ def plan_eviction(containers, need_bytes: int, p: Params, *, only_collection: st
     return plan
 
 
+def _set_back(cs) -> list:
+    """D75: the containers only a clock set back keeps from being looked at, the one that is free again first."""
+    return sorted((c for c in cs if c.set_back_until is not None and c.state in ("LOCAL", "PARTIAL")
+                   and not (c.pinned or c.busy or c.in_use)), key=lambda c: (c.set_back_until, c.name))
+
+
 def _notices(plan: Plan, cs, elig, p: Params, remaining: int, context: str) -> None:
     if plan.needs_confirmation:
         plan.notices.append(Notice(
@@ -211,6 +220,15 @@ def _notices(plan: Plan, cs, elig, p: Params, remaining: int, context: str) -> N
         plan.notices.append(Notice(
             pre + "area_full_pinned", "the area is full of pinned containers; nothing can be offloaded",
             {"pinned": [{"id": c.id, "name": c.name, "bytes": c.local_bytes} for c in local], "needed": remaining}))
+    elif not elig and (late := _set_back(cs)):
+        names = ", ".join(f"{c.name} (until {stamp(c.set_back_until)})" for c in late[:5])
+        more = f" and {len(late) - 5} more" if len(late) > 5 else ""
+        plan.notices.append(Notice(
+            pre + "no_candidate", "no container can be offloaded: the clock was set back, so these still count as recently "
+            f"changed: {names}{more}. After that the usual rules apply again ({p.idle_days:g} idle days). To "
+            "offload one by hand sooner, change any file in it once",
+            {"reason": "clock_set_back", "containers": [{"id": c.id, "name": c.name, "until": c.set_back_until} for c in late],
+             "needed": remaining, "skipped": list(plan.skipped)}))
     elif not elig:
         plan.notices.append(Notice(
             pre + "no_candidate", "no container can be offloaded (all are pinned, active, unverified or already offloaded)",

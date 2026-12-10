@@ -25,6 +25,9 @@ def main() -> int:
         r = e.restore(ref, **extra)
     elif op == "sync":
         r = e.svc.handle("sync", {"container": ref, "force": True} if ref else {"force": True})
+    elif op == "overlap":                  # the daemon's own sync and a typed one at once (B82)
+        from tests.harness.overlap import in_child
+        r = in_child(e, ref, **extra)
     elif op == "tick":                     # one daemon tick (user-delete grace, remote deletes, recovery retries)
         r = e.svc.tick()
     elif op == "cmd":

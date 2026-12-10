@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from . import golive
 from .catalog import Catalog
 from .config import load_config, resolve_paths
-from .context import Ctx
+from .context import SET_BACK_NOTED, Ctx
 from .db import Database
 from .errors import (AreaUnmounted, AuthBroken, Cancelled, ConfigError, DiskFull, DuplicateName, HotswapError, Offline,
                      RateLimited, Refused, RemoteError, VerifyMismatch)
@@ -36,6 +36,7 @@ from .util import DAY, atomic_write, gb, human, md5_file
 
 TRANSFER_KINDS = ("offload", "restore")
 TRIAL_CONTAINER = "hotswap-trial"           # the only container `offload --trial` may touch in live mode (runbook 4)
+SYNC_WAIT_S = 3600                          # B82: how long a typed sync waits for the worker before it gives up (busy)
 LAST_ACTIVE_WRITE_S = 600                   # D46: at most one last_active write per container per 10 minutes
 NETWORK_JOBS = ("offload", "restore", "sync")      # probed before they start; cleaner/quota probe in each offload
 # D8: commands that write into the area (markers, files, modes) or to Drive by themselves; refused in observe mode.
@@ -88,6 +89,9 @@ class Service:
         self._job_seq = 0
         self._jl = threading.RLock()
         self._cv = threading.Condition(self._jl)
+        # B82 (D74): one thing at a time works on containers, whichever thread it is on: the worker's jobs and ticks, a
+        # typed sync, and (no worker yet, or none in a test) whoever drives the queue. Taken before every other lock.
+        self._work = threading.RLock()
         self.state = "STARTING"
         self.recovery_report: dict = {}
         self._last_scan = 0.0
@@ -244,7 +248,7 @@ class Service:
                 idle_days=ctx.idle_days(r), evictable=evictable, active=ctx.is_active(r, handles=h) or bool(h),
                 in_use=bool(h), pinned=bool(r["pinned"]), unverified=unverified,
                 busy=cid in ctx.busy or cid in queued, disposable_bytes=r["disp_bytes"], local_bytes=local,
-                min_idle_days=r["idle_override_days"]))
+                min_idle_days=r["idle_override_days"], set_back_until=ctx.set_back_until(r)))
         return out
 
     def params(self) -> Params:
@@ -586,10 +590,11 @@ class Service:
         """Run queued jobs one at a time on the calling thread. Returns how many ran."""
         ran = 0
         while ran < max_jobs:
-            job = self._next_job()
-            if job is None:
-                break
-            self._execute(job)
+            with self._work:                             # B82
+                job = self._next_job()
+                if job is None:
+                    break
+                self._execute(job)
             ran += 1
         return ran
 
@@ -828,6 +833,8 @@ class Service:
             plan = plan_eviction(self.views(), need, self.params())
             reason = job.args.get("reason", f"free space low, need {human(need)}")
         for n in plan.notices:
+            if n.data.get("reason") == "clock_set_back" and self._set_back_told(n):
+                continue
             ctx.notice(n.kind, "urgent", n.message, data=n.data)
         res = self._execute_plan(plan, who="auto", reason=reason, cancel=job.cancel,
                                  kind="quota_offload" if job.kind == "quota" else "auto_offload")
@@ -837,6 +844,33 @@ class Service:
                        + "; ".join(f"{a['container']}: {a.get('skipped') or a.get('refused')}" for a in skipped[:3]),
                        data={"skipped": skipped[:10]})
         return res
+
+    # ---- D75: nothing to offload because the clock was set back -----------------------------------------------------------
+    def _set_back_told(self, n) -> bool:
+        """The same containers and dates were named before, and the user has read it: not again at every tick."""
+        ctx = self.ctx
+        mine = [[c["id"], int(c["until"])] for c in n.data["containers"]]
+        if all(ctx.set_back_noted(cid, until, n.kind) for cid, until in mine):
+            return not ctx.db.one("SELECT id FROM notices WHERE kind=? AND delivered=0", (n.kind,))
+        noted = ctx.db.get_json(SET_BACK_NOTED) or {}
+        noted[n.kind] = noted.get(n.kind, []) + [x for x in mine if x not in noted.get(n.kind, [])]
+        ctx.db.set_json(SET_BACK_NOTED, noted)
+        ctx.clear_notice(n.kind)                             # a new reason is a new notice, not a quiet change of an old one
+        return False
+
+    def _set_back_over(self) -> None:
+        """The date has caught up with every container a notice named (or a new change ended it): the notice goes."""
+        ctx = self.ctx
+        noted = ctx.db.get_json(SET_BACK_NOTED)
+        if not noted:
+            return
+        late = {(r["id"], int(until)) for r in ctx.db.q("SELECT * FROM containers WHERE managed=1")
+                if (until := ctx.set_back_until(r)) is not None}
+        left = {k: seen for k, seen in noted.items() if any(tuple(x) in late for x in seen)}
+        for kind in noted.keys() - left.keys():
+            ctx.clear_notice(kind)
+        if left != noted:
+            ctx.db.set_meta(SET_BACK_NOTED, None) if not left else ctx.db.set_json(SET_BACK_NOTED, left)
 
     def _execute_plan(self, plan, *, who: str, reason: str, cancel, kind: str = "auto_offload") -> dict:
         """Carry out (or, in dry-run, log) a policy plan. Each container = its own transaction."""
@@ -935,6 +969,10 @@ class Service:
     # ---- the tick -----------------------------------------------------------------------------------------------------------------------
     def tick(self, *, force_scan: bool = False) -> dict:
         """One pass of the loop: scan, sync jobs, user-delete grace, cleaner check, daily chores."""
+        with self._work:                                     # B82: it writes manifests and finishes Drive operations too
+            return self._tick(force_scan)
+
+    def _tick(self, force_scan: bool) -> dict:
         ctx = self.ctx
         rep: dict = {}
         ctx.check_live()
@@ -957,6 +995,7 @@ class Service:
         if now - self._last_pscan >= self.cfg.activity.process_scan_sec or now < self._last_pscan:
             self._last_pscan = now
             rep["process_scan"] = self.process_scan()
+        self._set_back_over()                                # D75
         rep["hooks"] = self.hooks_reconcile()
         online = self._drive_up()
         if online:
@@ -1125,7 +1164,8 @@ class Service:
 
     # ---- sync commands ----------------------------------------------------------------------------------------------------------------
     def cmd_sync(self, args, who) -> dict:
-        """Sync one container (or all with pending changes) now, ignoring the settle period."""
+        """Sync one container (or all with pending changes) now, ignoring the settle period. Runs on the caller's thread, but
+        never beside the worker (B82): it waits for the job or tick in hand, container by container."""
         ctx = self.ctx
         self._need_area()
         ids = [ctx.resolve(args["container"])["id"]] if args.get("container") else \
@@ -1133,9 +1173,17 @@ class Service:
         scan = args.get("scan", True)
         out = {}
         for cid in ids:
-            if scan:
-                scan_container(ctx.db, ctx.journal, ctx.cfg, ctx.clock, ctx.row(cid))
-            out[ctx.row(cid)["name"]] = self.sync.sync_container(cid, force=bool(args.get("force", True))).to_dict()
+            if not self._work.acquire(timeout=SYNC_WAIT_S):
+                raise Refused(f"{ctx.row(cid)['name']} was not synced: the daemon has been busy with something else for "
+                              f"{SYNC_WAIT_S // 60} minutes (see `hotswap jobs`). Try again later.", code="busy",
+                              data={"synced": out})
+            try:
+                self._need_area()                           # again: the wait may have been long
+                if scan:
+                    scan_container(ctx.db, ctx.journal, ctx.cfg, ctx.clock, ctx.row(cid))
+                out[ctx.row(cid)["name"]] = self.sync.sync_container(cid, force=bool(args.get("force", True))).to_dict()
+            finally:
+                self._work.release()
         return {"synced": out}
 
     def cmd_scan(self, args, who) -> dict:
