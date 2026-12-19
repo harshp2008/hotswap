@@ -1,0 +1,26 @@
+1. hotswap/service.py: 'with self._turn(f"{rel} in {c[\'name\']}: nothing was restored"):'
+   -> 'with _Null():'
+   CAUGHT: 58 of 63 tests fail (pytest exit 1)
+     tests/test_history_restore_overlap.py::test_a_history_restore_and_the_daemons_sync_take_turns[auto-sync.before_upload-dir]
+     tests/test_history_restore_overlap.py::test_a_history_restore_and_the_daemons_sync_take_turns[auto-sync.before_upload-file]
+     tests/test_history_restore_overlap.py::test_a_history_restore_and_the_daemons_sync_take_turns[auto-history.after_op_planned-dir]
+2. hotswap/service.py: 'self._need_area()                              # again: the wait may have been long\n            yield'
+   -> 'yield'
+   CAUGHT: 1 of 63 tests fail (pytest exit 1)
+     tests/test_history_restore_overlap.py::test_the_area_is_checked_again_after_the_wait
+3. hotswap/service.py: 'return self._history_restore(args, who, at)'
+   -> 'self._history_target = lambda _a, was=(c, _f, rel, path): was\n            return self._history_restore(args, who, at)'
+   CAUGHT: 3 of 63 tests fail (pytest exit 1)
+     tests/test_history_restore_overlap.py::test_an_offload_queued_during_the_wait_refuses_it
+     tests/test_history_restore_overlap.py::test_a_container_offloaded_during_the_wait_is_seen_as_it_is_now
+     tests/test_history_restore_overlap.py::test_killed_at_every_step_of_both[auto-file]
+4. hotswap/service.py: 'return self._history_restore(args, who, at)'
+   -> "at = self.clock.now() - _parse_age(args['at']) if args.get('at') else at\n            return self._history_restore(args, who, at)"
+   CAUGHT: 1 of 63 tests fail (pytest exit 1)
+     tests/test_history_restore_overlap.py::test_a_relative_time_means_the_moment_it_was_typed
+5. hotswap/service.py: 'c, _f, rel, path = self._history_target(args)\n        if ctx.dry_run:'
+   -> 'with self._work:\n            pass\n        c, _f, rel, path = self._history_target(args)\n        if ctx.dry_run:'
+   CAUGHT: 2 of 63 tests fail (pytest exit 1)
+     tests/test_history_restore_overlap.py::test_it_gives_up_with_busy_and_changes_nothing
+     tests/test_history_restore_overlap.py::test_what_is_refused_is_refused_at_once
+5 of 5 mutations caught

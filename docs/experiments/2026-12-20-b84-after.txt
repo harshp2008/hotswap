@@ -1,0 +1,15 @@
+...............................................................          [100%]
+==================================== PASSES ====================================
+_________________ test_killed_at_every_step_of_both[auto-dir] __________________
+----------------------------- Captured stdout call -----------------------------
+killed at 21 steps
+_________________ test_killed_at_every_step_of_both[auto-file] _________________
+----------------------------- Captured stdout call -----------------------------
+killed at 21 steps
+_________________ test_killed_at_every_step_of_both[typed-dir] _________________
+----------------------------- Captured stdout call -----------------------------
+killed at 19 steps
+________________ test_killed_at_every_step_of_both[typed-file] _________________
+----------------------------- Captured stdout call -----------------------------
+killed at 9 steps
+63 passed in 108.99s (0:01:48)

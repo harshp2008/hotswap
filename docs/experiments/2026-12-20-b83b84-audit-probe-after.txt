@@ -1,0 +1,71 @@
+scan_scan: `hotswap scan` beside the tick's scan: a new file in a container.
+  ran beside each other: True
+  tick: IntegrityError('UNIQUE constraint failed: files.container_id, files.rel')
+  scan: {'containers': 1, 'new_containers': [], 'blocked': [], 'moves': []}
+  rows {'.hotswap-id': 'SYNCED', 'a.bin': 'SYNCED', 'b.bin': 'SYNCED', 'new.dat': 'NEW', 'save.dat': 'SYNCED'}
+
+scan_sync: `hotswap scan` beside the daemon's sync: the scan read the container before the sync and writes after it.
+  ran beside each other: True
+  scan: {'containers': 1, 'new_containers': [], 'blocked': [], 'moves': []}
+  generation 8, manifest_gen 9
+  after 3 more ticks: rows {'.hotswap-id': 'SYNCED', 'a.bin': 'SYNCED', 'b.bin': 'SYNCED', 'new.dat': 'SYNCED', 'save.dat': 'SYNCED'}, generation 9, manifest_gen 9, in the manifest ['.hotswap-id', 'a.bin', 'b.bin', 'save.dat']
+  verify ok=False [('new.dat', 'MISSING', 'not listed in the Drive manifest')]
+
+register_tick: `hotswap register` of a new folder beside the tick's scan, which registers it too.
+  ran beside each other: True
+  register: Refused('/tmp/hotswap-sandbox.0b1afyz9/aud-is1nygc9/area/Games/g2 is already a container')
+  tick ok=True
+  1 row(s), marker names it: True
+
+rebuild_tick: `hotswap rebuild` after a lost database, with the daemon ticking meanwhile.
+  ran beside each other: True
+  rebuild: IntegrityError('UNIQUE constraint failed: containers.path')
+  tick ok=True
+  id before aee6d793, row now ['234c22f4'], marker now 234c22f4
+  Drive folders of the container: ['g1--234c22f4', 'g1--aee6d793']
+
+hook_tick: `hotswap hook upload` (also part of form, reset, approve) beside the tick's upload of the same scripts.
+  ran beside each other: True
+  first upload: hook {'uploaded': [], 'pending': 'duplicate object names on Drive: testarea1/.meta/2fe0388e-2e8e-4f62-8082-9b83e64456b0/onboard.sh'}
+  tick ok=True
+  violations ['upload onto existing object without a history move: testarea1/.meta/2fe0388e-2e8e-4f62-8082-9b83e64456b0/onboard.sh']
+  two objects of one name: ['testarea1/.meta/2fe0388e-2e8e-4f62-8082-9b83e64456b0/onboard.sh']
+  replace: hook {'uploaded': [], 'pending': 'duplicate object names on Drive: testarea1/.meta/a03a10f2-44d1-460c-b680-c1e36dcb227a/onboard.sh'}
+  tick ok=True
+  violations ['upload onto existing object without a history move: testarea1/.meta/a03a10f2-44d1-460c-b680-c1e36dcb227a/onboard.sh']
+  two objects of one name: ['testarea1/.meta/a03a10f2-44d1-460c-b680-c1e36dcb227a/onboard.sh']
+
+keep_offload: `hotswap keep` (pin) while an offload of the container runs.
+  ran beside each other: True
+  offload: done
+  keep: {'pinned': True, 'container': 'g1'}
+  pinned 1, state OFFLOADED
+
+unkeep_restore: `hotswap unkeep` opens and closes a locked folder; a restore starts inside that moment.
+  ran beside each other: True
+  unkeep: {'pinned': False, 'container': 'g1'}
+  restore: ('done', None)
+  state LOCAL, locked 0, folder mode 0
+  after 3 more ticks: state LOCAL, folder mode 775
+
+unregister_sync: `hotswap unregister --delete-from-drive` while the daemon's sync writes the container's manifest.
+  ran beside each other: True
+  sync: ('done', [])
+  unregister: {'unmarked': 'g1', 'delete_from_drive': True, 'remote_delete_txn': 1}
+  managed 0
+  violations []
+
+undo_move_sync: `hotswap undo` of a rename moves the folder back while the daemon uploads from it.
+  ran beside each other: True
+  sync: ('done', ["a.bin: Drive copy of Games/g1--95f0fb3e/a.bin does not match (size None md5 None, expected 300 4eb3310f1fd5d289e1b4f3b08f1f7977); batch had failures: a.bin: [Errno 2] No such file or directory: '/tmp/hotswap-sandbox.0b1
+  undo: {'undone': 3, 'entry': 4, 'summary': 'undo of #3: moved back to /tmp/hotswap-sandbox.0b1afyz9/aud-4_zr6lu8/area/Games/g1'}
+  back-off 1
+  after 3 more ticks: {'SYNCED'}, verify ok=True []
+
+rewrite_tick: `hotswap resolve --action rewrite_manifest` beside a tick.
+  ran beside each other: True
+  resolve: {'container': 'g1', 'action': 'rewrite_manifest', 'files': 4, 'md5': 'baee598a89a4ba13e1baa1db429e634d', 'missing_on_drive': [], 'differs_on_drive': [], 'state': 'OFFLOADED', 'attention': None, 'next': 'run `hotswap restore g1`'}
+  tick ok=True
+  manifest live True, violations []
+  verify ok=True []
+

@@ -1,0 +1,29 @@
+1. hotswap/sync.py: '-BACK_S <= now - c["last_change_seen"] < ctx.settle_s()'
+   -> 'now - c["last_change_seen"] < ctx.settle_s()'
+   CAUGHT: 17 of 25 tests fail (pytest exit 1)
+     tests/test_b83_future_dated.py::test_it_is_uploaded_at_the_next_sync_after_the_date_is_right[3600-dir]
+     tests/test_b83_future_dated.py::test_it_is_uploaded_at_the_next_sync_after_the_date_is_right[3600-file]
+     tests/test_b83_future_dated.py::test_it_is_uploaded_at_the_next_sync_after_the_date_is_right[864000-dir]
+2. hotswap/sync.py: '0 < c["next_retry_at"] - now <= MAX_BACKOFF_S + BACK_S'
+   -> '0 < c["next_retry_at"] - now'
+   CAUGHT: 1 of 25 tests fail (pytest exit 1)
+     tests/test_b83_future_dated.py::test_the_back_off_of_a_failed_sync_does_not_last_until_the_date_catches_up
+3. hotswap/service.py: 'or j.kind == "sync" and j.wake_at - now > NET_RETRY_S'
+   -> ''
+   CAUGHT: 1 of 25 tests fail (pytest exit 1)
+     tests/test_b83_future_dated.py::test_a_sync_that_waits_for_the_network_wakes_up
+4. hotswap/service.py: 'j.kind == "sync" and j.wake_at - now > NET_RETRY_S'
+   -> 'j.wake_at - now > NET_RETRY_S'
+   CAUGHT: 1 of 25 tests fail (pytest exit 1)
+     tests/test_b83_future_dated.py::test_an_offload_that_waits_for_the_network_is_not_woken_early
+5. hotswap/sync.py: '-BACK_S <= now - c["last_change_seen"] < ctx.settle_s()'
+   -> '0 <= now - c["last_change_seen"] < ctx.settle_s()'
+   CAUGHT: 3 of 25 tests fail (pytest exit 1)
+     tests/test_b83_future_dated.py::test_a_clock_nudged_back_a_little_is_no_reason_to_hurry[1]
+     tests/test_b83_future_dated.py::test_a_clock_nudged_back_a_little_is_no_reason_to_hurry[60]
+     tests/test_b83_future_dated.py::test_a_clock_nudged_back_a_little_is_no_reason_to_hurry[119]
+6. hotswap/context.py: 'self.clock_guard.age(r["last_change_seen"]) < self.recent_change_s()'
+   -> '0 <= self.clock_guard.age(r["last_change_seen"]) < self.recent_change_s()'
+   CAUGHT: 1 of 25 tests fail (pytest exit 1)
+     tests/test_b83_future_dated.py::test_the_cleaner_still_takes_the_container_for_recently_changed
+6 of 6 mutations caught

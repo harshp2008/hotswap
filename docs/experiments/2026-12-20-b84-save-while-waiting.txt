@@ -1,0 +1,9 @@
+waiting: True
+saved B while it waits
+restore -> placed
+disk holds: V0
+V0 on Drive (live or history): True
+V1 on Drive (live or history): True
+A on Drive (live or history): True
+B on Drive (live or history): False
+(True, '')

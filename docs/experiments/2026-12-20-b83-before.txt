@@ -1,0 +1,119 @@
+FFFFFFFFFF.FFFFFFF.......                                                [100%]
+=================================== FAILURES ===================================
+____ test_it_is_uploaded_at_the_next_sync_after_the_date_is_right[3600-dir] ____
+tests/test_b83_future_dated.py:96: in test_it_is_uploaded_at_the_next_sync_after_the_date_is_right
+    assert w.last_sync().result["deferred"] is None, w.last_sync().result
+E   AssertionError: {'bytes': 0, 'changed_during_upload': 0, 'deferred': 'settling', 'errors': [], ...}
+E   assert 'settling' is None
+___ test_it_is_uploaded_at_the_next_sync_after_the_date_is_right[3600-file] ____
+tests/test_b83_future_dated.py:96: in test_it_is_uploaded_at_the_next_sync_after_the_date_is_right
+    assert w.last_sync().result["deferred"] is None, w.last_sync().result
+E   AssertionError: {'bytes': 0, 'changed_during_upload': 0, 'deferred': 'settling', 'errors': [], ...}
+E   assert 'settling' is None
+___ test_it_is_uploaded_at_the_next_sync_after_the_date_is_right[864000-dir] ___
+tests/test_b83_future_dated.py:96: in test_it_is_uploaded_at_the_next_sync_after_the_date_is_right
+    assert w.last_sync().result["deferred"] is None, w.last_sync().result
+E   AssertionError: {'bytes': 0, 'changed_during_upload': 0, 'deferred': 'settling', 'errors': [], ...}
+E   assert 'settling' is None
+__ test_it_is_uploaded_at_the_next_sync_after_the_date_is_right[864000-file] ___
+tests/test_b83_future_dated.py:96: in test_it_is_uploaded_at_the_next_sync_after_the_date_is_right
+    assert w.last_sync().result["deferred"] is None, w.last_sync().result
+E   AssertionError: {'bytes': 0, 'changed_during_upload': 0, 'deferred': 'settling', 'errors': [], ...}
+E   assert 'settling' is None
+__ test_it_is_uploaded_at_the_next_sync_after_the_date_is_right[3456000-dir] ___
+tests/test_b83_future_dated.py:96: in test_it_is_uploaded_at_the_next_sync_after_the_date_is_right
+    assert w.last_sync().result["deferred"] is None, w.last_sync().result
+E   AssertionError: {'bytes': 0, 'changed_during_upload': 0, 'deferred': 'settling', 'errors': [], ...}
+E   assert 'settling' is None
+__ test_it_is_uploaded_at_the_next_sync_after_the_date_is_right[3456000-file] __
+tests/test_b83_future_dated.py:96: in test_it_is_uploaded_at_the_next_sync_after_the_date_is_right
+    assert w.last_sync().result["deferred"] is None, w.last_sync().result
+E   AssertionError: {'bytes': 0, 'changed_during_upload': 0, 'deferred': 'settling', 'errors': [], ...}
+E   assert 'settling' is None
+_____________________________ test_a_new_file_too ______________________________
+tests/test_b83_future_dated.py:111: in test_a_new_file_too
+    assert w.e.files(w.cid)["new.sav"] == "SYNCED"
+E   AssertionError: assert 'NEW' == 'SYNCED'
+E     - SYNCED
+E     + NEW
+___________________________ test_after_a_restart_too ___________________________
+tests/test_b83_future_dated.py:122: in test_after_a_restart_too
+    assert w.state() == "SYNCED" and w.live() == A
+E   AssertionError: assert ('DIRTY' == 'SYNCED'
+E     - SYNCED
+E     + DIRTY)
+_______ test_the_cleaner_still_takes_the_container_for_recently_changed ________
+tests/test_b83_future_dated.py:133: in test_the_cleaner_still_takes_the_container_for_recently_changed
+    assert w.state() == "SYNCED", "uploaded, so only the stamp can keep it now"
+E   AssertionError: uploaded, so only the stamp can keep it now
+E   assert 'DIRTY' == 'SYNCED'
+E     - SYNCED
+E     + DIRTY
+______________________ test_edited_again_after_the_upload ______________________
+tests/test_b83_future_dated.py:160: in test_edited_again_after_the_upload
+    assert w.live() == B and w.in_history(A) and w.in_history(V0)
+E   AssertionError: assert (b'save B, mad..., made later ' == b'save B, mad..., made later '
+E     Use -v to get more diff and False)
+E    +  where False = <bound method World.in_history of <test_b83_future_dated.World object at 0x73cc7948ade0>>(b'save A, made while the date was wrong save A, made while the date was wrong save A, made while the date was wrong sa...ong save A, made while the date was wrong save A, made while the date was wrong save A, made while the date was wrong ')
+E    +    where <bound method World.in_history of <test_b83_future_dated.World object at 0x73cc7948ade0>> = <test_b83_future_dated.World object at 0x73cc7948ade0>.in_history
+_______________ test_still_being_written_is_not_recorded_as_safe _______________
+tests/test_b83_future_dated.py:189: in test_still_being_written_is_not_recorded_as_safe
+    assert w.live() == B and w.in_history(V0)
+E   AssertionError: assert (b'save 0 save...ave 0 save 0 ' == b'save B, mad..., made later '
+E     At index 5 diff: b'0' != b'B'
+E     Use -v to get more diff)
+__________________ test_a_program_inside_still_holds_it_back ___________________
+tests/test_b83_future_dated.py:198: in test_a_program_inside_still_holds_it_back
+    assert w.last_sync().result["deferred"] == "active" and w.live() == V0
+E   AssertionError: assert ('settling' == 'active'
+E     - active
+E     + settling)
+________________ test_the_corrected_clock_jumps_back_and_forth _________________
+tests/test_b83_future_dated.py:212: in test_the_corrected_clock_jumps_back_and_forth
+    assert w.live() == data, f"round {n}"
+E   AssertionError: round 0
+E   assert b'save 0 save...ave 0 save 0 ' == b'save A, mad...e was wrong 0'
+E     At index 5 diff: b'0' != b'A'
+E     Use -v to get more diff
+_______________ test_back_and_forth_before_any_sync_got_through ________________
+tests/test_b83_future_dated.py:222: in test_back_and_forth_before_any_sync_got_through
+    assert w.live() == A
+E   AssertionError: assert b'save 0 save...ave 0 save 0 ' == b'save A, mad...te was wrong '
+E     At index 5 diff: b'0' != b'A'
+E     Use -v to get more diff
+_______________________ test_far_behind_and_right_again ________________________
+tests/test_b83_future_dated.py:233: in test_far_behind_and_right_again
+    assert w.live() == A
+E   AssertionError: assert b'save 0 save...ave 0 save 0 ' == b'save A, mad...te was wrong '
+E     At index 5 diff: b'0' != b'A'
+E     Use -v to get more diff
+__ test_the_back_off_of_a_failed_sync_does_not_last_until_the_date_catches_up __
+tests/test_b83_future_dated.py:251: in test_the_back_off_of_a_failed_sync_does_not_last_until_the_date_catches_up
+    assert w.last_sync().result["deferred"] is None and w.live() == A, w.last_sync().result
+E   AssertionError: {'bytes': 0, 'changed_during_upload': 0, 'deferred': 'backoff', 'errors': [], ...}
+E   assert ('backoff' is None)
+_______________ test_a_sync_that_waits_for_the_network_wakes_up ________________
+tests/test_b83_future_dated.py:269: in test_a_sync_that_waits_for_the_network_wakes_up
+    assert job.state == "done" and w.live() == A, job.to_dict()
+E   AssertionError: {'container': '2f428e9f-172b-4189-91f5-4c8bcf025410', 'created': 1798576878.9179144, 'error': {'code': 'offline', 'data': {}, 'message': 'Drive does not answer'}, 'finished': None, ...}
+E   assert ('waiting_network' == 'done'
+E     - done
+E     + waiting_network)
+=========================== short test summary info ============================
+FAILED tests/test_b83_future_dated.py::test_it_is_uploaded_at_the_next_sync_after_the_date_is_right[3600-dir]
+FAILED tests/test_b83_future_dated.py::test_it_is_uploaded_at_the_next_sync_after_the_date_is_right[3600-file]
+FAILED tests/test_b83_future_dated.py::test_it_is_uploaded_at_the_next_sync_after_the_date_is_right[864000-dir]
+FAILED tests/test_b83_future_dated.py::test_it_is_uploaded_at_the_next_sync_after_the_date_is_right[864000-file]
+FAILED tests/test_b83_future_dated.py::test_it_is_uploaded_at_the_next_sync_after_the_date_is_right[3456000-dir]
+FAILED tests/test_b83_future_dated.py::test_it_is_uploaded_at_the_next_sync_after_the_date_is_right[3456000-file]
+FAILED tests/test_b83_future_dated.py::test_a_new_file_too - AssertionError: ...
+FAILED tests/test_b83_future_dated.py::test_after_a_restart_too - AssertionEr...
+FAILED tests/test_b83_future_dated.py::test_the_cleaner_still_takes_the_container_for_recently_changed
+FAILED tests/test_b83_future_dated.py::test_edited_again_after_the_upload - A...
+FAILED tests/test_b83_future_dated.py::test_still_being_written_is_not_recorded_as_safe
+FAILED tests/test_b83_future_dated.py::test_a_program_inside_still_holds_it_back
+FAILED tests/test_b83_future_dated.py::test_the_corrected_clock_jumps_back_and_forth
+FAILED tests/test_b83_future_dated.py::test_back_and_forth_before_any_sync_got_through
+FAILED tests/test_b83_future_dated.py::test_far_behind_and_right_again - Asse...
+FAILED tests/test_b83_future_dated.py::test_the_back_off_of_a_failed_sync_does_not_last_until_the_date_catches_up
+FAILED tests/test_b83_future_dated.py::test_a_sync_that_waits_for_the_network_wakes_up

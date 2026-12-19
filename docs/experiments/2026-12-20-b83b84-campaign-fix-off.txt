@@ -1,0 +1,10 @@
+b83 '-BACK_S <= now - c["last_change_seen"] < ctx.settle_s()' -> 'now - c["last_change_seen"] < ctx.settle_s()'
+   done: 40 seeds x 60 ops, 27 failed [900000, 900001, 900002, 900004, 900005, 900007, 900008, 900009, 900010, 900011, 900015, 900016, 900019, 900020, 900021, 900023, 900025, 900028, 900029, 900030, 900032, 900033, 900034, 900035, 900036, 900037, 900038], 23 s
+     9 x AssertionError: B83 future-save C2/ahead1.bin, 0.1 d ahead: not uploaded although the date is right again
+     10 x AssertionError: B83 future-save C1/ahead1.bin, 40.0 d ahead: not uploaded although the date is right again
+     8 x AssertionError: B83 future-save C0/ahead1.bin, 8.0 d ahead: not uploaded although the date is right again
+b84 'with self._turn(f"{rel} in {c[\'name\']}: nothing was restored"):' -> 'with _Null():'
+   done: 40 seeds x 60 ops, 20 failed [900000, 900003, 900008, 900009, 900012, 900015, 900017, 900019, 900021, 900025, 900026, 900029, 900030, 900031, 900032, 900033, 900034, 900037, 900038, 900039], 26 s
+     8 x AssertionError: B84 overlap-restore C2/f1.bin, the typed one first, held at history.after_move -> placed: one ran beside the other
+     6 x AssertionError: B84 overlap-restore C1/f0.bin, the typed one first, held at history.after_move -> placed: one ran beside the other
+     6 x AssertionError: B84 overlap-restore C0/f0.bin, the typed one first, held at drive.copy_started -> DuplicateName('duplicate object names on Drive: test

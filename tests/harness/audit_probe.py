@@ -210,7 +210,13 @@ def case_unkeep_restore(E):
         cat.os.path.exists = exists
     r = e.svc.ctx.row(c["id"])
     mode = os.lstat(c["path"]).st_mode & 0o777
-    return beside, f"unkeep: {short(one)} | restore: {short(two)} | state {r['state']}, locked {r['locked']}, folder mode {mode:o}"
+    for _ in range(3):
+        e.clock.advance(seconds=61)
+        e.svc.tick(force_scan=True)
+        e.svc.run_jobs()
+    later = os.lstat(c["path"]).st_mode & 0o777
+    return beside, (f"unkeep: {short(one)} | restore: {short(two)} | state {r['state']}, locked {r['locked']}, folder mode {mode:o}"
+                    f" | after 3 more ticks: state {e.svc.ctx.row(c['id'])['state']}, folder mode {later:o}")
 
 
 def case_unregister_sync(E):
