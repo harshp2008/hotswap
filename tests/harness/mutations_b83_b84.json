@@ -1,0 +1,13 @@
+[
+ {"group": "b83", "file": "hotswap/sync.py", "tests": ["tests/test_b83_future_dated.py"], "old": "-BACK_S <= now - c[\"last_change_seen\"] < ctx.settle_s()", "new": "now - c[\"last_change_seen\"] < ctx.settle_s()"},
+ {"group": "b83", "file": "hotswap/sync.py", "tests": ["tests/test_b83_future_dated.py"], "old": "0 < c[\"next_retry_at\"] - now <= MAX_BACKOFF_S + BACK_S", "new": "0 < c[\"next_retry_at\"] - now"},
+ {"group": "b83", "file": "hotswap/service.py", "tests": ["tests/test_b83_future_dated.py"], "old": " or j.kind == \"sync\" and j.wake_at - now > NET_RETRY_S", "new": ""},
+ {"group": "b83", "file": "hotswap/service.py", "tests": ["tests/test_b83_future_dated.py"], "old": "j.kind == \"sync\" and j.wake_at - now > NET_RETRY_S", "new": "j.wake_at - now > NET_RETRY_S"},
+ {"group": "b83", "file": "hotswap/sync.py", "tests": ["tests/test_b83_future_dated.py"], "old": "-BACK_S <= now - c[\"last_change_seen\"] < ctx.settle_s()", "new": "0 <= now - c[\"last_change_seen\"] < ctx.settle_s()"},
+ {"group": "b83", "file": "hotswap/context.py", "tests": ["tests/test_b83_future_dated.py"], "old": "self.clock_guard.age(r[\"last_change_seen\"]) < self.recent_change_s()", "new": "0 <= self.clock_guard.age(r[\"last_change_seen\"]) < self.recent_change_s()"},
+ {"group": "b84", "file": "hotswap/service.py", "tests": ["tests/test_history_restore_overlap.py"], "old": "with self._turn(f\"{rel} in {c['name']}: nothing was restored\"):", "new": "with _Null():"},
+ {"group": "b84", "file": "hotswap/service.py", "tests": ["tests/test_history_restore_overlap.py"], "old": "            self._need_area()                              # again: the wait may have been long\n            yield", "new": "            yield"},
+ {"group": "b84", "file": "hotswap/service.py", "tests": ["tests/test_history_restore_overlap.py"], "old": "            return self._history_restore(args, who, at)", "new": "            self._history_target = lambda _a, was=(c, _f, rel, path): was\n            return self._history_restore(args, who, at)"},
+ {"group": "b84", "file": "hotswap/service.py", "tests": ["tests/test_history_restore_overlap.py"], "old": "            return self._history_restore(args, who, at)", "new": "            at = self.clock.now() - _parse_age(args['at']) if args.get('at') else at\n            return self._history_restore(args, who, at)"},
+ {"group": "b84", "file": "hotswap/service.py", "tests": ["tests/test_history_restore_overlap.py"], "old": "        c, _f, rel, path = self._history_target(args)\n        if ctx.dry_run:", "new": "        with self._work:\n            pass\n        c, _f, rel, path = self._history_target(args)\n        if ctx.dry_run:"}
+]

@@ -6,7 +6,8 @@ the clock jumping back; a stale Drive listing during a restore; `hotswap verify`
 database (Q2: nothing local is deleted while its heartbeat is fresh); the clock jumping forward (Q4: no automatic
 offload in the pause); the manifest deleted by hand and rewritten (Q5); a forward clock fault that stays, its
 correction, and a jump across a reboot that cannot be classified (clock offset, D58 to D62); `touch`; a folder
-unmarked with 'delete from Drive' (D63); a sync typed while the daemon's own sync of that container runs (B82).
+unmarked with 'delete from Drive' (D63); a sync typed while the daemon's own sync of that container runs (B82);
+a version put back from the history while it runs (B84); a file saved while the date is ahead (B83).
 
   I1  Drive saw no overwrite or removal without a history move.
   I2  every file of the model is recoverable: present with the model's bytes (or, for a rotten file, with the rotten
@@ -47,7 +48,7 @@ from hotswap.errors import Refused
 from hotswap.lock import SAVED_MODE_XATTR, is_locked, window
 from hotswap.service import Service
 from hotswap.util import parse_ts_name
-from tests.harness.overlap import AUTO, POINTS as OVERLAP_POINTS, TYPED, Pair
+from tests.harness.overlap import AUTO, POINTS as OVERLAP_POINTS, RESTORE_POINTS, TYPED, Pair
 from tests.test_random_ops import Run, md5
 
 DAY = 86400
@@ -70,7 +71,8 @@ class IRun(Run):
     OPS = Run.OPS + [("op_rot", 2), ("op_inuse", 2), ("op_clock_back", 1), ("op_stale_restore", 1),
                      ("op_verify", 1), ("op_second_daemon", 1), ("op_clock_forward", 1), ("op_lose_manifest", 1),
                      ("op_use", 2), ("op_clock_fault", 1), ("op_clock_correct", 1), ("op_clock_unclassified", 1),
-                     ("op_drop_container", 1), ("op_leftover", 1), ("op_overlap_sync", 2)]
+                     ("op_drop_container", 1), ("op_leftover", 1), ("op_overlap_sync", 2),
+                     ("op_overlap_restore", 2), ("op_future_save", 1)]
     ENV_CFG = {"history": {"keep_days": 5.0}, "sync": {"delete_grace_hours": 72.0}}
 
     def __init__(self, seed: int):
@@ -343,6 +345,85 @@ class IRun(Run):
         assert not gone, f"B82 {msg}: live on Drive during it, and now neither live nor in the history: {gone}"
         self.e.svc.run_jobs()
         return msg
+
+    # ---- history-restore while the daemon syncs, and the other way round (B84) ------------------------------------------
+    def op_overlap_restore(self):
+        p = self.local_container()
+        r = self.row(p) if p else None
+        olds = [v for v in self.call("history-list", {"container": r["id"]}).get("versions", [])
+                if isinstance(self.model[p].get(v["path"][len(r["drive_path"]) + 1:]), bytes)] if p else []
+        olds = [v for v in olds if v["path"][len(r["drive_path"]) + 1:] not in self.rotten[p]
+                and os.path.lexists(os.path.join(p, v["path"][len(r["drive_path"]) + 1:]))]
+        if not olds:
+            return "overlap-restore: nothing"
+        v, name = self.rnd.choice(olds), os.path.basename(p)
+        rel = v["path"][len(r["drive_path"]) + 1:]
+        old = self.e.fd.peek(next(k for k, m in self.e.fd.all_objects().items() if m == v["md5"]))
+        new, full = self.rnd.randbytes(self.rnd.randint(1, 5000)), os.path.join(p, rel)
+        with open(full, "wb") as fh:
+            fh.write(new)
+        self.model[p][rel] = new
+        self._stamp_file(f"edit {name}/{rel}")
+        self.settle()
+        self.call("scan", {})
+        self.maybe_fault()
+        first = self.rnd.choice([AUTO, TYPED])
+        point = self.rnd.choice(OVERLAP_POINTS if first == AUTO else RESTORE_POINTS)
+        twins = set(self.e.fd.duplicates)
+        pair = Pair(self.e, r["id"], first=first, point=point, patience=0.05, typed=lambda: self.e.svc.handle(
+            "history-restore", {"container": r["id"], "path": rel, "version": v["version"], "replace_local": True}))
+        try:
+            pair.run(lambda: None)
+        finally:
+            pair.undo()
+            self.e.fd._fail.clear()
+        with open(full, "rb") as fh:
+            now = fh.read()
+        res = pair.out[TYPED]
+        msg = f"overlap-restore {name}/{rel}, the {first} one first, {'held at' if pair.was_held else 'never at'} {point} -> " \
+              f"{res.get('local_outcome') or res.get('raised')}"
+        assert now == old if res.get("local_outcome") == "placed" else now in (old, new), f"B84 {msg}: other bytes on the disk"
+        self.model[p][rel] = now
+        refused = first == AUTO and "Refused" in str(res.get("raised"))          # an answer at once is not running beside it
+        assert refused or not (pair.was_held and pair.overtook), f"B84 {msg}: one ran beside the other"
+        assert self.e.fd.duplicates == twins, f"B84 {msg}: two objects of one name: {self.e.fd.duplicates - twins}"
+        objs = set(self.e.fd.all_objects().values())
+        gone = {k: m - objs for k, m in pair.live.items() if not k.endswith(".hotswap-manifest.json") and m - objs}
+        assert not gone, f"B84 {msg}: live on Drive during it, and now neither live nor in the history: {gone}"
+        self.e.svc.run_jobs()
+        if "raised" in res:                                    # cut short between the move and the copy: the operation stays
+            opened = "SELECT * FROM remote_ops WHERE status IN ('PLANNED','MOVED') AND rel=?"          # open, and the next
+            self._pass_tick()                                  # tick puts the recorded copy back or uploads it (D67, B79)
+            assert not self.e.svc.db.q(opened, (v["path"],)), f"B84 {msg}: the next tick did not finish the operation"
+        return msg
+
+    # ---- the date is ahead while a file is saved, and is then corrected (B83) ------------------------------------------
+    def op_future_save(self):
+        p = self.local_container()
+        if not p or self.row(p)["attention"]:
+            return "future-save: nothing"
+        self._pass_tick()
+        ahead = self.rnd.choice([7200, 8 * DAY, 40 * DAY])
+        self._wall_step(ahead)
+        self.n_new += 1
+        rel, data = f"ahead{self.n_new}.bin", self.rnd.randbytes(self.rnd.randint(1, 5000))
+        with open(os.path.join(p, rel), "wb") as fh:
+            fh.write(data)
+        self.model[p][rel] = data
+        self._stamp_file(f"add {os.path.basename(p)}/{rel}")
+        self._pass_tick()
+        self._wall_step(-ahead)
+        self.clock_back_s = getattr(self, "clock_back_s", 0) + ahead
+        self.e.clock.advance(minutes=31)                       # past any back-off of an earlier failure
+        self._pass_tick()
+        self._pass_tick()
+        r = self.row(p)
+        msg = f"future-save {os.path.basename(p)}/{rel}, {ahead / DAY:.1f} d ahead"
+        if r["state"] != "LOCAL" or r["attention"]:
+            return msg + f" ({r['state']}, {r['attention']})"
+        on_drive = self.e.fd.all_objects().get(f"{self.e.svc.ctx.area_id}/{r['drive_path']}/{rel}")
+        assert on_drive == md5(data), f"B83 {msg}: not uploaded although the date is right again"
+        return msg + ", uploaded"
 
     # ---- the clock offset ----------------------------------------------------------------------------------------
     def op_clock_fault(self):

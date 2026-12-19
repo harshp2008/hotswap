@@ -1,4 +1,5 @@
-"""Two syncs of one container at the same time: the daemon's own (a job on the worker) and one typed by hand.
+"""Two syncs of one container at the same time: the daemon's own (a job on the worker) and one typed by hand. Or, with
+`typed=`, another command typed by hand beside the daemon's sync: `history-restore` (B84).
 
 `Pair` runs both on real threads of one service. The first is held at a crash point; meanwhile the file is edited and the
 second is started; then the first goes on. It records how many syncs of one container ever ran at once, and everything
@@ -21,6 +22,9 @@ AUTO, TYPED = "auto", "typed"
 POINTS = ["sync.before_upload", "history.after_op_planned", "history.after_move", "upload.after_planned",
           "drive.upload_started", "upload.after_transfer", "sync.after_upload", "manifest.after_tmp_written",
           "manifest.after_history_move", "manifest.after_rename"]
+# the steps of a history-restore; drive.copy_started is the moment between "is the name free?" and the copy
+RESTORE_POINTS = ["history.after_op_planned", "history.after_move", "history_restore.after_move", "drive.copy_started",
+                  "manifest.after_tmp_written", "manifest.after_history_move", "manifest.after_rename"]
 PATIENCE_S = 0.7          # how long the second sync gets to overtake the held one (it needs about 0.05 s)
 STUCK_S = 30.0
 
@@ -48,7 +52,7 @@ def count_syncs(svc) -> dict:
 def drive_like_google(fd) -> dict:
     """Names are not unique on Drive; everything that was ever live is remembered: {path: {md5}}."""
     live: dict[str, set] = {}
-    upload, moveto = fd.upload, fd.moveto
+    upload, moveto, copyto = fd.upload, fd.moveto, fd.copyto
 
     def note(path):
         if not fd._exempt(path) and os.path.isfile(fd._p(path)):
@@ -65,12 +69,21 @@ def drive_like_google(fd) -> dict:
     def moveto_(src, dst):
         moveto(src, dst)
         note(dst)
-    fd.upload, fd.moveto = upload_, moveto_
+
+    def copyto_(src, dst):
+        free = not fd.exists(dst)
+        faults.crashpoint("drive.copy_started")
+        if free and fd.exists(dst):
+            fd.duplicates.add(dst.strip("/"))
+        copyto(src, dst)
+        note(dst)
+    fd.upload, fd.moveto, fd.copyto = upload_, moveto_, copyto_
     return live
 
 
 class Pair:
-    def __init__(self, e, cid: str, *, first: str, point: str, patience: float = PATIENCE_S):
+    def __init__(self, e, cid: str, *, first: str, point: str, patience: float = PATIENCE_S, typed=None):
+        self.typed = typed or (lambda: next(iter(e.svc.handle("sync", {"container": cid})["synced"].values())))
         self.e, self.cid, self.first, self.point, self.patience = e, cid, first, point, patience
         self.own = {o: dict(vars(o)) for o in (e.svc.sync, e.fd)}      # for undo()
         self.held, self.go = threading.Event(), threading.Event()
@@ -97,7 +110,7 @@ class Pair:
 
     def _typed(self):
         try:
-            self.out[TYPED] = next(iter(self.e.svc.handle("sync", {"container": self.cid})["synced"].values()))
+            self.out[TYPED] = self.typed()
         except Exception as x:                                # noqa: BLE001 - what the user would see
             self.out[TYPED] = {"raised": repr(x)}
 
@@ -130,20 +143,23 @@ class Pair:
     def undo(self) -> None:
         """Take the watchers off again (the campaign goes on with the same service and Drive)."""
         for o, was in self.own.items():
-            for name in ("sync_container", "upload", "moveto"):
+            for name in ("sync_container", "upload", "moveto", "copyto"):
                 if name in was:
                     setattr(o, name, was[name])
                 elif name in vars(o):
                     delattr(o, name)
 
 
-def in_child(e, cid: str, *, first: str, edit: dict) -> dict:
+def in_child(e, cid: str, *, first: str, edit: dict, restore: dict | None = None) -> dict:
     """For the crash runner: both syncs under way (the first one held right after its transfer until the second has
-    started), an edit in between so that the second has work too, and HOTSWAP_CRASH_AT killing the process at some later step of either of them."""
+    started), an edit in between so that the second has work too, and HOTSWAP_CRASH_AT killing the process at
+    some later step of either of them. `restore`: the typed one is a history-restore with these arguments."""
     def between():
         for path, text in edit.items():
             with open(path, "w") as fh:
                 fh.write(text)
         e.clock.advance(seconds=1)
-    p = Pair(e, cid, first=first, point="upload.after_transfer").run(between)
+    typed = (lambda: e.svc.handle("history-restore", restore)) if restore else None
+    point = "history_restore.after_move" if restore and first == TYPED else "upload.after_transfer"
+    p = Pair(e, cid, first=first, point=point, typed=typed).run(between)
     return {"held": p.was_held, "most": p.syncs["most"], "out": p.out}

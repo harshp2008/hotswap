@@ -10,6 +10,7 @@ import os
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 
 from . import golive
@@ -36,7 +37,8 @@ from .util import DAY, atomic_write, gb, human, md5_file
 
 TRANSFER_KINDS = ("offload", "restore")
 TRIAL_CONTAINER = "hotswap-trial"           # the only container `offload --trial` may touch in live mode (runbook 4)
-SYNC_WAIT_S = 3600                          # B82: how long a typed sync waits for the worker before it gives up (busy)
+SYNC_WAIT_S = 3600                          # B82, B84: how long a typed command waits for its turn before it gives up (busy)
+NET_RETRY_S = 30                            # a job that waits for the network asks again after this long
 LAST_ACTIVE_WRITE_S = 600                   # D46: at most one last_active write per container per 10 minutes
 NETWORK_JOBS = ("offload", "restore", "sync")      # probed before they start; cleaner/quota probe in each offload
 # D8: commands that write into the area (markers, files, modes) or to Drive by themselves; refused in observe mode.
@@ -403,6 +405,19 @@ class Service:
             self.state = "AREA_UNMOUNTED"
             raise AreaUnmounted("the area is not mounted/identified (AREA_UNMOUNTED); nothing is done")
 
+    @contextmanager
+    def _turn(self, not_done: str, data: dict | None = None):
+        """For a command that syncs or changes Drive on the caller's own thread: never beside the worker's job or tick, or
+        another such command (B82, B84). It waits for its turn; `not_done` says what did not happen when none came."""
+        if not self._work.acquire(timeout=SYNC_WAIT_S):
+            raise Refused(f"{not_done}: the daemon has been busy with something else for {SYNC_WAIT_S // 60} minutes "
+                          "(see `hotswap jobs`). Try again later.", code="busy", data=data)
+        try:
+            self._need_area()                              # again: the wait may have been long
+            yield
+        finally:
+            self._work.release()
+
     # ---- offload ---------------------------------------------------------------------------------------------------------
     def cmd_offload(self, args, who) -> dict:
         ctx = self.ctx
@@ -605,7 +620,9 @@ class Service:
                     j.state = "running"
                     j.started = self.clock.now()
                     return j
-            due = [j for j in self.jobs if j.state == "waiting_network" and self.clock.now() >= j.wake_at]
+            now = self.clock.now()               # B83: a sync never waits longer than one interval (the date was set back)
+            due = [j for j in self.jobs if j.state == "waiting_network" and
+                   (now >= j.wake_at or j.kind == "sync" and j.wake_at - now > NET_RETRY_S)]
         if not due:
             return None
         up = self._drive_up()                   # one probe for all of them, outside the lock: commands stay responsive
@@ -614,7 +631,7 @@ class Service:
                 if j.state != "waiting_network":
                     continue
                 if not up:
-                    j.wake_at = self.clock.now() + 30
+                    j.wake_at = self.clock.now() + NET_RETRY_S
                     continue
                 j.state = "running"
                 j.started = self.clock.now()
@@ -625,7 +642,7 @@ class Service:
         """No network: the job stays queued and runs later. Nothing is failed or undone."""
         job.state = "waiting_network"
         job.parked = True
-        job.wake_at = self.clock.now() + 30
+        job.wake_at = self.clock.now() + NET_RETRY_S
         job.error = err
         self.ctx.notice("restore_waiting" if job.kind == "restore" else "job_waiting", "info",
                         f"{job.kind} waits for the network: {err.get('message', '')[:200]}", container_id=job.container_id)
@@ -1173,17 +1190,10 @@ class Service:
         scan = args.get("scan", True)
         out = {}
         for cid in ids:
-            if not self._work.acquire(timeout=SYNC_WAIT_S):
-                raise Refused(f"{ctx.row(cid)['name']} was not synced: the daemon has been busy with something else for "
-                              f"{SYNC_WAIT_S // 60} minutes (see `hotswap jobs`). Try again later.", code="busy",
-                              data={"synced": out})
-            try:
-                self._need_area()                           # again: the wait may have been long
+            with self._turn(f"{ctx.row(cid)['name']} was not synced", {"synced": out}):
                 if scan:
                     scan_container(ctx.db, ctx.journal, ctx.cfg, ctx.clock, ctx.row(cid))
                 out[ctx.row(cid)["name"]] = self.sync.sync_container(cid, force=bool(args.get("force", True))).to_dict()
-            finally:
-                self._work.release()
         return {"synced": out}
 
     def cmd_scan(self, args, who) -> dict:
@@ -1296,8 +1306,24 @@ class Service:
                 "keep_days": self.cfg.history.keep_days, "auto_purge": self.cfg.history.auto_purge}
 
     def cmd_history_restore(self, args, who) -> dict:
+        """Put a version from the history back on Drive (and on the disk). Runs on the caller's thread, but never beside the
+        worker (B84): both would move the live copy to the history and write the same name. What can be refused is refused
+        at once; after the wait for its turn everything is looked up and asked again."""
         ctx = self.ctx
         self._need_area()
+        at = args.get("at")
+        if isinstance(at, str):                            # before the wait: "30s" counts from the moment it was typed
+            at = self.clock.now() - _parse_age(at) if at.endswith(("d", "h", "m", "s")) and at[:-1].replace(".", "").isdigit() else float(at)
+        c, _f, rel, path = self._history_target(args)
+        if ctx.dry_run:
+            return {"dry_run": True, "message": "dry-run: the current Drive copy would move to history and the chosen "
+                    "version would be put back", "path": path}
+        with self._turn(f"{rel} in {c['name']}: nothing was restored"):
+            return self._history_restore(args, who, at)
+
+    def _history_target(self, args):
+        """(container, file record or None, path inside the container, path on Drive) of a history-restore, or Refused."""
+        ctx = self.ctx
         if not isinstance(args.get("path"), str):
             raise Refused("path is required", code="bad_request")
         try:
@@ -1315,22 +1341,20 @@ class Service:
                 raise Refused("that path does not belong to a known container", code="not_found")
             rel = path[len(c["drive_path"]) + 1:]
         self._refuse_if_queued(c["id"])
-        at = args.get("at")
-        if isinstance(at, str):
-            at = self.clock.now() - _parse_age(at) if at.endswith(("d", "h", "m", "s")) and at[:-1].replace(".", "").isdigit() else float(at)
         f = ctx.db.one("SELECT * FROM files WHERE container_id=? AND rel=?", (c["id"], rel))
-        local_present = bool(f and f["state"] in ("SYNCED", "DIRTY", "NEW") and not c["locked"])
-        if local_present and not args.get("replace_local"):
+        if f and f["state"] in ("SYNCED", "DIRTY", "NEW") and not args.get("replace_local"):
+            if c["locked"]:
+                raise Refused("the container is locked with this file still present; confirm with replace_local",
+                              code="needs_confirmation")
             raise Refused(f"{rel} exists locally in {c['name']}; the local file would be replaced. Confirm with replace_local.",
                           code="needs_confirmation", data={"path": rel})
-        if c["locked"] and f and f["state"] in ("SYNCED", "DIRTY", "NEW") and not args.get("replace_local"):
-            raise Refused("the container is locked with this file still present; confirm with replace_local",
-                          code="needs_confirmation")
-        if c["id"] in ctx.busy:
-            raise Refused(f"{c['name']} is busy", code="busy")
-        if ctx.dry_run:
-            return {"dry_run": True, "message": "dry-run: the current Drive copy would move to history and the chosen "
-                    "version would be put back", "path": path}
+        return c, f, rel, path
+
+    def _history_restore(self, args, who, at) -> dict:
+        """The restore itself; the caller has the turn."""
+        ctx = self.ctx
+        c, f, rel, path = self._history_target(args)
+        local_present = bool(f and f["state"] in ("SYNCED", "DIRTY", "NEW") and not c["locked"])
         v = ctx.store.restore_version(path, version=args.get("version"), at=at, container_id=c["id"])
         entry = ctx.store.stat(path)
         with ctx.db.tx():

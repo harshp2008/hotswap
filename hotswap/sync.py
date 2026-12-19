@@ -11,11 +11,13 @@ import json
 import os
 from dataclasses import dataclass, field
 
+from .clockguard import BACK_S
 from .errors import AuthBroken, DuplicateName, Offline, RateLimited, Refused, RemoteError, VerifyMismatch
 from .faults import crashpoint
 from .util import DAY, gb, md5_file
 
 MANIFEST = ".hotswap-manifest.json"
+MAX_BACKOFF_S = 30 * 60
 
 
 def manifest_rel(drive_path: str) -> str:
@@ -113,7 +115,7 @@ class SyncEngine:
     def _fail(self, c, msg: str) -> None:
         ctx = self.ctx
         n = c["retry_count"] + 1
-        delay = min(2 ** (n - 1), 30) * 60                 # 1, 2, 4 ... minutes, capped at 30
+        delay = min(2 ** (n - 1) * 60, MAX_BACKOFF_S)      # 1, 2, 4 ... minutes, capped at 30
         ctx.db.update("containers", "id", c["id"], retry_count=n, next_retry_at=ctx.clock.now() + delay, last_error=msg[:300])
 
     def _ok(self, c) -> None:
@@ -154,10 +156,13 @@ class SyncEngine:
             return res
         now = ctx.clock.now()
         if not force:
-            if c["next_retry_at"] and now < c["next_retry_at"]:
+            # B83 (D77): a stamp from the future was written while the date was ahead. It does not hold an upload back until
+            # the date catches up: nothing local is deleted by one, and a file that is still being written is found by the
+            # stat before and after. Only here: the cleaner reads the same stamp as "just changed" (D63).
+            if c["next_retry_at"] and 0 < c["next_retry_at"] - now <= MAX_BACKOFF_S + BACK_S:
                 res.deferred = "backoff"
                 return res
-            if c["last_change_seen"] and now - c["last_change_seen"] < ctx.settle_s():
+            if c["last_change_seen"] and -BACK_S <= now - c["last_change_seen"] < ctx.settle_s():
                 res.deferred = "settling"
                 return res
             if ctx.handles_fn(c["path"]) and c["kind"] == "dir":
