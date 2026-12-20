@@ -1,0 +1,109 @@
+touch_sync: `hotswap touch` while the daemon syncs the same container.
+  ran beside each other: True
+  sync ('done', {})
+  touch {'container': 'g1', 'idle_days': 0.0}
+  last_touch set True
+  verify ok=True []
+
+touch_cleaner: `hotswap touch` while the cleaner is already working through its plan.
+  ran beside each other: True
+  planned ['g1', 'g2']
+  touch while the cleaner is about to start on them: [{'container': 'g1', 'idle_days': 0.0}, {'container': 'g2', 'idle_days': 0.0}]
+  cleaner done
+  g1: state OFFLOADED, locked 1, pinned 0, managed 1, attention None
+  g2: state OFFLOADED, locked 1, pinned 0, managed 1, attention None
+
+launch_cleaner: `hotswap run` records the launch while the cleaner is already working through its plan.
+  ran beside each other: True
+  planned ['g1', 'g2']
+  launch while the cleaner is about to start on them: [{'container': 'g1'}, {'container': 'g2'}]
+  cleaner done
+  g1: state OFFLOADED, locked 1, pinned 0, managed 1, attention None
+  g2: state OFFLOADED, locked 1, pinned 0, managed 1, attention None
+
+notices_ack: `hotswap notices` with ack: the daemon writes a new notice between the list and the mark.
+  ran beside each other: True
+  shown: ['an old notice']
+  unread afterwards: []
+
+cancel_offload: `hotswap cancel` at each step of a running offload.
+  ran beside each other: True
+  at evict.after_lock: offload ('cancelled', {'files': 0, 'cancelled': [('a.bin', 'cancelled'), ('b.bin', 'cancelled'), ('save.dat', 'cancelled')]}), cancel {'cancelled': [{'job': 1, 'state': 'cancelling'}]}, state LOCAL, locked 0, pinned 0, managed 1, attention None, verify ok=True []
+  at evict.after_evicting_marks: offload ('cancelled', {'files': 0, 'cancelled': [('a.bin', 'cancelled'), ('b.bin', 'cancelled'), ('save.dat', 'cancelled')]}), cancel {'cancelled': [{'job': 1, 'state': 'cancelling'}]}, state LOCAL, locked 0, pinned 0, managed 1, attention None, verify ok=True []
+  at evict.after_verify_all: offload ('cancelled', {'files': 0, 'cancelled': [('a.bin', 'cancelled'), ('b.bin', 'cancelled'), ('save.dat', 'cancelled')]}), cancel {'cancelled': [{'job': 1, 'state': 'cancelling'}]}, state LOCAL, locked 0, pinned 0, managed 1, attention None, verify ok=True []
+  at evict.after_batch_done: offload ('done', {'files': 3, 'cancelled': []}), cancel {'cancelled': [{'job': 1, 'state': 'cancelling'}]}, state OFFLOADED, locked 1, pinned 0, managed 1, attention None, verify ok=True []
+
+cancel_sync: `hotswap cancel` of the daemon's running sync.
+  ran beside each other: True
+  sync ('done', {})
+  cancel {'cancelled': [{'job': 1, 'state': 'cancelling'}]}
+  files {'SYNCED'}
+  verify ok=True []
+
+golive: `hotswap go-live` and `go-live --revoke`, and `reload`, while the daemon works.
+  ran beside each other: True
+  go-live beside a tick: beside True, first {'scan': {'containers': 1, 'new_containers': [], 'blocked': [], 'moves': []}, 'process_scan': 0, 'hooks': {'on, command {'live': True, 'revoked': None, 'mode': None, 'stopped_jobs': None}, mode now live, state LOCAL, locked 0, pinned 0, managed 1, attention None, verify ok=True []
+  revoke beside an offload: beside True, first ('cancelled', {'files': 0, 'cancelled': [('a.bin', 'cancelled'), ('b.bin', 'cancelled'), ('c.bin', 'cancelled', command {'live': False, 'revoked': True, 'mode': 'dry-run', 'stopped_jobs': [2]}, mode now dry-run, state LOCAL, locked 0, pinned 0, managed 1, attention None, verify ok=True []
+  reload beside an offload: beside True, first ('cancelled', {'files': 0, 'cancelled': [('a.bin', 'cancelled'), ('b.bin', 'cancelled'), ('c.bin', 'cancelled', command {'live': None, 'revoked': None, 'mode': 'dry-run', 'stopped_jobs': None}, mode now dry-run, state LOCAL, locked 0, pinned 0, managed 1, attention None, verify ok=True []
+  reload beside a tick: beside True, first {'scan': {'containers': 1, 'new_containers': [], 'blocked': [], 'moves': []}, 'process_scan': 0, 'hooks': {'on, command {'live': None, 'revoked': None, 'mode': 'dry-run', 'stopped_jobs': None}, mode now dry-run, state LOCAL, locked 0, pinned 0, managed 1, attention None, verify ok=True []
+
+resolve_actions: `resolve` restore, confirm_delete, reupload, clear: the daemon's tick held, then the command held.
+  ran beside each other: False
+  restore, tick first: beside False, {'job': 1, 'state': 'queued', 'result': None}, state LOCAL, locked 0, pinned 0, managed 1, attention None, verify ok=True []
+  restore, command first: beside False, {'job': 1, 'state': 'queued', 'result': None}, state LOCAL, locked 0, pinned 0, managed 1, attention None, verify ok=True []
+  confirm_delete, tick first: beside False, {'container': 'g1', 'confirmed': True}, state LOCAL, locked 0, pinned 0, managed 1, attention None, verify ok=True []
+  confirm_delete, command first: beside False, {'container': 'g1', 'confirmed': True}, state LOCAL, locked 0, pinned 0, managed 1, attention None, verify ok=True []
+  reupload, tick first: beside False, {'container': 'g1', 'action': 'reupload'}, state LOCAL, locked 0, pinned 0, managed 1, attention None, verify ok=True []
+  reupload, command first: beside False, {'container': 'g1', 'action': 'reupload'}, state LOCAL, locked 0, pinned 0, managed 1, attention None, verify ok=True []
+  clear, tick first: beside False, {'container': 'g1', 'action': 'clear'}, state LOCAL, locked 0, pinned 0, managed 1, attention None, verify ok=True []
+  clear, command first: beside False, {'container': 'g1', 'action': 'clear'}, state LOCAL, locked 0, pinned 0, managed 1, attention None, verify ok=True []
+
+resolve_clock_ok: `resolve --action clock-ok` beside a tick (it does not wait): at the end of the tick, and while the tick counts the hours.
+  ran beside each other: False
+  probe.ticking: pending before True, beside True, tick ok=True, clock-ok {'confirmed': True, 'from': 1797730329.6563606, 'to': 1798421529.65636, still pending False, automatic offloads held False, after one tick pending False, verify ok=True []
+  probe.counting: pending before True, beside False, tick ok=True, clock-ok {'confirmed': True, 'from': 1797730329.783819, 'to': 1798421529.783819, still pending False, automatic offloads held False, after one tick pending False, verify ok=True []
+
+undo_actions: `undo` of a pin, an unpin, an unmark, a mark, an offload and a restore beside the daemon's sync of the container.
+  ran beside each other: False
+  undo of pin: beside False, sync ('done', {}), undo {'undone': 3, 'entry': 5, 'summary': 'undo of #3: unpinned'}, state LOCAL, locked 0, pinned 0, managed 1, attention None, verify ok=True [('.hotswap-keep', 'DELETED', 'deleted by you; the Drive copy goes to history after the grace period')]
+  undo of unpin: beside False, sync ('done', {}), undo {'undone': 4, 'entry': 6, 'summary': 'undo of #4: pinned'}, state LOCAL, locked 0, pinned 1, managed 1, attention None, verify ok=True [('.hotswap-keep', 'PENDING', 'not uploaded yet')]
+  undo of unmark: beside False, sync ('done', {}), undo {'undone': 3, 'entry': 5, 'summary': 'undo of #3: container marked again'}, state LOCAL, locked 0, pinned 0, managed 1, attention None, verify ok=True []
+  undo of mark: beside False, sync ('done', {}), undo {'undone': 2, 'entry': 4, 'summary': 'undo of #2: container unmarked'}, state LOCAL, locked 0, pinned 0, managed 0, attention None
+  undo of offload: beside True, sync ('done', {}), undo {'undone': 3, 'async': True, 'job': 3, 'state': 'queued', 'result': None, 'needed_bytes': 5200, 'fil, state LOCAL, locked 0, pinned 0, managed 1, attention None, verify ok=True []
+  undo of restore: beside True, sync ('done', {}), undo {'undone': 4, 'async': True, 'job': 4, 'state': 'queued', 'result': None}, state OFFLOADED, locked 1, pinned 0, managed 1, attention None, verify ok=True []
+
+hook_entries: `hook desktop-entry` / `bin-link ensure` by hand after the offload took the launcher away and before it locks the folder.
+  ran beside each other: True
+  desktop-entry: beside True, offload ('done', {'files': 3, 'cancelled': []}), ensure {'path': '/tmp/hotswap-sandbox.nh90rw30/hk-yfi60gan/apps/hotswap-2cbfa1df-metro., state OFFLOADED, locked 1, pinned 0, managed 1, attention None, launcher there True, after one tick False
+  bin-link: beside True, offload ('done', {'files': 3, 'cancelled': []}), ensure {'path': '/tmp/hotswap-sandbox.nh90rw30/hk-lxx_hpm2/bin/metro', 'target': '/tmp/, state OFFLOADED, locked 1, pinned 0, managed 1, attention None, launcher there True, after one tick False
+
+hook_switch: `hook enable`, `disable`, `run`, `watch`, `dismiss` while the tick runs the container's script.
+  ran beside each other: True
+  disable: beside True, tick ok=True, {'mode': 'form', 'enabled': False, 'applied': None, 'scripts': {'onboard': {'sha256': 'ff6, launcher there False, after one tick False, enabled False
+  enable: beside True, tick ok=True, {'mode': 'form', 'enabled': True, 'applied': None, 'scripts': {'onboard': {'sha256': 'ff6b, launcher there True, after one tick True, enabled True
+  run: beside True, tick ok=True, {'ran': True, 'rc': 0, 'timed_out': False, 'seconds': 0.10349822044372559, 'output': '{\n , launcher there True, after one tick True, enabled True
+  watch: beside True, tick ok=True, {'offered': [], 'dangling': []}, launcher there True, after one tick True, enabled True
+  dismiss: beside True, tick ok=True, {'dismissed': '/tmp/hotswap-sandbox.nh90rw30/hk-0shhxdyi/apps/x.desktop'}, launcher there True, after one tick True, enabled True
+
+hook_adopt: `hook adopt` held after it looked the container up, while the daemon offloads the container.
+  ran beside each other: True
+  adopt {'container': 'metro', 'name': 'Inst', 'on_offload': 'park'}
+  offload ('done', {'files': 3, 'cancelled': []})
+  state LOCAL, locked 0, pinned 0, managed 1, attention None
+  launcher there True, after one tick False, parked ['c0031add-3bf9-4df4-b25a-40406d02a01e'], after a restore True
+
+client_gone: The user stops a waiting command with Ctrl-C (the connection closes). Does it run all the same when its turn comes?
+  ran beside each other: True
+  keep: while waiting state LOCAL, locked 0, pinned 0, managed 1, attention None, the client is gone, then state LOCAL, locked 0, pinned 1, managed 1, attention None
+  unregister: while waiting state LOCAL, locked 0, pinned 0, managed 1, attention None, the client is gone, then state LOCAL, locked 0, pinned 0, managed 0, attention None
+
+save_during_restore: The file is saved while `history-restore` is at work (not while it waits): between its check and the replacement.
+  ran beside each other: True
+  saved at history.after_op_planned: restore {'restored': 'save.dat', 'version': '20261220-013225-000001', the disk holds the old version, the save is on Drive: False
+  saved at history_restore.after_move: restore {'restored': 'save.dat', 'version': '20261220-013226-000001', the disk holds the old version, the save is on Drive: False
+
+queue_turns: How many queued jobs start before a waiting command gets its turn (the real worker loop, 200 jobs, asked 30 times)?
+  ran beside each other: True
+  jobs that started between the question and the answer, 30 times: [0, 0, 0, 1, 1, 1, 1, 1, 1, 1, 2, 2, 4, 5, 5, 5, 6, 6, 6, 7, 8, 9, 9, 10, 10, 11, 12, 13, 14, 20]
+  longest wait 0.42 s, a job takes 0.02 s
+
