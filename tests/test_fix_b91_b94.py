@@ -574,7 +574,9 @@ def test_b94_the_real_command_line_stopped_while_it_waits(sig, served):
     sock = served(e)
     with e.svc._work:
         p = subprocess.Popen([sys.executable, "-m", "hotswap.cli", "--socket", sock, "unregister", "g1"], cwd=ROOT,
-                             env=dict(os.environ, PYTHONPATH=ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                             env=dict(os.environ, PYTHONPATH=ROOT), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                             # a suite started with `&` ignores Ctrl-C and passes that on; a terminal does not
+                             preexec_fn=lambda: signal.signal(signal.SIGINT, signal.SIG_DFL))
         end = time.time() + 10
         while not waiting(e) and time.time() < end:
             time.sleep(0.05)
