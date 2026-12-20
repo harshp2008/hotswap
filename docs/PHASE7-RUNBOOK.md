@@ -313,8 +313,9 @@ hotswap sync hotswap-trial
 The command can take a little longer than the upload itself: if the daemon is syncing at that moment, it waits for the
 daemon to finish and then runs (B82, D74). That is normal; leave it. You can look with `hotswap status` in a second
 terminal meanwhile. Only if it ends with `[busy]` after an hour, stop and paste. The same goes for `scan`, `register`,
-`unregister`, `keep`, `unkeep`, `undo`, `resolve`, `rebuild` and `hook upload` (D79). Ctrl-C stops only the waiting in your
-terminal: the command still runs when its turn comes (B94).
+`unregister`, `keep`, `unkeep`, `undo`, `resolve`, `rebuild` and `hook upload` (D79). If you press Ctrl-C
+or close the terminal while such a command still waits, it is taken back and nothing is done. If it had already started, it runs
+to its end, and `hotswap log` shows it (D84).
 
 ```bash
 rclone lsf -R --files-only gdrive:HotSwap/hotswap1
@@ -489,8 +490,10 @@ hotswap history-restore hotswap-trial --path file1.txt --replace-local
 **Expect:** `"restored": "file1.txt"`, `"replaced_local": true`. `cat` of the file shows `hotswap trial file 1` again.
 Without `--replace-local` it refuses to overwrite. If the daemon is syncing at that moment, the command waits for it and then
 runs (B84, D78). If the file was saved during that wait, it stops with `[file_changed]` and has changed nothing: look at the
-file, and type the command again if you still want the old version (B90, D80). Once it is at work it no longer notices a save,
-so still close the program that writes the file before you type this (B91). Only if it ends with `[busy]` after an hour, stop
+file, and type the command again if you still want the old version (B90, D80). If the file is saved
+while the command is already at work, it stops with `[file_changed]` too: your save stays, and the next sync uploads it (B91, D81).
+Still close the program that writes the file before you type this: a program that keeps the file open and writes to it
+afterwards loses that save (B96). Only if it ends with `[busy]` after an hour, stop
 and paste. **Leaves behind:** the old versions stay in Drive `.history/` (30 days).
 If the date was wrong while some versions were written, `history-restore` without `--version` refuses with
 `version_order` and lists the versions in the order they were written; run it again with `--version <name>` (D69).

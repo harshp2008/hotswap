@@ -1,9 +1,9 @@
 # Status
 
-Last updated 2026-12-20, after run lock-writers. Final suites: `docs/experiments/2026-12-20-0713-lockwriters-final-1.md` and
-`docs/experiments/2026-12-20-0713-lockwriters-final-2.md` (2159 / 2141 / 0 / 0 / 18 and 2159 / 2141 / 0 / 0 / 18: run / passed / failed / errors / skipped).
-`main` is at `2d21080` (`b83-b84` merged); branch `lock-writers` off it (not pushed, not merged); report:
-`docs/REPORT-lock-all-writers.md`. Revert point: `2d21080`. Campaign 2000 x 60 on the final code: 0 failed, 1368 s; daemon kills: 40 / 40.
+Last updated 2026-12-20, after run fix-b91-b94. Final suites: `docs/experiments/2026-12-20-0956-fix-b91-b94-final-3.md` and
+`docs/experiments/2026-12-20-0956-fix-b91-b94-final-4.md` (2234 / 2216 / 0 / 0 / 18 and 2234 / 2216 / 0 / 0 / 18: run / passed / failed / errors / skipped).
+`main` is at `21d7ac4` (`lock-writers` merged); branch `fix-b91-b94` off it (not pushed, not merged); report:
+`docs/REPORT-fix-b91-b94.md`. Revert point: `21d7ac4`. Campaign 2000 x 60 on the final code: 0 failed, 1226 s; daemon kills: 40 / 40.
 
 ## Done
 
@@ -31,6 +31,7 @@ Last updated 2026-12-20, after run lock-writers. Final suites: `docs/experiments
 | sync-overlap | A typed `hotswap sync` never runs beside the daemon's own sync (B82, D74); the "nothing can be offloaded" notice names a clock set-back, the folders and the date (D75); `hotswap verify` knows `PENDING_REPAIR` (D76); a failing daemon-kill test keeps its sandbox and evidence; campaign step `overlap`; B83, B84 found, open | `docs/REPORT-sync-overlap.md`, `tests/test_sync_overlap.py`, `test_set_back_notice.py`, `test_pending_repair.py`, `tests/harness/overlap.py`, `killproof.py`, `docs/experiments/2026-12-11-sync-overlap-summary.md` |
 | b83-b84 | A change dated in the future is uploaded as soon as it is stable, and still counts as recent for the cleaner (B83, D77); `history-restore` takes turns with the daemon's syncs (B84, D78); every command checked for running beside the daemon: 9 of 32 still can, B85 to B89 found, B90 a side effect, all open; campaign steps `future-save` and `overlap-restore` | `docs/REPORT-b83-b84.md`, `tests/test_b83_future_dated.py`, `test_history_restore_overlap.py`, `tests/harness/audit_probe.py`, `mutate.py`, `docs/experiments/2026-12-20-b83b84-summary.md` |
 | lock-writers | The nine commands that still ran beside the daemon take turns with it (B85 to B89, D79); `history-restore` stops when the file changed while it waited (B90, D80); the small writes and the other actions of `resolve`, `undo` and `hook` forced beside the daemon: B91 to B95 found, open; campaign step `overlap-command` | `docs/REPORT-lock-all-writers.md`, `tests/test_lock_writers.py`, `tests/harness/audit_probe_small.py`, `mutations_lock_writers.json`, `docs/experiments/2026-12-20-lockwriters-summary.md` |
+| fix-b91-b94 | `history-restore` keeps a file that was saved while it worked (B91, D81); `touch` and `hotswap run` cancel a planned automatic offload (B92, D82); `notices --ack` marks only what it showed (B93, D83); a command whose client went away before its turn does nothing (B94, D84); B96, B97 found, open; campaign steps `restore-save`, `planned-use`, `ack`, `client-gone` | `docs/REPORT-fix-b91-b94.md`, `tests/test_fix_b91_b94.py`, `tests/harness/audit_probe_fixes.py`, `mutations_b91_b94.json`, `docs/experiments/2026-12-20-fix-b91-b94-summary.md` |
 
 ## Not built on purpose
 
@@ -43,12 +44,12 @@ Last updated 2026-12-20, after run lock-writers. Final suites: `docs/experiments
 ## To do next
 
 1. **Your steps: the runbook, steps 0 and 1, then 2 to 4** (`docs/PHASE7-RUNBOOK.md`, the real first run); paste the outputs
-   back. Before it, merge `lock-writers` into `main` if you are happy with `docs/REPORT-lock-all-writers.md` ("Read this first").
+   back. Before it, merge `fix-b91-b94` into `main` if you are happy with `docs/REPORT-fix-b91-b94.md` ("Read this first").
 2. Phase 8: the systemd unit and linger.
 3. Build the quarantine before the first container that holds irreplaceable data (D57).
-4. Decide the two questions of `docs/REPORT-lock-all-writers.md`: a save made while `history-restore` is at work (B91), and
-   whether B92 to B95 are fixed. Neither blocks step 1. After the first real run, look whether B81 showed. Still open from
-   before: `docs/REPORT-q2-q4-q5.md` (3 and 4) and `docs/REPORT-review.md`.
+4. Decide the three questions of `docs/REPORT-fix-b91-b94.md`: `history-restore` while a program has the file open (B96), the last
+   microseconds before the replacement (B97), and Ctrl-C on commands that queue a job. None blocks step 1. After the first real run,
+   look whether B81 showed. Still open from before: `docs/REPORT-q2-q4-q5.md` (3 and 4) and `docs/REPORT-review.md`.
 5. A GUI over the hook form.
 
 ## Known limitations of the tests
@@ -70,12 +71,10 @@ Last updated 2026-12-20, after run lock-writers. Final suites: `docs/experiments
 
 ## Bugs
 
-See `docs/BUGS.md`: 95 found, 89 fixed, 6 open:
+See `docs/BUGS.md`: 97 found, 93 fixed, 4 open:
 
 - B81: after a daemon was killed, `hotswap verify` can list hotswap's own scratch manifest as `EXTRA` until the next sync
   that is due. No file is affected. Kept as built (owner's D2): **watch after the first real run**.
-- B91: a save made while a confirmed `history-restore` is already at work is replaced, with no copy on Drive.
-- B92: `hotswap touch` and `hotswap run` do not stop an automatic offload that is already planned.
-- B93: `hotswap notices --ack` also marks a notice as read that arrived after the list was made.
-- B94: a command stopped with Ctrl-C while it waits still runs when its turn comes.
-- B95: a waiting command is not always next when many jobs are queued.
+- B95: a waiting command is not always next when many jobs are queued. Only costs waiting time; kept as built (owner's choice).
+- B96: a program that keeps a file open during `history-restore --replace-local` and writes to it later loses that save.
+- B97: a save in the few microseconds between the last look of `history-restore` and its rename is replaced.
