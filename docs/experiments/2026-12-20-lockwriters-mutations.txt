@@ -1,0 +1,113 @@
+# python3 -m tests.harness.mutate <folder> tests/harness/mutations_lock_writers.json (throwaway copies)
+1. hotswap/service.py: 'with self._turn("nothing was scanned"):'
+   -> 'with _Null():'
+   CAUGHT: 7 of 106 tests fail (pytest exit 1)
+     tests/test_lock_writers.py::test_scan_beside_the_ticks_scan
+     tests/test_lock_writers.py::test_scan_beside_the_daemons_sync
+     tests/test_lock_writers.py::test_it_waits_for_the_daemons_job[scan]
+2. hotswap/service.py: 'with self._turn("nothing was rebuilt"):'
+   -> 'with _Null():'
+   CAUGHT: 6 of 106 tests fail (pytest exit 1)
+     tests/test_lock_writers.py::test_rebuild_beside_a_tick
+     tests/test_lock_writers.py::test_it_waits_for_the_daemons_job[rebuild]
+     tests/test_lock_writers.py::test_the_daemon_waits_for_it[rebuild]
+3. hotswap/service.py: 'HOOK_UPLOADS = ("upload", "form", "reset", "approve")'
+   -> 'HOOK_UPLOADS = ()'
+   CAUGHT: 11 of 106 tests fail (pytest exit 1)
+     tests/test_lock_writers.py::test_hook_upload_beside_the_ticks_upload[True-upload]
+     tests/test_lock_writers.py::test_hook_upload_beside_the_ticks_upload[True-approve]
+     tests/test_lock_writers.py::test_hook_upload_beside_the_ticks_upload[True-form]
+4. hotswap/service.py: 'with self._turn(f"{c[\'name\']} was not pinned", area=False):'
+   -> 'with _Null():'
+   CAUGHT: 7 of 106 tests fail (pytest exit 1)
+     tests/test_lock_writers.py::test_keep_during_an_offload_says_what_the_container_is_now
+     tests/test_lock_writers.py::test_it_waits_for_the_daemons_job[keep]
+     tests/test_lock_writers.py::test_the_daemon_waits_for_it[keep]
+5. hotswap/service.py: 'with self._turn(f"{c[\'name\']} is still pinned", area=False):'
+   -> 'with _Null():'
+   CAUGHT: 4 of 106 tests fail (pytest exit 1)
+     tests/test_lock_writers.py::test_unkeep_beside_a_restore
+     tests/test_lock_writers.py::test_it_waits_for_the_daemons_job[unkeep]
+     tests/test_lock_writers.py::test_the_daemon_waits_for_it[unkeep]
+6. hotswap/service.py: 'with self._turn(f"entry {e[\'id\']} was not undone", area=op not in ("pin", "unpin")):'
+   -> 'with _Null():'
+   CAUGHT: 8 of 106 tests fail (pytest exit 1)
+     tests/test_lock_writers.py::test_undo_of_a_rename_beside_the_daemons_sync
+     tests/test_lock_writers.py::test_it_waits_for_the_daemons_job[undo]
+     tests/test_lock_writers.py::test_the_daemon_waits_for_it[undo]
+7. hotswap/service.py: 'with self._turn(f"{c[\'name\']} was not unregistered"):'
+   -> 'with _Null():'
+   CAUGHT: 7 of 106 tests fail (pytest exit 1)
+     tests/test_lock_writers.py::test_unregister_beside_the_daemons_sync
+     tests/test_lock_writers.py::test_it_waits_for_the_daemons_job[unregister]
+     tests/test_lock_writers.py::test_the_daemon_waits_for_it[unregister]
+8. hotswap/service.py: 'with self._turn(f"{c[\'name\']} was not resolved"):'
+   -> 'with _Null():'
+   CAUGHT: 6 of 106 tests fail (pytest exit 1)
+     tests/test_lock_writers.py::test_resolve_rewrite_manifest_beside_a_tick
+     tests/test_lock_writers.py::test_it_waits_for_the_daemons_job[resolve]
+     tests/test_lock_writers.py::test_the_daemon_waits_for_it[resolve]
+9. hotswap/service.py: 'with self._turn(f"{path} was not registered"):'
+   -> 'with _Null():'
+   CAUGHT: 5 of 106 tests fail (pytest exit 1)
+     tests/test_lock_writers.py::test_register_beside_the_ticks_scan
+     tests/test_lock_writers.py::test_it_waits_for_the_daemons_job[register]
+     tests/test_lock_writers.py::test_the_daemon_waits_for_it[register]
+10. hotswap/service.py: 'try:\n                res = self._resolve(self._resolvable(c["id"]), action, who)\n            finally:'
+   -> 'try:\n                res = self._resolve(self._resolvable(c["id"]), action, who)\n                res = self._job_reply(res, args) '
+   CAUGHT: 1 of 106 tests fail (pytest exit 1)
+     tests/test_lock_writers.py::test_a_command_that_waits_for_its_own_job_does_not_hold_the_turn[resolve]
+11. hotswap/service.py: 'res = self.cmd_offload(inner, who) if op == "offload" else self.cmd_restore(inner, who)'
+   -> 'with self._turn("nothing"):\n                res = self.cmd_offload(inner, who) if op == "offload" else self.cmd_restore(inner, who'
+   CAUGHT: 1 of 106 tests fail (pytest exit 1)
+     tests/test_lock_writers.py::test_a_command_that_waits_for_its_own_job_does_not_hold_the_turn[undo]
+12. hotswap/service.py: 'if args.get("op") not in HOOK_UPLOADS or self.ctx.observe or not args.get("container"):'
+   -> 'if self.ctx.observe or not args.get("container"):'
+   CAUGHT: 1 of 106 tests fail (pytest exit 1)
+     tests/test_lock_writers.py::test_hook_scripts_can_make_their_launchers_while_the_turn_is_held
+13. hotswap/service.py: 'self._refuse_if_queued(c["id"])                  # again: asked for during the wait'
+   -> ''
+   CAUGHT: 1 of 106 tests fail (pytest exit 1)
+     tests/test_lock_writers.py::test_an_offload_queued_during_the_wait_refuses_it[unregister]
+14. hotswap/service.py: 'res = self._resolve(self._resolvable(c["id"]), action, who)'
+   -> 'res = self._resolve(c, action, who)'
+   CAUGHT: 1 of 106 tests fail (pytest exit 1)
+     tests/test_lock_writers.py::test_an_offload_queued_during_the_wait_refuses_it[resolve]
+15. hotswap/service.py: 'e = ctx.oplog.get(entry)\n        if e["undone_by"] is not None:'
+   -> 'e = ctx.oplog.get(entry)\n        if False:'
+   CAUGHT: 2 of 106 tests fail (pytest exit 1)
+     tests/test_lock_writers.py::test_the_same_undo_typed_twice_happens_once[undo]
+     tests/test_lock_writers.py::test_the_same_undo_typed_twice_happens_once[keep]
+16. hotswap/service.py: 'if area:\n                self._need_area()                          # again: the wait may have been long'
+   -> ''
+   CAUGHT: 6 of 106 tests fail (pytest exit 1)
+     tests/test_lock_writers.py::test_the_area_is_checked_again_after_the_wait[scan]
+     tests/test_lock_writers.py::test_the_area_is_checked_again_after_the_wait[undo]
+     tests/test_lock_writers.py::test_the_area_is_checked_again_after_the_wait[unregister]
+17. hotswap/cli.py: 'cl = Client(path, timeout=7200)'
+   -> 'cl = Client(path)'
+   CAUGHT: 9 of 106 tests fail (pytest exit 1)
+     tests/test_lock_writers.py::test_the_command_line_waits_longer_than_the_turn_can_take[scan]
+     tests/test_lock_writers.py::test_the_command_line_waits_longer_than_the_turn_can_take[rebuild]
+     tests/test_lock_writers.py::test_the_command_line_waits_longer_than_the_turn_can_take[hook]
+18. hotswap/service.py: 'self._refuse_if_changed(c["id"], rel, asked)'
+   -> ''
+   CAUGHT: 9 of 106 tests fail (pytest exit 1)
+     tests/test_lock_writers.py::test_b90_a_save_while_the_restore_waits_stops_it[written-dir]
+     tests/test_lock_writers.py::test_b90_a_save_while_the_restore_waits_stops_it[written-file]
+     tests/test_lock_writers.py::test_b90_a_save_while_the_restore_waits_stops_it[replaced-dir]
+19. hotswap/service.py: 'st.st_mtime_ns, st.st_ctime_ns'
+   -> 'st.st_mtime_ns'
+   CAUGHT: 2 of 106 tests fail (pytest exit 1)
+     tests/test_lock_writers.py::test_b90_a_save_while_the_restore_waits_stops_it[same
+     tests/test_lock_writers.py::test_b90_a_save_while_the_restore_waits_stops_it[same
+20. hotswap/service.py: 'if c["locked"] or f is not None and f["state"] == "EVICTED":'
+   -> 'if True:'
+   CAUGHT: 2 of 106 tests fail (pytest exit 1)
+     tests/test_lock_writers.py::test_b90_a_save_while_the_restore_waits_stops_it[deleted-dir]
+     tests/test_lock_writers.py::test_b90_a_save_while_the_restore_waits_stops_it[deleted-file]
+21. hotswap/service.py: 'if c["locked"] or f is not None and f["state"] == "EVICTED":\n                return'
+   -> 'pass'
+   CAUGHT: 1 of 63 tests fail (pytest exit 1)
+     tests/test_history_restore_overlap.py::test_a_container_offloaded_during_the_wait_is_seen_as_it_is_now
+21 of 21 mutations caught

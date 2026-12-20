@@ -1,0 +1,45 @@
+# campaign, seeds 700000 to 700039 x 60 steps, 9 jobs, with one fix switched off in a throwaway copy
+
+== the nine commands do not take turns (B85 to B89): 30 of 40 seeds fail: [700000, 700001, 700002, 700003, 700004, 700005, 700008, 700009, 700011, 700012, 700013, 700014, 700015, 700016, 700020, 700021, 700022, 700023, 700024, 700025, 700027, 700029, 700030, 700032, 700033, 700034, 700035, 700036, 700038, 700039]
+  700000: AssertionError: B85-B89 overlap-command resolve C0, the auto one first, held at upload.after_planned -> ok: one ran beside the other: {'typed': {'container': 'C0', 'action': 'clear'}, 'auto': {'state'
+  700001: AssertionError: B85-B89 overlap-command rebuild C2, the auto one first, held at upload.after_transfer -> ok: one ran beside the other: {'typed': {'apply': True, 'area_id': 'testarea1', 'collections': 
+  700002: AssertionError: B85-B89 overlap-command register C0, the typed one first, held at campaign.inside -> ok: one ran beside the other: {'auto': {'state': 'done', 'result': {'uploaded': 0, 'bytes': 0, 'def
+  700003: AssertionError: B85-B89 overlap-command scan C0, the auto one first, held at upload.after_planned -> ok: one ran beside the other: {'typed': {'containers': 3, 'new_containers': [], 'blocked': [], 'mov
+  700004: AssertionError: B85-B89 overlap-command register C1, the auto one first, held at history.after_move -> ok: one ran beside the other: {'typed': {'container': {'id': '655665b0-5ae8-4ffb-9ac2-211cf837bf9
+  700005: AssertionError: B85-B89 overlap-command undo C0, the auto one first, held at manifest.after_history_move -> ok: one ran beside the other: {'typed': {'undone': 8, 'entry': 9, 'summary': 'undo of #8: mo
+  700008: AssertionError: B85-B89 overlap-command resolve C0, the typed one first, held at campaign.inside -> ok: one ran beside the other: {'auto': {'state': 'done', 'result': {'uploaded': 0, 'bytes': 0, 'defe
+  700009: AssertionError: B85-B89 overlap-command hook C2, the auto one first, held at upload.after_planned -> ok: one ran beside the other: {'typed': {'uploaded': ['onboard.sh']}, 'auto': {'state': 'done', 're
+  700011: AssertionError: B85-B89 overlap-command keep C1, the auto one first, held at history.after_op_planned -> ok: one ran beside the other: {'typed': {'pinned': True, 'container': 'C1'}, 'auto': {'state': 
+  700012: AssertionError: B85-B89 overlap-command rebuild C2, the auto one first, held at manifest.after_tmp_written -> ok: one ran beside the other: {'typed': {'apply': True, 'area_id': 'testarea1', 'collectio
+  700013: AssertionError: B85-B89 overlap-command undo C0, the auto one first, held at upload.after_planned -> ok: one ran beside the other: {'typed': {'undone': 17, 'entry': 18, 'summary': 'undo of #17: moved 
+  700014: AssertionError: B85-B89 overlap-command register C2, the auto one first, held at history.after_op_planned -> ok: one ran beside the other: {'typed': {'container': {'id': 'f4317331-3d6e-4772-a886-6370c
+  700015: AssertionError: B85-B89 overlap-command hook C1, the auto one first, held at history.after_op_planned -> ok: one ran beside the other: {'typed': {'uploaded': ['onboard.sh']}, 'auto': {'state': 'done',
+  700016: AssertionError: B85-B89 overlap-command resolve C1, the auto one first, held at drive.upload_started -> ok: one ran beside the other: {'typed': {'container': 'C1', 'action': 'clear'}, 'auto': {'state'
+  700020: AssertionError: B85-B89 overlap-command keep C1, the auto one first, held at history.after_op_planned -> ok: one ran beside the other: {'typed': {'pinned': True, 'container': 'C1'}, 'auto': {'state': 
+  700021: AssertionError: B85-B89 overlap-command undo C1, the auto one first, held at manifest.after_rename -> ok: one ran beside the other: {'typed': {'undone': 10, 'entry': 11, 'summary': 'undo of #10: moved
+  700022: AssertionError: B85-B89 overlap-command hook C0, the auto one first, held at history.after_move -> ok: one ran beside the other: {'typed': {'uploaded': ['onboard.sh']}, 'auto': {'state': 'done', 'resu
+  700023: AssertionError: B85-B89 overlap-command unkeep C0, the typed one first, held at campaign.inside -> ok: one ran beside the other: {'auto': {'state': 'done', 'result': {'uploaded': 1, 'bytes': 3554, 'de
+  700024: AssertionError: B85-B89 overlap-command hook C0, the auto one first, held at history.after_op_planned -> ok: one ran beside the other: {'typed': {'uploaded': ['onboard.sh']}, 'auto': {'state': 'done',
+  700025: AssertionError: B85-B89 overlap-command keep C0, the typed one first, held at campaign.inside -> ok: one ran beside the other: {'auto': {'state': 'done', 'result': {'uploaded': 0, 'bytes': 0, 'deferre
+  700027: AssertionError: B85-B89 overlap-command scan C2, the auto one first, held at upload.after_planned -> ok: one ran beside the other: {'typed': {'containers': 3, 'new_containers': [], 'blocked': [], 'mov
+  700029: AssertionError: B85-B89 overlap-command undo C1, the auto one first, held at history.after_move -> ok: one ran beside the other: {'typed': {'undone': 6, 'entry': 7, 'summary': 'undo of #6: moved back 
+  700030: AssertionError: B85-B89 overlap-command scan C1, the auto one first, held at upload.after_transfer -> ok: one ran beside the other: {'typed': {'containers': 3, 'new_containers': [], 'blocked': [], 'mo
+  700032: AssertionError: B85-B89 overlap-command keep C1, the auto one first, held at sync.after_upload -> ok: one ran beside the other: {'typed': {'pinned': True, 'container': 'C1'}, 'auto': {'state': 'done',
+  700033: AssertionError: B85-B89 overlap-command scan C0, the auto one first, held at history.after_op_planned -> ok: one ran beside the other: {'typed': {'containers': 3, 'new_containers': [], 'blocked': [], 
+  700034: AssertionError: B85-B89 overlap-command register C2, the auto one first, held at history.after_move -> ok: one ran beside the other: {'typed': {'container': {'id': '9fbe0070-11d9-4ce1-8d22-6714ce0dead
+  700035: AssertionError: B85-B89 overlap-command keep C0, the typed one first, held at campaign.inside -> ok: one ran beside the other: {'auto': {'state': 'done', 'result': {'uploaded': 0, 'bytes': 0, 'deferre
+  700036: AssertionError: B85-B89 overlap-command rebuild C2, the auto one first, held at history.after_move -> ok: one ran beside the other: {'typed': {'apply': True, 'area_id': 'testarea1', 'collections': [{'
+  700038: AssertionError: B85-B89 overlap-command scan C1, the auto one first, held at upload.after_transfer -> ok: one ran beside the other: {'typed': {'containers': 3, 'new_containers': [], 'blocked': [], 'mo
+  700039: AssertionError: B85-B89 overlap-command scan C1, the typed one first, held at campaign.inside -> ok: one ran beside the other: {'auto': {'state': 'done', 'result': {'uploaded': 0, 'bytes': 0, 'deferre
+
+== the file is not looked at again after the wait (B90): 10 of 40 seeds fail: [700002, 700004, 700006, 700009, 700013, 700014, 700029, 700030, 700032, 700033]
+  700002: AssertionError: B90 overlap-restore C0/f2.bin, the auto one first, held at sync.after_upload -> placed, saved while it waited: the save is gone
+  700004: AssertionError: B90 overlap-restore C1/ahead1.bin, the auto one first, held at manifest.after_history_move -> placed, saved while it waited: the save is gone
+  700006: AssertionError: B90 overlap-restore C1/f0.bin, the auto one first, held at history.after_op_planned -> placed, saved while it waited: the save is gone
+  700009: AssertionError: B90 overlap-restore C2/f3.bin, the auto one first, held at sync.before_upload -> placed, saved while it waited: the save is gone
+  700013: AssertionError: B90 overlap-restore C0/renamed1.bin, the auto one first, held at history.after_op_planned -> placed, saved while it waited: the save is gone
+  700014: AssertionError: B90 overlap-restore C1/new/n1.bin, the auto one first, held at manifest.after_history_move -> placed, saved while it waited: the save is gone
+  700029: AssertionError: B90 overlap-restore C1/f0.bin, the auto one first, held at upload.after_transfer -> placed, saved while it waited: the save is gone
+  700030: AssertionError: B90 overlap-restore C1/renamed2.bin, the auto one first, held at manifest.after_tmp_written -> placed, saved while it waited: the save is gone
+  700032: AssertionError: B90 overlap-restore C1/f0.bin, the auto one first, held at upload.after_transfer -> placed, saved while it waited: the save is gone
+  700033: AssertionError: B90 overlap-restore C0/f0.bin, the auto one first, held at drive.upload_started -> placed, saved while it waited: the save is gone

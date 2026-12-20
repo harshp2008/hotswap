@@ -7,7 +7,8 @@ database (Q2: nothing local is deleted while its heartbeat is fresh); the clock 
 offload in the pause); the manifest deleted by hand and rewritten (Q5); a forward clock fault that stays, its
 correction, and a jump across a reboot that cannot be classified (clock offset, D58 to D62); `touch`; a folder
 unmarked with 'delete from Drive' (D63); a sync typed while the daemon's own sync of that container runs (B82);
-a version put back from the history while it runs (B84); a file saved while the date is ahead (B83).
+a version put back from the history while it runs (B84), and the file saved again while that waits (B90); a file saved
+while the date is ahead (B83); each of the nine other commands that change containers beside that sync (B85 to B89).
 
   I1  Drive saw no overwrite or removal without a history move.
   I2  every file of the model is recoverable: present with the model's bytes (or, for a rotten file, with the rotten
@@ -39,6 +40,7 @@ import hashlib
 import json
 import os
 import stat
+import threading
 
 import pytest
 
@@ -52,6 +54,7 @@ from tests.harness.overlap import AUTO, POINTS as OVERLAP_POINTS, RESTORE_POINTS
 from tests.test_random_ops import Run, md5
 
 DAY = 86400
+NINE = ("scan", "rebuild", "hook", "keep", "unkeep", "undo", "unregister", "resolve", "register")
 SIGNALS = ("registered_at", "last_launch", "last_active", "last_edit", "last_git", "last_touch", "last_restore_end")
 SLACK_DAYS = 0.05
 N_SEEDS = int(os.environ.get("HOTSWAP_IRANDOM_SEEDS", "4"))
@@ -72,7 +75,7 @@ class IRun(Run):
                      ("op_verify", 1), ("op_second_daemon", 1), ("op_clock_forward", 1), ("op_lose_manifest", 1),
                      ("op_use", 2), ("op_clock_fault", 1), ("op_clock_correct", 1), ("op_clock_unclassified", 1),
                      ("op_drop_container", 1), ("op_leftover", 1), ("op_overlap_sync", 2),
-                     ("op_overlap_restore", 2), ("op_future_save", 1)]
+                     ("op_overlap_restore", 2), ("op_future_save", 1), ("op_overlap_command", 3)]
     ENV_CFG = {"history": {"keep_days": 5.0}, "sync": {"delete_grace_hours": 72.0}}
 
     def __init__(self, seed: int):
@@ -372,17 +375,43 @@ class IRun(Run):
         twins = set(self.e.fd.duplicates)
         pair = Pair(self.e, r["id"], first=first, point=point, patience=0.05, typed=lambda: self.e.svc.handle(
             "history-restore", {"container": r["id"], "path": rel, "version": v["version"], "replace_local": True}))
+        saved = self.rnd.randbytes(self.rnd.randint(1, 5000)) if first == AUTO and self.rnd.random() < 0.5 else None
+        typed, sign = threading.Event(), self.e.svc._local_sign
+
+        def sign_(*a):
+            try:
+                return sign(*a)
+            finally:
+                typed.set()
+
+        def save():                                            # B90: while the restore waits, not before it was typed
+            nonlocal saved
+            while pair.was_held and not typed.wait(0.01) and TYPED not in pair.out:
+                pass
+            if saved is None or not pair.was_held:
+                saved = None
+                return
+            with open(full, "wb") as fh:
+                fh.write(saved)
+        self.e.svc._local_sign = sign_
         try:
-            pair.run(lambda: None)
+            pair.run(lambda: None, then=save)
         finally:
+            del self.e.svc._local_sign
             pair.undo()
             self.e.fd._fail.clear()
+        if saved is not None:
+            self._stamp_file(f"edit {name}/{rel}")
         with open(full, "rb") as fh:
             now = fh.read()
         res = pair.out[TYPED]
         msg = f"overlap-restore {name}/{rel}, the {first} one first, {'held at' if pair.was_held else 'never at'} {point} -> " \
               f"{res.get('local_outcome') or res.get('raised')}"
-        assert now == old if res.get("local_outcome") == "placed" else now in (old, new), f"B84 {msg}: other bytes on the disk"
+        if saved is not None:
+            msg += ", saved while it waited"
+            assert now == saved, f"B90 {msg}: the save is gone"
+        else:
+            assert now == old if res.get("local_outcome") == "placed" else now in (old, new), f"B84 {msg}: other bytes on the disk"
         self.model[p][rel] = now
         refused = first == AUTO and "Refused" in str(res.get("raised"))          # an answer at once is not running beside it
         assert refused or not (pair.was_held and pair.overtook), f"B84 {msg}: one ran beside the other"
@@ -395,6 +424,128 @@ class IRun(Run):
             opened = "SELECT * FROM remote_ops WHERE status IN ('PLANNED','MOVED') AND rel=?"          # open, and the next
             self._pass_tick()                                  # tick puts the recorded copy back or uploads it (D67, B79)
             assert not self.e.svc.db.q(opened, (v["path"],)), f"B84 {msg}: the next tick did not finish the operation"
+        return msg
+
+    # ---- the nine other commands beside the daemon's sync (B85 to B89) ---------------------------------------------------
+    def op_overlap_command(self):
+        p = self.local_container()
+        if not p:
+            return "overlap-command: nothing"
+        what, first = self.rnd.choice(NINE), self.rnd.choice([AUTO, TYPED])
+        svc, r, name = self.e.svc, self.row(p), os.path.basename(p)
+        cid, after = r["id"], []
+        files = [x for x, v in self.model[p].items() if not isinstance(v, tuple) and x not in self.rotten[p]
+                 and os.path.lexists(os.path.join(p, x))]
+        if files:                                              # so that the sync has something to do
+            rel, data = self.rnd.choice(files), self.rnd.randbytes(self.rnd.randint(1, 5000))
+            with open(os.path.join(p, rel), "wb") as fh:
+                fh.write(data)
+            self.model[p][rel] = data
+            self._stamp_file(f"edit {name}/{rel}")
+        self.settle()
+        self.call("scan", {})
+        between = lambda: None                                 # noqa: E731
+        args, inside = {"container": cid}, (svc.ctx, "state_changed")
+        if what == "scan":
+            args, inside = {}, (svc.catalog, "detect_moves")
+        elif what == "rebuild":
+            args, inside = {}, (svc.catalog, "check_names")
+        elif what == "hook":
+            hk = svc.ctx.hooks
+            os.makedirs(hk.dir_for(cid), exist_ok=True)
+            with open(hk.script_path(cid, "onboard"), "w") as fh:
+                fh.write(f"#!/bin/sh\n# {self.rnd.random()}\n")      # never approved, so it never runs
+            args, inside = {"op": "upload", "container": cid}, (hk, "upload_meta")
+        elif what == "undo":
+            os.rename(p, p + "-x")
+            self.call("scan", {})
+            e = svc.db.one("SELECT id FROM oplog WHERE kind='rename' AND container_id=? ORDER BY id DESC", (cid,))
+            args, inside = {"id": e["id"]}, (svc.catalog, "move_back")
+
+            def back():
+                now = svc.ctx.row(cid)["path"]
+                if now != p:
+                    os.rename(now, p)
+                    self.call("scan", {})
+            after.append(back)
+        elif what == "unregister":
+            def again():
+                if not svc.ctx.row(cid)["managed"]:
+                    res = self.call("register", {"path": p})
+                    assert "refused" not in res, f"{p} cannot be registered again: {res}"
+            after.append(again)
+        elif what == "resolve":
+            if r["attention"]:
+                return f"overlap-command resolve {name}: nothing"
+            args = {"container": cid, "action": "clear"}
+
+            def flag():
+                svc.db.update("containers", "id", cid, attention="mass_delete")
+            between = flag
+            if first == TYPED:
+                flag()
+                between = lambda: None                         # noqa: E731
+            inside = (svc.ctx.oplog, "record")
+
+            def unflag():
+                if svc.ctx.row(cid)["attention"] == "mass_delete":
+                    self.call("resolve", args)
+            after.append(unflag)
+        elif what == "register":
+            self.n_drop += 1
+            q = os.path.join(self.e.area, "Games", f"drop{self.n_drop}")
+            os.makedirs(q)
+            with open(os.path.join(q, "d.bin"), "wb") as fh:
+                fh.write(self.rnd.randbytes(100))
+            args, inside = {"path": q}, (svc.catalog, "collection_for")
+
+            def drop():
+                c = svc.db.one("SELECT id FROM containers WHERE path=?", (q,))
+                if c is None:
+                    return
+                self.settle()
+                self.call("sync", {"container": c["id"], "force": True})
+                svc.run_jobs()
+                if "refused" not in self.call("unregister", {"container": c["id"]}):
+                    for n in os.listdir(q):
+                        os.unlink(os.path.join(q, n))
+                    os.rmdir(q)
+            after.append(drop)
+        point = self.rnd.choice(OVERLAP_POINTS)
+        obj, method = inside
+        real = getattr(obj, method)
+        if first == TYPED:
+            point = "campaign.inside"
+
+            def passing(*a, **kw):
+                faults.crashpoint(point)
+                return real(*a, **kw)
+            setattr(obj, method, passing)
+        self.maybe_fault()
+        twins = set(self.e.fd.duplicates)
+        pair = Pair(self.e, cid, first=first, point=point, patience=0.05, typed=lambda: svc.handle(what, args))
+        try:
+            pair.run(between)
+        finally:
+            pair.undo()
+            if first == TYPED:
+                delattr(obj, method)
+            self.e.fd._fail.clear()
+        res = pair.out[TYPED]
+        msg = f"overlap-command {what} {name}, the {first} one first, {'held at' if pair.was_held else 'never at'} {point} -> " \
+              f"{str(res.get('raised', 'ok'))[:60]}"
+        assert "IntegrityError" not in str(pair.out), f"B85 {msg}: {pair.out}"
+        refused = first == AUTO and "Refused" in str(res.get("raised"))          # an answer at once is not running beside it
+        same = first == AUTO and res.get("unchanged")                           # keep / unkeep with nothing to change
+        assert refused or same or not (pair.was_held and pair.overtook), f"B85-B89 {msg}: one ran beside the other: {pair.out}"
+        assert self.e.fd.duplicates == twins, f"B87 {msg}: two objects of one name: {self.e.fd.duplicates - twins}"
+        objs = set(self.e.fd.all_objects().values())
+        gone = {k: m - objs for k, m in pair.live.items() if not k.endswith(".hotswap-manifest.json") and m - objs}
+        assert not gone, f"{msg}: live on Drive during it, and now neither live nor in the history: {gone}"
+        svc.run_jobs()
+        for f in after:
+            f()
+        assert self.row(p) is not None and self.row(p)["id"] == cid and self.row(p)["managed"], f"{msg}: not the same container"
         return msg
 
     # ---- the date is ahead while a file is saved, and is then corrected (B83) ------------------------------------------

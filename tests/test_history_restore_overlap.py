@@ -106,7 +106,10 @@ def test_everything_else_that_takes_turns_waits_for_it(other):
         assert t.is_alive() and out == [], out
         assert h.release()["local_outcome"] == "placed"
         t.join(STUCK_S)
-    assert isinstance(out[0], dict), out
+    if other == "second restore":                            # the first one replaced the file it was asked to replace (B90)
+        assert isinstance(out[0], Refused) and out[0].code == "file_changed", out
+    else:
+        assert isinstance(out[0], dict), out
     assert e.fd.violations == [] and not e.fd.duplicates and on_drive(e, V0, V1) == []
 
 

@@ -40,6 +40,7 @@ TRIAL_CONTAINER = "hotswap-trial"           # the only container `offload --tria
 SYNC_WAIT_S = 3600                          # B82, B84: how long a typed command waits for its turn before it gives up (busy)
 NET_RETRY_S = 30                            # a job that waits for the network asks again after this long
 LAST_ACTIVE_WRITE_S = 600                   # D46: at most one last_active write per container per 10 minutes
+HOOK_UPLOADS = ("upload", "form", "reset", "approve")        # B87: the `hook` operations that write to Drive
 NETWORK_JOBS = ("offload", "restore", "sync")      # probed before they start; cleaner/quota probe in each offload
 # D8: commands that write into the area (markers, files, modes) or to Drive by themselves; refused in observe mode.
 # offload / restore / make-room stay allowed: in observe (as in dry-run) they only plan and log.
@@ -371,26 +372,50 @@ class Service:
         path = args.get("path")
         if not path:
             raise Refused("path is required", code="bad_request")
-        if args.get("kind") == "collection" or args.get("collection"):
-            return self.catalog.register_collection(path, mode=args.get("mode", "dir"), who=who)
-        return self.catalog.register_container(path, who=who, mode=args.get("mode", "dir"))
+        with self._turn(f"{path} was not registered"):
+            if args.get("kind") == "collection" or args.get("collection"):
+                return self.catalog.register_collection(path, mode=args.get("mode", "dir"), who=who)
+            return self.catalog.register_container(path, who=who, mode=args.get("mode", "dir"))
 
     def cmd_unregister(self, args, who) -> dict:
         self._need_area()
         c = self.ctx.resolve(args.get("container", ""))
         self._refuse_if_queued(c["id"])
-        res = self.catalog.unregister(args.get("container", ""), who=who, delete_from_drive=bool(args.get("delete_from_drive")))
-        self.ctx.hooks.on_unregister(self.ctx.row(c["id"]))   # offboard.sh, then everything the primitives made goes
-        return res
+        with self._turn(f"{c['name']} was not unregistered"):
+            self._refuse_if_queued(c["id"])                  # again: asked for during the wait
+            res = self.catalog.unregister(c["id"], who=who, delete_from_drive=bool(args.get("delete_from_drive")))
+            self.ctx.hooks.on_unregister(self.ctx.row(c["id"]))   # offboard.sh, then everything the primitives made goes
+            return res
 
     def cmd_hook(self, args, who) -> dict:
-        return self.ctx.hooks.api(args, who)
+        """Only what writes to Drive takes turns (B87). The rest must not: a hook script, which the daemon runs inside its own
+        turn, calls `hook desktop-entry` and `hook bin-link` on a connection of its own."""
+        if args.get("op") not in HOOK_UPLOADS or self.ctx.observe or not args.get("container"):
+            return self.ctx.hooks.api(args, who)
+        c = self.ctx.resolve(args["container"], managed=False)
+        with self._turn(f"hook {args['op']}: nothing was done for {c['name']}", area=False):
+            return self.ctx.hooks.api({**args, "container": c["id"]}, who)
 
     def cmd_keep(self, args, who) -> dict:
-        return self.catalog.keep(args.get("container", ""), who)
+        """Pins once the daemon's job in hand is done (B88). That job may have been the offload of this very container, or the
+        container was offloaded all along: the answer says so."""
+        c = self.ctx.resolve(args.get("container", ""))
+        if c["pinned"]:
+            return self.catalog.keep(c["id"], who)           # nothing to change
+        with self._turn(f"{c['name']} was not pinned", area=False):
+            res = self.catalog.keep(c["id"], who)
+            state = self.ctx.row(c["id"])["state"]
+        if state in ("OFFLOADED", "PARTIAL"):
+            res.update(state=state, note=f"{res['container']} is {state} now; the pin keeps it local once it is back: "
+                                         f"hotswap restore {res['container']}")
+        return res
 
     def cmd_unkeep(self, args, who) -> dict:
-        return self.catalog.unkeep(args.get("container", ""), who)
+        c = self.ctx.resolve(args.get("container", ""))
+        if not c["pinned"]:
+            return self.catalog.unkeep(c["id"], who)         # nothing to change
+        with self._turn(f"{c['name']} is still pinned", area=False):
+            return self.catalog.unkeep(c["id"], who)
 
     def cmd_touch(self, args, who) -> dict:
         return self.catalog.touch(args.get("container", ""), who)
@@ -406,14 +431,17 @@ class Service:
             raise AreaUnmounted("the area is not mounted/identified (AREA_UNMOUNTED); nothing is done")
 
     @contextmanager
-    def _turn(self, not_done: str, data: dict | None = None):
-        """For a command that syncs or changes Drive on the caller's own thread: never beside the worker's job or tick, or
-        another such command (B82, B84). It waits for its turn; `not_done` says what did not happen when none came."""
+    def _turn(self, not_done: str, data: dict | None = None, *, area: bool = True):
+        """For a command that changes containers or Drive on the caller's own thread: never beside the worker's job or tick, or
+        another such command (B82, B84, B85 to B89). It waits for its turn; `not_done` says what did not happen when none came.
+        Who holds the turn must never wait for a job: the worker needs the turn to run it. `area=False`: for what never
+        needed the area (a pin, the hook scripts)."""
         if not self._work.acquire(timeout=SYNC_WAIT_S):
             raise Refused(f"{not_done}: the daemon has been busy with something else for {SYNC_WAIT_S // 60} minutes "
                           "(see `hotswap jobs`). Try again later.", code="busy", data=data)
         try:
-            self._need_area()                              # again: the wait may have been long
+            if area:
+                self._need_area()                          # again: the wait may have been long
             yield
         finally:
             self._work.release()
@@ -1198,7 +1226,8 @@ class Service:
 
     def cmd_scan(self, args, who) -> dict:
         self._need_area()
-        return self.scan_all()
+        with self._turn("nothing was scanned"):
+            return self.scan_all()
 
     def cmd_tick(self, args, who) -> dict:
         return self.tick(force_scan=bool(args.get("force")))
@@ -1244,8 +1273,20 @@ class Service:
             inner = {"container": cid, "_undo_of": e["id"], "force": True, "confirm_large": True, "wait": args.get("wait")}
             res = self.cmd_offload(inner, who) if op == "offload" else self.cmd_restore(inner, who)
             return {"undone": e["id"], "async": True, **res}
-        # synchronous ops
-        before_entry = None
+        # what runs on this thread takes its turn (B89); the two above are jobs, and who holds the turn must not wait for a job
+        if cid and op in ("unmark", "mark", "move"):
+            self._refuse_if_queued(cid)
+        with self._turn(f"entry {e['id']} was not undone", area=op not in ("pin", "unpin")):
+            return self._undo_now(e["id"], who)
+
+    def _undo_now(self, entry: int, who) -> dict:
+        """The undo itself; the caller has the turn. Asked again: the entry may have been undone during the wait."""
+        ctx = self.ctx
+        e = ctx.oplog.get(entry)
+        if e["undone_by"] is not None:
+            raise Refused(f"entry {e['id']} was already undone by entry {e['undone_by']}", code="already_undone")
+        r = json.loads(e["undo_json"])
+        op, cid = r["op"], r.get("container")
         if cid and op in ("unmark", "mark", "move"):
             self._refuse_if_queued(cid)
         if op == "unmark":
@@ -1315,11 +1356,38 @@ class Service:
         if isinstance(at, str):                            # before the wait: "30s" counts from the moment it was typed
             at = self.clock.now() - _parse_age(at) if at.endswith(("d", "h", "m", "s")) and at[:-1].replace(".", "").isdigit() else float(at)
         c, _f, rel, path = self._history_target(args)
+        asked = self._local_sign(c, rel)                     # B90: what the user said may be replaced
         if ctx.dry_run:
             return {"dry_run": True, "message": "dry-run: the current Drive copy would move to history and the chosen "
                     "version would be put back", "path": path}
         with self._turn(f"{rel} in {c['name']}: nothing was restored"):
+            self._refuse_if_changed(c["id"], rel, asked)
             return self._history_restore(args, who, at)
+
+    def _local_sign(self, c, rel: str):
+        """Which file is at that name, and when it last changed in any way (ctime: a program cannot set it). None: no file."""
+        try:
+            st = os.lstat(os.path.join(c["path"], rel) if c["kind"] == "dir" else c["path"])
+        except OSError:
+            return None
+        return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+    def _refuse_if_changed(self, cid: str, rel: str, asked) -> None:
+        """B90: a `history-restore` that has its turn now, perhaps after a long wait. Another file at that name than when it was
+        typed, or none any more: the user confirmed replacing something else. Gone because hotswap offloaded it meanwhile
+        (verified on Drive first) is no change of the user's."""
+        ctx = self.ctx
+        c = ctx.row(cid)
+        now = self._local_sign(c, rel)
+        if now == asked:
+            return
+        if now is None:
+            f = ctx.db.one("SELECT state FROM files WHERE container_id=? AND rel=?", (cid, rel))
+            if c["locked"] or f is not None and f["state"] == "EVICTED":
+                return
+        raise Refused(f"{rel} in {c['name']}: the file changed meanwhile, while this waited for its turn. Nothing was restored, "
+                      "uploaded or moved. Ask again if you still want the older version.", code="file_changed",
+                      data={"path": rel})
 
     def _history_target(self, args):
         """(container, file record or None, path inside the container, path on Drive) of a history-restore, or Refused."""
@@ -1411,15 +1479,12 @@ class Service:
 
     # ---- rebuild, resolve, notices, reload, doctor -------------------------------------------------------------------------------------------------
     def cmd_rebuild(self, args, who) -> dict:
-        return self.rebuilder.rebuild(apply=not args.get("dry", False), who=who)
+        if args.get("dry", False):
+            return self.rebuilder.rebuild(apply=False, who=who)      # only reads
+        with self._turn("nothing was rebuilt"):
+            return self.rebuilder.rebuild(apply=True, who=who)
 
     def cmd_resolve(self, args, who) -> dict:
-        try:
-            return self._resolve(args, who)
-        finally:
-            self.catalog.check_names()                       # B42: a cleared reason must not leave a bad name unflagged
-
-    def _resolve(self, args, who) -> dict:
         ctx = self.ctx
         action = args.get("action")
         if action == "clock-ok":                             # D60: about the clock, not about one container
@@ -1429,10 +1494,25 @@ class Service:
             return done
         if not args.get("container"):
             raise Refused(f"'resolve --action {action}' needs a container", code="bad_request")
-        c = ctx.resolve(args["container"])
+        c = self._resolvable(args["container"])
+        with self._turn(f"{c['name']} was not resolved"):
+            try:
+                res = self._resolve(self._resolvable(c["id"]), action, who)
+            finally:
+                self.catalog.check_names()                   # B42: a cleared reason must not leave a bad name unflagged
+        # `restore` is a job: its answer may wait for it, and the worker needs the turn to run it
+        return self._job_reply(res, args) if isinstance(res, Job) else res
+
+    def _resolvable(self, ref: str):
+        c = self.ctx.resolve(ref)
         if not c["attention"]:
             raise Refused("this container does not need attention", code="bad_state")
         self._refuse_if_queued(c["id"])
+        return c
+
+    def _resolve(self, c, action, who) -> "dict | Job":
+        """One action; the caller has the turn."""
+        ctx = self.ctx
         reason = c["attention"]
         if reason == "bad_folder_name":
             raise Refused(c["last_error"] or "rename the folder or unregister it", code="bad_request")
@@ -1453,7 +1533,7 @@ class Service:
             ctx.db.update("containers", "id", c["id"], attention=None)
             job = self._submit("restore", c["id"], who, {"include_user_deleted": True, "reason": f"resolve: restore after {reason}"})
             ctx.oplog.record(who, "resolve", f"{c['name']}: chose to restore from Drive ({reason})", container_id=c["id"])
-            return self._job_reply(job, args)
+            return job
         if action == "confirm_delete":
             if reason == "root_missing":
                 ctx.db.update("containers", "id", c["id"], attention=None, managed=0)

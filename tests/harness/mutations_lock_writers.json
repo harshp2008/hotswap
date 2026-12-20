@@ -1,0 +1,23 @@
+[
+ {"group": "turn", "file": "hotswap/service.py", "tests": ["tests/test_lock_writers.py"], "old": "with self._turn(\"nothing was scanned\"):", "new": "with _Null():"},
+ {"group": "turn", "file": "hotswap/service.py", "tests": ["tests/test_lock_writers.py"], "old": "with self._turn(\"nothing was rebuilt\"):", "new": "with _Null():"},
+ {"group": "turn", "file": "hotswap/service.py", "tests": ["tests/test_lock_writers.py"], "old": "HOOK_UPLOADS = (\"upload\", \"form\", \"reset\", \"approve\")", "new": "HOOK_UPLOADS = ()"},
+ {"group": "turn", "file": "hotswap/service.py", "tests": ["tests/test_lock_writers.py"], "old": "with self._turn(f\"{c['name']} was not pinned\", area=False):", "new": "with _Null():"},
+ {"group": "turn", "file": "hotswap/service.py", "tests": ["tests/test_lock_writers.py"], "old": "with self._turn(f\"{c['name']} is still pinned\", area=False):", "new": "with _Null():"},
+ {"group": "turn", "file": "hotswap/service.py", "tests": ["tests/test_lock_writers.py"], "old": "with self._turn(f\"entry {e['id']} was not undone\", area=op not in (\"pin\", \"unpin\")):", "new": "with _Null():"},
+ {"group": "turn", "file": "hotswap/service.py", "tests": ["tests/test_lock_writers.py"], "old": "with self._turn(f\"{c['name']} was not unregistered\"):", "new": "with _Null():"},
+ {"group": "turn", "file": "hotswap/service.py", "tests": ["tests/test_lock_writers.py"], "old": "with self._turn(f\"{c['name']} was not resolved\"):", "new": "with _Null():"},
+ {"group": "turn", "file": "hotswap/service.py", "tests": ["tests/test_lock_writers.py"], "old": "with self._turn(f\"{path} was not registered\"):", "new": "with _Null():"},
+ {"group": "deadlock", "file": "hotswap/service.py", "tests": ["tests/test_lock_writers.py"], "old": "            try:\n                res = self._resolve(self._resolvable(c[\"id\"]), action, who)\n            finally:", "new": "            try:\n                res = self._resolve(self._resolvable(c[\"id\"]), action, who)\n                res = self._job_reply(res, args) if isinstance(res, Job) else res\n            finally:"},
+ {"group": "deadlock", "file": "hotswap/service.py", "tests": ["tests/test_lock_writers.py"], "old": "            res = self.cmd_offload(inner, who) if op == \"offload\" else self.cmd_restore(inner, who)", "new": "            with self._turn(\"nothing\"):\n                res = self.cmd_offload(inner, who) if op == \"offload\" else self.cmd_restore(inner, who)"},
+ {"group": "deadlock", "file": "hotswap/service.py", "tests": ["tests/test_lock_writers.py"], "old": "if args.get(\"op\") not in HOOK_UPLOADS or self.ctx.observe or not args.get(\"container\"):", "new": "if self.ctx.observe or not args.get(\"container\"):"},
+ {"group": "again", "file": "hotswap/service.py", "tests": ["tests/test_lock_writers.py"], "old": "            self._refuse_if_queued(c[\"id\"])                  # again: asked for during the wait\n", "new": ""},
+ {"group": "again", "file": "hotswap/service.py", "tests": ["tests/test_lock_writers.py"], "old": "res = self._resolve(self._resolvable(c[\"id\"]), action, who)", "new": "res = self._resolve(c, action, who)"},
+ {"group": "again", "file": "hotswap/service.py", "tests": ["tests/test_lock_writers.py"], "old": "        e = ctx.oplog.get(entry)\n        if e[\"undone_by\"] is not None:", "new": "        e = ctx.oplog.get(entry)\n        if False:"},
+ {"group": "again", "file": "hotswap/service.py", "tests": ["tests/test_lock_writers.py"], "old": "            if area:\n                self._need_area()                          # again: the wait may have been long\n", "new": ""},
+ {"group": "cli", "file": "hotswap/cli.py", "tests": ["tests/test_lock_writers.py"], "old": "cl = Client(path, timeout=7200)", "new": "cl = Client(path)"},
+ {"group": "b90", "file": "hotswap/service.py", "tests": ["tests/test_lock_writers.py"], "old": "            self._refuse_if_changed(c[\"id\"], rel, asked)\n", "new": ""},
+ {"group": "b90", "file": "hotswap/service.py", "tests": ["tests/test_lock_writers.py"], "old": "st.st_mtime_ns, st.st_ctime_ns", "new": "st.st_mtime_ns"},
+ {"group": "b90", "file": "hotswap/service.py", "tests": ["tests/test_lock_writers.py"], "old": "            if c[\"locked\"] or f is not None and f[\"state\"] == \"EVICTED\":", "new": "            if True:"},
+ {"group": "b90", "file": "hotswap/service.py", "tests": ["tests/test_history_restore_overlap.py"], "old": "            if c[\"locked\"] or f is not None and f[\"state\"] == \"EVICTED\":\n                return", "new": "            pass"}
+]
