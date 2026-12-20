@@ -32,6 +32,36 @@ def check_stop() -> None:
         raise Stopped()
 
 
+class Asker:
+    """Who waits for the answer of a command. `gone()`: it went away; `started`: the command had its first turn (B94)."""
+
+    def __init__(self, gone=None):
+        self._gone = gone
+        self.started = False
+
+    def gone(self) -> bool:
+        return not self.started and self._gone is not None and self._gone()
+
+
+_asker = threading.local()
+
+
+@contextlib.contextmanager
+def asked_by(who: Asker):
+    """Commands run by THIS thread inside the block were asked for by `who`."""
+    before = getattr(_asker, "who", None)
+    _asker.who = who
+    try:
+        yield who
+    finally:
+        _asker.who = before
+
+
+def asker() -> Asker:
+    """The one this thread works for; one who never goes away when nobody said (the daemon itself, a test)."""
+    return getattr(_asker, "who", None) or Asker()
+
+
 class CancelToken:
     def __init__(self):
         self._e = threading.Event()

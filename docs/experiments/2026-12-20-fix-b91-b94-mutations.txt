@@ -1,0 +1,95 @@
+1. hotswap/safepath.py: 'if expect is not ANY and _sign_at(pfd, name) != expect:'
+   -> 'if False:'
+   CAUGHT: 26 of 75 tests fail (pytest exit 1)
+     tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[before
+     tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[before
+     tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[before
+2. hotswap/safepath.py: 'elif cur is None and expect is not ANY and expect is not None:'
+   -> 'elif False:'
+   CAUGHT: 4 of 75 tests fail (pytest exit 1)
+     tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[before
+     tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[before
+     tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[during
+3. hotswap/safepath.py: '_rm(tmp)\n                return "changed", None'
+   -> 'return "changed", None'
+   CAUGHT: 20 of 75 tests fail (pytest exit 1)
+     tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[before
+     tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[before
+     tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[before
+4. hotswap/safepath.py: 'return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns'
+   -> 'return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns'
+   CAUGHT: 10 of 75 tests fail (pytest exit 1)
+     tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[before
+     tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[before
+     tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[during
+5. hotswap/service.py: 'ctx.journal.set_file_state(f["id"], "DIRTY")\n            ctx.oplog'
+   -> 'pass\n            ctx.oplog'
+   CAUGHT: 1 of 75 tests fail (pytest exit 1)
+     tests/test_fix_b91_b94.py::test_b91_a_save_no_scan_can_see_is_uploaded_too
+6. hotswap/service.py: 'if now is None and c["locked"] and c["kind"] == "dir":'
+   -> 'if False:'
+   CAUGHT: 1 of 75 tests fail (pytest exit 1)
+     tests/test_fix_b91_b94.py::test_b91_a_file_inside_a_locked_container_is_still_replaced
+7. hotswap/service.py: 'if token.used:'
+   -> 'if False:'
+   CAUGHT: 1 of 17 tests fail (pytest exit 1)
+     tests/test_fix_b91_b94.py::test_b92_disposable_folders_of_a_container_in_use_stay
+8. hotswap/service.py: 'return self._cancel.cancelled or self.used'
+   -> 'return self._cancel.cancelled'
+   CAUGHT: 8 of 17 tests fail (pytest exit 1)
+     tests/test_fix_b91_b94.py::test_b92_an_offload_that_began_but_deleted_nothing_is_dropped[evict.plan_committed-touch]
+     tests/test_fix_b91_b94.py::test_b92_an_offload_that_began_but_deleted_nothing_is_dropped[evict.plan_committed-launch]
+     tests/test_fix_b91_b94.py::test_b92_an_offload_that_began_but_deleted_nothing_is_dropped[evict.after_lock-touch]
+9. hotswap/service.py: 'self._drop_auto_offload(c["id"])\n        return res'
+   -> 'return res'
+   CAUGHT: 1 of 17 tests fail (pytest exit 1)
+     tests/test_fix_b91_b94.py::test_b92_an_interrupted_offload_that_waits_to_go_on[touch]
+10. hotswap/service.py: 'self._drop_auto_offload(c["id"])\n        return {"container"'
+   -> 'return {"container"'
+   CAUGHT: 1 of 17 tests fail (pytest exit 1)
+     tests/test_fix_b91_b94.py::test_b92_an_interrupted_offload_that_waits_to_go_on[launch]
+11. hotswap/policy.py: '"step0", collection=c.collection, used=c.used))'
+   -> '"step0", collection=c.collection))'
+   CAUGHT: 1 of 17 tests fail (pytest exit 1)
+     tests/test_fix_b91_b94.py::test_b92_disposable_folders_of_a_container_in_use_stay
+12. hotswap/launch.py: 'if not dry and not _again and _closed('
+   -> 'if False and _closed('
+   CAUGHT: 1 of 17 tests fail (pytest exit 1)
+     tests/test_fix_b91_b94.py::test_b92_hotswap_run_waits_until_the_container_is_open_again
+13. hotswap/service.py: 'WHERE id=? AND ts=? AND message=?",\n                                 (n["id"], n["ts"], n["message"]))'
+   -> 'WHERE delivered=0")'
+   CAUGHT: 2 of 3 tests fail (pytest exit 1)
+     tests/test_fix_b91_b94.py::test_b93_a_notice_that_arrives_in_between_stays_unread
+     tests/test_fix_b91_b94.py::test_b93_a_notice_that_says_something_new_in_between_stays_unread
+14. hotswap/service.py: 'WHERE id=? AND ts=? AND message=?",\n                                 (n["id"], n["ts"], n["message"]))'
+   -> 'WHERE id=?", (n["id"],))'
+   CAUGHT: 1 of 3 tests fail (pytest exit 1)
+     tests/test_fix_b91_b94.py::test_b93_a_notice_that_says_something_new_in_between_stays_unread
+15. hotswap/service.py: 'if who.gone():\n                raise'
+   -> 'if False:\n                raise'
+   CAUGHT: 1 of 75 tests fail (pytest exit 1)
+     tests/test_fix_b91_b94.py::test_b94_the_request_is_withdrawn_while_the_daemon_is_still_busy
+16. hotswap/service.py: 'if who.gone():                                 # it'
+   -> 'if False:                                      # it'
+   CAUGHT: 16 of 75 tests fail (pytest exit 1)
+     tests/test_fix_b91_b94.py::test_b94_a_command_whose_client_went_away_does_nothing[sync]
+     tests/test_fix_b91_b94.py::test_b94_a_command_whose_client_went_away_does_nothing[scan]
+     tests/test_fix_b91_b94.py::test_b94_a_command_whose_client_went_away_does_nothing[rebuild]
+17. hotswap/service.py: 'who.started = True'
+   -> 'pass'
+   CAUGHT: 2 of 75 tests fail (pytest exit 1)
+     tests/test_fix_b91_b94.py::test_b94_a_command_that_had_started_runs_to_its_end_and_the_log_shows_it
+     tests/test_fix_b91_b94.py::test_b94_a_sync_of_all_that_had_started_does_all
+18. hotswap/service.py: 'if time.monotonic() >= end:'
+   -> 'if False:'
+   CAUGHT: 1 of 75 tests fail (pytest exit 1)
+     tests/test_fix_b91_b94.py::test_b94_the_hour_of_waiting_is_still_an_hour
+19. hotswap/api.py: 'p.register(conn, 0)'
+   -> 'p.register(conn, select.POLLRDHUP)'
+   CAUGHT: 1 of 75 tests fail (pytest exit 1)
+     tests/test_fix_b91_b94.py::test_b94_who_still_listens_gets_the_answer[only
+20. hotswap/service.py: 'except (RemoteError, Offline):\n            pass'
+   -> 'except ZeroDivisionError:\n            pass'
+   CAUGHT: 1 of 75 tests fail (pytest exit 1)
+     tests/test_fix_b91_b94.py::test_b91_drive_fails_right_after_the_save_was_kept
+20 of 20 mutations caught

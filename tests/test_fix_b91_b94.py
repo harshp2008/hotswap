@@ -126,6 +126,40 @@ def test_b91_the_daemon_alone_uploads_the_save_afterwards(moment, monkeypatch):
     verified(e, cid)
 
 
+def test_b91_a_save_no_scan_can_see_is_uploaded_too(monkeypatch):
+    """The older version, the current one and the save have one size, and the save keeps the date: only the mark that the
+    restore leaves says that Drive does not have it."""
+    e, c = new({"save.dat": b"a" * 500, "other.bin": 900})
+    path = os.path.join(c["path"], "save.dat")
+    put(e, path, b"b" * 500)
+    e.svc.handle("sync", {"container": c["id"]})
+    v = e.svc.handle("history-list", {"container": c["id"], "path": "save.dat"})["versions"][0]["version"]
+    save_at(e, path, "during the download", lambda: SAVES["same size and time"](path), monkeypatch)
+    out = outcome(lambda: e.svc.handle("history-restore", {"container": c["id"], "path": "save.dat", "version": v, "replace_local": True}))
+    saved = local(path)
+    assert isinstance(out, Refused) and out.code == "file_changed" and saved == b"X" + b"b" * 499
+    ticks(e)
+    assert local(path) == saved and e.fd.peek(key(e, c["id"], "save.dat")) == saved
+    verified(e, c["id"])
+
+
+def test_b91_drive_fails_right_after_the_save_was_kept(monkeypatch):
+    """The user still reads that the file was kept, and the daemon finishes the rest."""
+    from hotswap.errors import RemoteError
+    e, cid, path, rel, ask = history_world("dir")
+    save_at(e, path, "during the download", lambda: SAVES["written"](path), monkeypatch)
+
+    def fails(*a, **kw):
+        raise RemoteError("Drive is away")
+    with monkeypatch.context() as m:
+        m.setattr(e.svc.sync, "write_manifest", fails)
+        out = outcome(restore(e, ask))
+    assert isinstance(out, Refused) and out.code == "file_changed" and local(path) == B, out
+    ticks(e)
+    assert e.fd.peek(key(e, cid, rel)) == B and on_drive(e, V0, V1) == []
+    verified(e, cid)
+
+
 def test_b91_the_log_says_what_happened(monkeypatch):
     e, cid, path, _rel, ask = history_world("dir")
     save_at(e, path, "during the download", lambda: SAVES["written"](path), monkeypatch)

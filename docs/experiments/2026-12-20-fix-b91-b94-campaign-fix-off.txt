@@ -1,0 +1,10 @@
+Campaign with one fix switched off in a throwaway copy, 40 seeds x 60 steps each (seeds from 810000). Each has to fail.
+
+B91 off: 28 of 40 seeds fail, named in the failure: {'B91': 28}
+   e.g. AssertionError: B91 restore-save C1/f0.bin, during, saved -> placed: the save is gone
+B92 off: 20 of 40 seeds fail, named in the failure: {'B92': 20}
+   e.g. AssertionError: B92 planned-use touch C2 at evict.after_evicting_marks: offloaded all the same: ['deep/n1.bin', 'deep/x/y.txt', 'f0.bin', 'f1.bin', 'out-link']
+B93 off: 28 of 40 seeds fail, named in the failure: {'B93': 28}
+   e.g. AssertionError: B93 ack: shown {'no container can be offloaded (all are pinned, active, unverified or already offloaded)'}, left set()
+B94 off: 33 of 40 seeds fail, named in the failure: {'B94': 33}
+   e.g. AssertionError: B94 client-gone sync C1: [{'synced': {'C1': {'uploaded': 0, 'bytes': 0, 'deferred': None, 'errors': [], 'skipped_overwrite': 0, 'manifest_written': False, 'changed_during_upload': 0}}}]

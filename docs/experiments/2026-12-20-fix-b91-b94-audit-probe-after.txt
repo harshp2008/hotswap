@@ -1,0 +1,71 @@
+scan_scan: `hotswap scan` beside the tick's scan: a new file in a container.
+  ran beside each other: False
+  tick: {'scan': {'containers': 1, 'new_containers': [], 'blocked': [], 'moves': []}, 'process_scan': 0, 'hooks': {'onboard': [], 'offboard': [], 'skipped': [], 'watch': {'offered': [], 'dangling': []}}, 'deletes': [], 'cleaner': {'free':
+  scan: {'containers': 1, 'new_containers': [], 'blocked': [], 'moves': []}
+  rows {'.hotswap-id': 'SYNCED', 'a.bin': 'SYNCED', 'b.bin': 'SYNCED', 'new.dat': 'NEW', 'save.dat': 'SYNCED'}
+
+scan_sync: `hotswap scan` beside the daemon's sync: the scan read the container before the sync and writes after it.
+  ran beside each other: False
+  scan: {'containers': 1, 'new_containers': [], 'blocked': [], 'moves': []}
+  generation 11, manifest_gen 11
+  after 3 more ticks: rows {'.hotswap-id': 'SYNCED', 'a.bin': 'SYNCED', 'b.bin': 'SYNCED', 'new.dat': 'SYNCED', 'save.dat': 'SYNCED'}, generation 11, manifest_gen 11, in the manifest ['.hotswap-id', 'a.bin', 'b.bin', 'new.dat', 'save.dat']
+  verify ok=True []
+
+register_tick: `hotswap register` of a new folder beside the tick's scan, which registers it too.
+  ran beside each other: False
+  register: {'container': {'id': 'cb671492-4b9c-4e9b-a007-537d093b1f57', 'name': 'g2', 'collection': 'Games', 'path': '/tmp/hotswap-sandbox.d0p_lrbi/aud-jl49qzpg/area/Games/g2', 'kind': 'dir', 'state': 'LOCAL', 'base_state': 'LOCAL', 'attenti
+  tick ok=True
+  1 row(s), marker names it: True
+
+rebuild_tick: `hotswap rebuild` after a lost database, with the daemon ticking meanwhile.
+  ran beside each other: False
+  rebuild: {'apply': True, 'area_id': 'testarea1', 'collections': [{'name': 'Games', 'mode': 'dir'}], 'containers': [{'id': '01d6669e-52ee-4e33-b9fa-090d732c7368', 'name': 'g1', 'path': '/tmp/hotswap-sandbox.d0p_lrbi/aud-01a4mv6k/area/Games/
+  tick ok=True
+  id before 01d6669e, row now ['01d6669e'], marker now 01d6669e
+  Drive folders of the container: ['g1--01d6669e']
+
+hook_tick: `hotswap hook upload` (also part of form, reset, approve) beside the tick's upload of the same scripts.
+  ran beside each other: False
+  first upload: hook {'uploaded': ['onboard.sh']}
+  tick ok=True
+  violations []
+  two objects of one name: []
+  replace: hook {'uploaded': ['onboard.sh']}
+  tick ok=True
+  violations []
+  two objects of one name: []
+
+keep_offload: `hotswap keep` (pin) while an offload of the container runs.
+  ran beside each other: False
+  offload: done
+  keep: {'pinned': True, 'container': 'g1', 'state': 'OFFLOADED', 'note': 'g1 is OFFLOADED now; the pin keeps it local once it is back: hotswap restore g1'}
+  pinned 1, state OFFLOADED
+
+unkeep_restore: `hotswap unkeep` opens and closes a locked folder; a restore starts inside that moment.
+  ran beside each other: False
+  unkeep: {'pinned': False, 'container': 'g1'}
+  restore: ('done', None)
+  state LOCAL, locked 0, folder mode 775
+  after 3 more ticks: state LOCAL, folder mode 775
+
+unregister_sync: `hotswap unregister --delete-from-drive` while the daemon's sync writes the container's manifest.
+  ran beside each other: False
+  sync: ('done', [])
+  unregister: {'unmarked': 'g1', 'delete_from_drive': True, 'remote_delete_txn': 1}
+  managed 0
+  violations []
+
+undo_move_sync: `hotswap undo` of a rename moves the folder back while the daemon uploads from it.
+  ran beside each other: False
+  sync: ('done', [])
+  undo: {'undone': 3, 'entry': 4, 'summary': 'undo of #3: moved back to /tmp/hotswap-sandbox.d0p_lrbi/aud-9v4mia0s/area/Games/g1'}
+  back-off 0
+  after 3 more ticks: {'SYNCED'}, verify ok=True []
+
+rewrite_tick: `hotswap resolve --action rewrite_manifest` beside a tick.
+  ran beside each other: False
+  resolve: {'container': 'g1', 'action': 'rewrite_manifest', 'files': 4, 'md5': 'af084de4bc73e457b8a1da4ee08cbedf', 'missing_on_drive': [], 'differs_on_drive': [], 'state': 'OFFLOADED', 'attention': None, 'next': 'run `hotswap restore g1`'}
+  tick ok=True
+  manifest live True, violations []
+  verify ok=True []
+

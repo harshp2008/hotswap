@@ -47,13 +47,17 @@ def _missing(d: dict) -> int:
     return int(f.get("EVICTED", 0)) + int(f.get("RESTORING", 0)) + int(f.get("LOST", 0))
 
 
+def _closed(d: dict) -> bool:
+    return bool(d.get("locked")) or d["state"] != "LOCAL" or _missing(d) > 0
+
+
 def _progress_line(d: dict) -> str:
     size, local = int(d.get("size_bytes", 0)), int(d.get("local_bytes", 0))
     return f"{human(local)} of {human(size)} restored, {human(max(0, size - local))} left"
 
 
 def run_wrapper(client, container: str, argv: list[str], *, wait_minutes: float = 60.0, poll: float = 5.0,
-                notify=None, exec_fn=None, out=None, sleep=time.sleep, now=time.monotonic) -> int:
+                notify=None, exec_fn=None, out=None, sleep=time.sleep, now=time.monotonic, _again: bool = False) -> int:
     """`client` has `request(cmd, args) -> {"ok", "result"|"error"}` (api.Client). `exec_fn(file, argv)` replaces the
     process in production; tests pass a recorder. Returns an exit code (only returns when nothing was exec'ed)."""
     out = out or sys.stderr
@@ -80,7 +84,7 @@ def run_wrapper(client, container: str, argv: list[str], *, wait_minutes: float 
     if d.get("attention") and d["attention"] not in ("mass_delete", "root_missing", "lost_files", "bad_folder_name"):
         say(f"{name} needs attention ({d['attention']}): open the app or run `hotswap detail`")
         return EXIT_ATTENTION
-    need_restore = bool(d.get("locked")) or d["state"] != "LOCAL" or _missing(d) > 0
+    need_restore, dry = _closed(d), False
     for attempt in range(3 if need_restore else 0):
             try:
                 res = call("restore", {"container": cid, "wait": 0, "queue_if_offline": False})
@@ -131,6 +135,11 @@ def run_wrapper(client, container: str, argv: list[str], *, wait_minutes: float 
             break
     try:
         call("launch", {"container": cid})
+        if not dry and not _again and _closed(call("detail", {"container": cid})["container"]):
+            # B92: an automatic offload had begun in between; the launch just recorded stops it. Wait until it is open again
+            say(f"{name} was about to be offloaded: getting it back first")
+            return run_wrapper(client, container, argv, wait_minutes=wait_minutes, poll=poll, notify=notify, exec_fn=exec_fn,
+                               out=out, sleep=sleep, now=now, _again=True)
     except HotswapError as e:
         say(f"could not record the launch: {e.message}")
     try:

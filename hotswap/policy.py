@@ -34,6 +34,7 @@ class CView:
     local_bytes: int = 0
     min_idle_days: float | None = None   # per-container override; can only raise the global value
     set_back_until: float | None = None  # D75: "recently changed" until then, only because the clock was set back
+    used: tuple | None = None            # B92: last touch and last launch, as they were when this was read
 
     @property
     def evictable_bytes(self) -> int:
@@ -56,6 +57,7 @@ class Action:
     files: tuple = ()                # ((rel, size), ...) for kind == "evict"
     collection: str = ""
     complete: bool = False           # evict action takes every evictable file of the container
+    used: tuple | None = None        # B92: CView.used; the one who carries it out looks whether it still is so
 
 
 @dataclass
@@ -134,7 +136,7 @@ def plan_eviction(containers, need_bytes: int, p: Params, *, only_collection: st
             if c.pinned or c.in_use or c.busy:
                 plan.skipped.append((c.id, "disposables_skipped_pinned_or_in_use"))
                 continue
-            plan.actions.append(Action("disposable", c.id, c.disposable_bytes, "step0", collection=c.collection))
+            plan.actions.append(Action("disposable", c.id, c.disposable_bytes, "step0", collection=c.collection, used=c.used))
             plan.freed_bytes += c.disposable_bytes
             remaining -= c.disposable_bytes
             if remaining <= 0:
@@ -184,7 +186,7 @@ def plan_eviction(containers, need_bytes: int, p: Params, *, only_collection: st
         if remaining - got > 0 and skipped_for_cap:
             plan.needs_confirmation = True
         plan.actions.append(Action("evict", c.id, got, rule, files=tuple(take), collection=c.collection,
-                                   complete=len(take) == len(files)))
+                                   complete=len(take) == len(files), used=c.used))
         plan.freed_bytes += got
         remaining -= got
         budget -= got

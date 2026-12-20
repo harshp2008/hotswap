@@ -44,9 +44,10 @@ import threading
 
 import pytest
 
-from hotswap import faults, golive, heartbeat
+from hotswap import faults, golive, heartbeat, safepath, service
 from hotswap.config import resolve_paths
-from hotswap.errors import Refused
+from hotswap.errors import HotswapError, Refused
+from hotswap.events import Asker, asked_by
 from hotswap.lock import SAVED_MODE_XATTR, is_locked, window
 from hotswap.service import Service
 from hotswap.util import parse_ts_name
@@ -75,7 +76,8 @@ class IRun(Run):
                      ("op_verify", 1), ("op_second_daemon", 1), ("op_clock_forward", 1), ("op_lose_manifest", 1),
                      ("op_use", 2), ("op_clock_fault", 1), ("op_clock_correct", 1), ("op_clock_unclassified", 1),
                      ("op_drop_container", 1), ("op_leftover", 1), ("op_overlap_sync", 2),
-                     ("op_overlap_restore", 2), ("op_future_save", 1), ("op_overlap_command", 3)]
+                     ("op_overlap_restore", 2), ("op_future_save", 1), ("op_overlap_command", 3),
+                     ("op_restore_save", 2), ("op_planned_use", 2), ("op_ack", 1), ("op_client_gone", 2)]
     ENV_CFG = {"history": {"keep_days": 5.0}, "sync": {"delete_grace_hours": 72.0}}
 
     def __init__(self, seed: int):
@@ -546,6 +548,161 @@ class IRun(Run):
         for f in after:
             f()
         assert self.row(p) is not None and self.row(p)["id"] == cid and self.row(p)["managed"], f"{msg}: not the same container"
+        return msg
+
+    # ---- saved while a history-restore is at work (B91) -------------------------------------------------------------------
+    def op_restore_save(self):
+        p = self.local_container()
+        r = self.row(p) if p else None
+        olds = [(v, v["path"][len(r["drive_path"]) + 1:]) for v in
+                self.call("history-list", {"container": r["id"]}).get("versions", [])] if p else []
+        olds = [(v, rel) for v, rel in olds if isinstance(self.model[p].get(rel), bytes) and rel not in self.rotten[p]
+                and os.path.lexists(os.path.join(p, rel))]
+        if not olds:
+            return "restore-save: nothing"
+        (v, rel), name, svc = self.rnd.choice(olds), os.path.basename(p), self.e.svc
+        full, was, saved = os.path.join(p, rel), self.model[p][rel], self.rnd.randbytes(self.rnd.randint(1, 5000))
+        old = self.e.fd.peek(next(k for k, m in self.e.fd.all_objects().items() if m == v["md5"]))
+        moment, renamed, done = self.rnd.choice(["before", "during", "replace"]), self.rnd.random() < 0.5, []
+        self.maybe_fault()
+
+        def save():
+            if done:
+                return
+            done.append(1)
+            if renamed:
+                tmp = os.path.join(self.e.root, "save.tmp")
+                with open(tmp, "wb") as fh:
+                    fh.write(saved)
+                os.replace(tmp, full)
+            else:
+                with open(full, "wb") as fh:
+                    fh.write(saved)
+        obj, method = (safepath, "md5_at") if moment == "replace" else (svc.ctx.store, "download")
+        real = getattr(obj, method)
+
+        def passing(*a, **kw):
+            if moment == "before":
+                save()
+            out = real(*a, **kw)
+            save()
+            return out
+        setattr(obj, method, passing)
+        try:
+            res = self.call("history-restore", {"container": r["id"], "path": rel, "version": v["version"], "replace_local": True})
+        finally:
+            if obj is safepath:
+                safepath.md5_at = real
+            else:
+                delattr(obj, method)
+            self.e.fd._fail.clear()
+        if done:
+            self._stamp_file(f"edit {name}/{rel}")
+        with open(full, "rb") as fh:
+            now = fh.read()
+        msg = f"restore-save {name}/{rel}, {moment}, {'saved' if done else 'not saved'} -> {res.get('refused') or res.get('local_outcome')}"
+        assert now == saved if done else now in (old, was), f"B91 {msg}: the save is gone"
+        self.model[p][rel] = now
+        svc.run_jobs()
+        if "refused" in res:                                   # cut short by a fault: the next tick finishes the operation
+            self._pass_tick()
+        return msg
+
+    # ---- touched or started while the cleaner has it in its plan (B92) ---------------------------------------------------
+    def op_planned_use(self):
+        svc, seen, names = self.e.svc, {}, {}
+        cmd = self.rnd.choice(["touch", "launch"])
+        point = self.rnd.choice(["planned", "evict.plan_committed", "evict.after_lock", "evict.after_evicting_marks",
+                                 "evict.after_verify_all"])
+        self.settle()
+        self.e.clock.advance(days=31)
+        real = svc._execute_plan
+
+        def use(cid):
+            if not seen:
+                seen[cid] = {f["rel"] for f in svc.ctx.file_rows(cid) if f["state"] in ("SYNCED", "EVICTING")}
+                names[cid] = svc.ctx.row(cid)["name"]
+                svc.handle(cmd, {"container": cid})
+
+        def plan_(plan, **kw):
+            ids = [a.container_id for a in plan.actions if a.kind == "evict"]
+            if ids and point == "planned":
+                use(self.rnd.choice(ids))
+            return real(plan, **kw)
+
+        def hook(name):
+            if name == point and len(svc.ctx.busy) == 1:
+                use(next(iter(svc.ctx.busy)))
+        svc._execute_plan = plan_
+        faults.set_hook(hook)
+        try:
+            self._pass_tick(low=True)
+        finally:
+            faults.set_hook(None)
+            del svc._execute_plan
+        if not seen:
+            return "planned-use: nothing"
+        (cid, had), = seen.items()
+        gone = {f["rel"] for f in svc.ctx.file_rows(cid) if f["state"] == "EVICTED"} & had
+        msg = f"planned-use {cmd} {names[cid]} at {point}"
+        assert not gone, f"B92 {msg}: offloaded all the same: {sorted(gone)[:5]}"
+        return msg
+
+    # ---- a notice that arrives while the others are marked as read (B93) -------------------------------------------------
+    def op_ack(self):
+        db, text, done = self.e.svc.db, f"campaign {self.rnd.random()}", []
+        real = db.q
+
+        def q(sql, args=()):
+            out = real(sql, args)
+            if "FROM notices WHERE delivered=0" in sql and not done:
+                done.append(1)
+                self.e.svc.ctx.notice("campaign", "info", text)
+            return out
+        db.q = q
+        try:
+            shown = {n["message"] for n in self.call("notices", {"ack": True})["notices"]}
+        finally:
+            del db.q
+        left = {n["message"] for n in self.call("notices", {})["notices"]}
+        assert text not in shown and left == {text}, f"B93 ack: shown {shown}, left {left}"
+        return "ack"
+
+    # ---- the one who asked goes away while the command waits (B94) -------------------------------------------------------
+    def op_client_gone(self):
+        p = self.local_container()
+        if not p:
+            return "client-gone: nothing"
+        svc, cid, left, out = self.e.svc, self.row(p)["id"], threading.Event(), []
+        cmd = self.rnd.choice(["keep", "unkeep", "unregister", "sync", "scan"])
+        if cmd in ("keep", "unkeep") and bool(self.row(p)["pinned"]) == (cmd == "keep"):
+            cmd = "unkeep" if cmd == "keep" else "keep"        # so that there is something to do, and it waits
+        tables = ("containers", "files", "oplog")
+
+        def rows():
+            return [tuple(r) for t in tables for r in svc.db.q(f"SELECT * FROM {t} ORDER BY id")]
+
+        def run():
+            with asked_by(Asker(left.is_set)):
+                try:
+                    out.append(svc.handle(cmd, {} if cmd == "scan" else {"container": cid}))
+                except HotswapError as x:
+                    out.append(x)
+        look, service.CLIENT_LOOK_S = service.CLIENT_LOOK_S, self.rnd.choice([0.005, 30])
+        try:
+            with svc._work:
+                before, objs = rows(), self.e.fd.all_objects()
+                t = threading.Thread(target=run, daemon=True)
+                t.start()
+                t.join(0.02)
+                left.set()
+            t.join(30)
+        finally:
+            service.CLIENT_LOOK_S = look
+        msg = f"client-gone {cmd} {os.path.basename(p)}"
+        assert not t.is_alive(), f"B94 {msg}: it still waits"
+        assert isinstance(out[0], Refused) and out[0].code == "client_gone", f"B94 {msg}: {out}"
+        assert rows() == before and self.e.fd.all_objects() == objs, f"B94 {msg}: it ran for nobody"
         return msg
 
     # ---- the date is ahead while a file is saved, and is then corrected (B83) ------------------------------------------

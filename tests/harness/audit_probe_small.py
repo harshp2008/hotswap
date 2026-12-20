@@ -96,7 +96,7 @@ def case_notices_ack(E):
     real = e.svc.db.exec
 
     def exec_(sql, args=()):
-        if sql.startswith("UPDATE notices SET delivered=1 WHERE delivered=0"):
+        if sql.startswith("UPDATE notices SET delivered=1 WHERE"):
             faults.crashpoint("probe.acking")
         return real(sql, args)
     e.svc.db.exec = exec_

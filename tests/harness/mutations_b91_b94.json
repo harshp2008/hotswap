@@ -1,0 +1,22 @@
+[
+ {"group": "b91", "file": "hotswap/safepath.py", "tests": ["tests/test_fix_b91_b94.py", "-k", "b91"], "old": "            if expect is not ANY and _sign_at(pfd, name) != expect:", "new": "            if False:"},
+ {"group": "b91", "file": "hotswap/safepath.py", "tests": ["tests/test_fix_b91_b94.py", "-k", "b91"], "old": "        elif cur is None and expect is not ANY and expect is not None:", "new": "        elif False:"},
+ {"group": "b91", "file": "hotswap/safepath.py", "tests": ["tests/test_fix_b91_b94.py", "-k", "b91"], "old": "                _rm(tmp)\n                return \"changed\", None", "new": "                return \"changed\", None"},
+ {"group": "b91", "file": "hotswap/safepath.py", "tests": ["tests/test_fix_b91_b94.py", "-k", "b91"], "old": "    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns", "new": "    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns"},
+ {"group": "b91", "file": "hotswap/service.py", "tests": ["tests/test_fix_b91_b94.py", "-k", "b91"], "old": "                ctx.journal.set_file_state(f[\"id\"], \"DIRTY\")\n            ctx.oplog", "new": "                pass\n            ctx.oplog"},
+ {"group": "b91", "file": "hotswap/service.py", "tests": ["tests/test_fix_b91_b94.py", "-k", "b91"], "old": "            if now is None and c[\"locked\"] and c[\"kind\"] == \"dir\":", "new": "            if False:"},
+ {"group": "b92", "file": "hotswap/service.py", "tests": ["tests/test_fix_b91_b94.py", "-k", "b92"], "old": "            if token.used:", "new": "            if False:"},
+ {"group": "b92", "file": "hotswap/service.py", "tests": ["tests/test_fix_b91_b94.py", "-k", "b92"], "old": "        return self._cancel.cancelled or self.used", "new": "        return self._cancel.cancelled"},
+ {"group": "b92", "file": "hotswap/service.py", "tests": ["tests/test_fix_b91_b94.py", "-k", "b92"], "old": "        self._drop_auto_offload(c[\"id\"])\n        return res", "new": "        return res"},
+ {"group": "b92", "file": "hotswap/service.py", "tests": ["tests/test_fix_b91_b94.py", "-k", "b92"], "old": "        self._drop_auto_offload(c[\"id\"])\n        return {\"container\"", "new": "        return {\"container\""},
+ {"group": "b92", "file": "hotswap/policy.py", "tests": ["tests/test_fix_b91_b94.py", "-k", "b92"], "old": "\"step0\", collection=c.collection, used=c.used))", "new": "\"step0\", collection=c.collection))"},
+ {"group": "b92", "file": "hotswap/launch.py", "tests": ["tests/test_fix_b91_b94.py", "-k", "b92"], "old": "        if not dry and not _again and _closed(", "new": "        if False and _closed("},
+ {"group": "b93", "file": "hotswap/service.py", "tests": ["tests/test_fix_b91_b94.py", "-k", "b93"], "old": "WHERE id=? AND ts=? AND message=?\",\n                                 (n[\"id\"], n[\"ts\"], n[\"message\"]))", "new": "WHERE delivered=0\")"},
+ {"group": "b93", "file": "hotswap/service.py", "tests": ["tests/test_fix_b91_b94.py", "-k", "b93"], "old": "WHERE id=? AND ts=? AND message=?\",\n                                 (n[\"id\"], n[\"ts\"], n[\"message\"]))", "new": "WHERE id=?\", (n[\"id\"],))"},
+ {"group": "b94", "file": "hotswap/service.py", "tests": ["tests/test_fix_b91_b94.py", "-k", "b94"], "old": "            if who.gone():\n                raise", "new": "            if False:\n                raise"},
+ {"group": "b94", "file": "hotswap/service.py", "tests": ["tests/test_fix_b91_b94.py", "-k", "b94"], "old": "            if who.gone():                                 # it", "new": "            if False:                                      # it"},
+ {"group": "b94", "file": "hotswap/service.py", "tests": ["tests/test_fix_b91_b94.py", "-k", "b94"], "old": "            who.started = True", "new": "            pass"},
+ {"group": "b94", "file": "hotswap/service.py", "tests": ["tests/test_fix_b91_b94.py", "-k", "b94"], "old": "            if time.monotonic() >= end:", "new": "            if False:"},
+ {"group": "b94", "file": "hotswap/api.py", "tests": ["tests/test_fix_b91_b94.py", "-k", "b94"], "old": "    p.register(conn, 0)  ", "new": "    p.register(conn, select.POLLRDHUP)  "},
+ {"group": "b91", "file": "hotswap/service.py", "tests": ["tests/test_fix_b91_b94.py", "-k", "b91"], "old": "        except (RemoteError, Offline):\n            pass    ", "new": "        except ZeroDivisionError:\n            pass    "}
+]

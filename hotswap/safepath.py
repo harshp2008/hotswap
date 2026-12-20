@@ -99,17 +99,30 @@ def fsync_at(dfd: int) -> None:
         os.close(fd)
 
 
-def place(tmp: str, base: str, rel: str, *, want_md5: str | None, replace: bool = False, keep: str | None = None):
+ANY = object()               # place(expect=ANY): whatever is at the name may be replaced
+
+
+def sign(st: os.stat_result) -> tuple:
+    """Which file it is, and when it last changed in any way (ctime: a program cannot set it)."""
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def place(tmp: str, base: str, rel: str, *, want_md5: str | None, replace: bool = False, keep: str | None = None,
+          expect=ANY):
     """Put the verified file `tmp` (same filesystem) at base/rel. Returns (outcome, stat):
 
     placed    - the file is now at its final name
     same      - an identical regular file was already there (tmp discarded)
     conflict  - something else is there; it is left untouched (tmp discarded)
     unsafe    - the parent path goes through a symlink or a non-folder; nothing written
+    changed   - not the file `expect` describes any more; it is left untouched (tmp discarded)
 
     A different regular file at the name is replaced only when `replace` or `keep` is given. With `keep` (an absolute
     path on the same filesystem) it is first hard-linked there, so its bytes are never dropped (D40); the link must
     succeed, or nothing is replaced.
+
+    `expect` (B91): the `sign()` of the file that may be replaced, None for "no file". It is looked at last of all,
+    right before the rename: comparing the contents above can take as long as reading the whole file.
     """
     try:
         parts = split_rel(rel)
@@ -138,7 +151,13 @@ def place(tmp: str, base: str, rel: str, *, want_md5: str | None, replace: bool 
                 return "same", cur
             if keep:
                 keep_aside(pfd, name, keep)
+            if expect is not ANY and _sign_at(pfd, name) != expect:
+                _rm(tmp)
+                return "changed", None
             os.replace(tmp, name, dst_dir_fd=pfd)
+        elif cur is None and expect is not ANY and expect is not None:
+            _rm(tmp)                                     # deleted meanwhile
+            return "changed", None
         else:
             try:
                 os.link(tmp, name, dst_dir_fd=pfd)       # fails if anything exists at the name: no overwrite, ever
@@ -157,6 +176,13 @@ def place(tmp: str, base: str, rel: str, *, want_md5: str | None, replace: bool 
         return "placed", lstat_at(pfd, name)
     finally:
         os.close(pfd)
+
+
+def _sign_at(pfd: int, name: str):
+    try:
+        return sign(lstat_at(pfd, name))
+    except FileNotFoundError:
+        return None
 
 
 def keep_aside(pfd: int, name: str, keep: str) -> str:

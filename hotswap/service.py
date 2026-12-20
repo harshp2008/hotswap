@@ -20,7 +20,7 @@ from .context import SET_BACK_NOTED, Ctx
 from .db import Database
 from .errors import (AreaUnmounted, AuthBroken, Cancelled, ConfigError, DiskFull, DuplicateName, HotswapError, Offline,
                      RateLimited, Refused, RemoteError, VerifyMismatch)
-from .events import CancelToken
+from .events import CancelToken, asker
 from .journal import MISSING_ON_DRIVE
 from .lock import describe, window
 from .offload import MARKERS, OffloadEngine
@@ -29,14 +29,16 @@ from .policy import (CView, Params, cleaner_need, pinned_warning, plan_eviction,
 from .rebuild import Rebuilder
 from .recovery import Recovery
 from .restore import RestoreEngine
-from .safepath import UnsafePath, place, split_rel
+from .safepath import UnsafePath, place, sign, split_rel
 from .scan import KEEP_MARKER, preflight, scan_container
 from .rclone import SCRATCH_SUFFIX
 from .sync import MANIFEST, SyncEngine, manifest_rel
 from .util import DAY, atomic_write, gb, human, md5_file
 
 TRANSFER_KINDS = ("offload", "restore")
+USED_MEANWHILE = "used since the offload was planned"                 # B92
 TRIAL_CONTAINER = "hotswap-trial"           # the only container `offload --trial` may touch in live mode (runbook 4)
+CLIENT_LOOK_S = 0.5                         # B94: how often a waiting command looks whether its client is still there
 SYNC_WAIT_S = 3600                          # B82, B84: how long a typed command waits for its turn before it gives up (busy)
 NET_RETRY_S = 30                            # a job that waits for the network asks again after this long
 LAST_ACTIVE_WRITE_S = 600                   # D46: at most one last_active write per container per 10 minutes
@@ -195,6 +197,15 @@ class Service:
         self.ctx.clock_guard.observe(tick=False)            # D58: a jump is recorded before anything reads an idle time
         return fn(args, who)
 
+    def note_unheard(self, cmd: str, args: dict, who: str, reply: dict) -> None:
+        """B94: a command ran to its end and nobody was there to hear the answer: it goes into the log."""
+        what = f"{cmd} {args['op']}" if cmd == "hook" and args.get("op") else cmd
+        about = args.get("container") or args.get("path") or args.get("id")
+        e = reply.get("error")
+        self.ctx.oplog.record(who, "unheard", f"`hotswap {what}`{f' ({about})' if about else ''} had started before the one who asked "
+                              f"went away, so it ran to its end: {'failed: ' + e['message'] if e else 'done'}",
+                              after=json.loads(json.dumps(e or reply.get("result"), default=str)))
+
     def _refuse_if_queued(self, cid: str) -> None:
         """B10: a command that changes what a container is (unmark, history-restore, resolve, undo of a move) must not
         run while a job for that container is queued or running on the worker."""
@@ -251,7 +262,7 @@ class Service:
                 idle_days=ctx.idle_days(r), evictable=evictable, active=ctx.is_active(r, handles=h) or bool(h),
                 in_use=bool(h), pinned=bool(r["pinned"]), unverified=unverified,
                 busy=cid in ctx.busy or cid in queued, disposable_bytes=r["disp_bytes"], local_bytes=local,
-                min_idle_days=r["idle_override_days"], set_back_until=ctx.set_back_until(r)))
+                min_idle_days=r["idle_override_days"], set_back_until=ctx.set_back_until(r), used=_used(r)))
         return out
 
     def params(self) -> Params:
@@ -418,11 +429,22 @@ class Service:
             return self.catalog.unkeep(c["id"], who)
 
     def cmd_touch(self, args, who) -> dict:
-        return self.catalog.touch(args.get("container", ""), who)
+        c = self.ctx.resolve(args.get("container", ""))
+        res = self.catalog.touch(c["id"], who)
+        self._drop_auto_offload(c["id"])
+        return res
+
+    def _drop_auto_offload(self, cid: str) -> None:
+        """B92: the container is used now. The one automatic offload that is a job of its own (an interrupted one that goes on
+        after a restart) is cancelled; `_execute_plan` looks at the planned ones itself."""
+        with self._jl:
+            self._cancel([j for j in self.jobs if j.kind == "offload" and j.who == "auto" and j.container_id == cid
+                          and j.state in ("queued", "running", "waiting_network")])
 
     def cmd_launch(self, args, who) -> dict:
         c = self.ctx.resolve(args.get("container", ""))
         self.db.update("containers", "id", c["id"], last_launch=self.clock.now())
+        self._drop_auto_offload(c["id"])
         return {"container": c["name"]}
 
     def _need_area(self) -> None:
@@ -435,11 +457,21 @@ class Service:
         """For a command that changes containers or Drive on the caller's own thread: never beside the worker's job or tick, or
         another such command (B82, B84, B85 to B89). It waits for its turn; `not_done` says what did not happen when none came.
         Who holds the turn must never wait for a job: the worker needs the turn to run it. `area=False`: for what never
-        needed the area (a pin, the hook scripts)."""
-        if not self._work.acquire(timeout=SYNC_WAIT_S):
-            raise Refused(f"{not_done}: the daemon has been busy with something else for {SYNC_WAIT_S // 60} minutes "
-                          "(see `hotswap jobs`). Try again later.", code="busy", data=data)
+        needed the area (a pin, the hook scripts).
+
+        B94: a client that goes away while its command waits (Ctrl-C, a closed terminal) takes the request back: nothing is
+        done. From its first turn on the command runs to its end, whoever is listening."""
+        who, end = asker(), time.monotonic() + SYNC_WAIT_S
+        while not self._work.acquire(timeout=max(0.0, min(CLIENT_LOOK_S, end - time.monotonic()))):
+            if who.gone():
+                raise Refused(f"{not_done}: the one who asked went away before its turn came", code="client_gone", data=data)
+            if time.monotonic() >= end:
+                raise Refused(f"{not_done}: the daemon has been busy with something else for {SYNC_WAIT_S // 60} minutes "
+                              "(see `hotswap jobs`). Try again later.", code="busy", data=data)
         try:
+            if who.gone():                                 # it went away since the last look
+                raise Refused(f"{not_done}: the one who asked went away before its turn came", code="client_gone", data=data)
+            who.started = True
             if area:
                 self._need_area()                          # again: the wait may have been long
             yield
@@ -563,18 +595,22 @@ class Service:
                         (args.get("container") and j.container_id == self.ctx.resolve(args["container"])["id"]))]
             if not targets:
                 raise Refused("nothing to cancel", code="not_found")
-            out = []
-            for j in targets:
-                if j.state == "running":
-                    j.cancel.cancel()          # a restore stops after the current file, an offload at a batch boundary
-                    out.append({"job": j.id, "state": "cancelling"})
-                else:
-                    j.state = "cancelled"
-                    j.finished = self.clock.now()
-                    self.events.emit("job", op=j.kind, container=j.container_id, state="cancelled", job=j.id)
-                    out.append({"job": j.id, "state": "cancelled"})
-            self._cv.notify_all()
-        return {"cancelled": out}
+            return {"cancelled": self._cancel(targets)}
+
+    def _cancel(self, targets: list) -> list:
+        """The caller has `_jl`."""
+        out = []
+        for j in targets:
+            if j.state == "running":
+                j.cancel.cancel()              # a restore stops after the current file, an offload at a batch boundary
+                out.append({"job": j.id, "state": "cancelling"})
+            else:
+                j.state = "cancelled"
+                j.finished = self.clock.now()
+                self.events.emit("job", op=j.kind, container=j.container_id, state="cancelled", job=j.id)
+                out.append({"job": j.id, "state": "cancelled"})
+        self._cv.notify_all()
+        return out
 
     def cmd_jobs(self, args, who) -> dict:
         return {"jobs": [j.to_dict() for j in self.jobs[-int(args.get("limit", 50)):]]}
@@ -773,7 +809,7 @@ class Service:
             errors = [(job.error or {}).get("message", "failed")]
         else:
             errors = [f"{p.get('container')}: {p['skipped']}" for p in parts
-                      if p.get("skipped") not in (None, "nothing_evictable")]
+                      if p.get("skipped") not in (None, "nothing_evictable", USED_MEANWHILE)]
             errors += [x for p in parts for x in p.get("errors", [])]
         if not planned and not errors:
             return                                       # nothing was planned: says nothing either way
@@ -918,13 +954,18 @@ class Service:
             ctx.db.set_meta(SET_BACK_NOTED, None) if not left else ctx.db.set_json(SET_BACK_NOTED, left)
 
     def _execute_plan(self, plan, *, who: str, reason: str, cancel, kind: str = "auto_offload") -> dict:
-        """Carry out (or, in dry-run, log) a policy plan. Each container = its own transaction."""
+        """Carry out (or, in dry-run, log) a policy plan. Each container = its own transaction. A container that was touched or
+        started since the plan was made is left alone (B92); while its offload runs this counts as a cancel."""
         ctx = self.ctx
         done = []
         for a in plan.actions:
             if cancel.cancelled:
                 break
             c = ctx.row(a.container_id)
+            token = _UnlessUsed(cancel, self.db, a)
+            if token.used:
+                done.append({"container": c["name"], "skipped": USED_MEANWHILE})
+                continue
             if a.kind == "disposable":
                 done.append(self._delete_disposables(c, reason))
                 continue
@@ -934,8 +975,10 @@ class Service:
             rules = f"{a.rule}: " + {"rule2": "container already PARTIAL, largest files first",
                                       "rule3": "most evictable bytes among containers idle >= idle_days"}.get(a.rule, a.rule)
             try:
-                r = self.offload_engine.offload(c["id"], files, who=who, reason=reason, rules=rules, cancel=cancel,
+                r = self.offload_engine.offload(c["id"], files, who=who, reason=reason, rules=rules, cancel=token,
                                                 oplog_kind=kind)
+                if token.used and r.get("cancelled") and not r.get("files"):
+                    r["skipped"] = USED_MEANWHILE
             except (Refused, VerifyMismatch) as e:
                 done.append({"container": c["name"], "skipped": e.message})
                 continue
@@ -1361,30 +1404,32 @@ class Service:
             return {"dry_run": True, "message": "dry-run: the current Drive copy would move to history and the chosen "
                     "version would be put back", "path": path}
         with self._turn(f"{rel} in {c['name']}: nothing was restored"):
-            self._refuse_if_changed(c["id"], rel, asked)
-            return self._history_restore(args, who, at)
+            return self._history_restore(args, who, at, self._refuse_if_changed(c["id"], rel, asked))
 
     def _local_sign(self, c, rel: str):
-        """Which file is at that name, and when it last changed in any way (ctime: a program cannot set it). None: no file."""
+        """The `sign` of the file at that name. None: no file (or a locked folder)."""
         try:
-            st = os.lstat(os.path.join(c["path"], rel) if c["kind"] == "dir" else c["path"])
+            return sign(os.lstat(os.path.join(c["path"], rel) if c["kind"] == "dir" else c["path"]))
         except OSError:
             return None
-        return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
 
-    def _refuse_if_changed(self, cid: str, rel: str, asked) -> None:
+    def _refuse_if_changed(self, cid: str, rel: str, asked):
         """B90: a `history-restore` that has its turn now, perhaps after a long wait. Another file at that name than when it was
         typed, or none any more: the user confirmed replacing something else. Gone because hotswap offloaded it meanwhile
-        (verified on Drive first) is no change of the user's."""
+        (verified on Drive first) is no change of the user's. Returns the sign of the file that may be replaced."""
         ctx = self.ctx
         c = ctx.row(cid)
         now = self._local_sign(c, rel)
         if now == asked:
-            return
+            if now is None and c["locked"] and c["kind"] == "dir":      # only the daemon can look into it
+                with window(c["path"]):
+                    return self._local_sign(c, rel)
+            return now
         if now is None:
             f = ctx.db.one("SELECT state FROM files WHERE container_id=? AND rel=?", (cid, rel))
             if c["locked"] or f is not None and f["state"] == "EVICTED":
-                return
+                with window(c["path"]) if c["kind"] == "dir" else _Null():
+                    return self._local_sign(c, rel)
         raise Refused(f"{rel} in {c['name']}: the file changed meanwhile, while this waited for its turn. Nothing was restored, "
                       "uploaded or moved. Ask again if you still want the older version.", code="file_changed",
                       data={"path": rel})
@@ -1418,8 +1463,8 @@ class Service:
                           code="needs_confirmation", data={"path": rel})
         return c, f, rel, path
 
-    def _history_restore(self, args, who, at) -> dict:
-        """The restore itself; the caller has the turn."""
+    def _history_restore(self, args, who, at, seen) -> dict:
+        """The restore itself; the caller has the turn. `seen`: the sign of the local file that may be replaced."""
         ctx = self.ctx
         c, f, rel, path = self._history_target(args)
         local_present = bool(f and f["state"] in ("SYNCED", "DIRTY", "NEW") and not c["locked"])
@@ -1438,22 +1483,45 @@ class Service:
         local_outcome = None
         confirmed = bool(args.get("replace_local"))
         if local_present or confirmed and f["state"] in ("SYNCED", "DIRTY", "NEW"):
-            local_outcome = self._replace_local(c, f, entry, replace=confirmed)
+            local_outcome = self._replace_local(c, f, entry, replace=confirmed, seen=seen)
         elif f["state"] == "NEW" and c["state"] == "LOCAL":
             local_outcome = self._replace_local(c, f, entry, replace=False)
         elif c["state"] == "LOCAL" and f["state"] in ("USER_DELETED",):
             local_outcome = self._replace_local(c, f, entry, replace=False)
         replaced_local = local_outcome in ("placed", "same")
+        if local_outcome == "changed":
+            self._kept_the_save(c, f, rel, v, entry, who)
         self.sync.write_manifest(ctx.row(c["id"]))
         ctx.oplog.record(who, "history_restore", f"{rel} in {c['name']} put back from history version {v.version}",
                          container_id=c["id"], subject=rel, after={"version": v.version, "md5": entry.md5})
         return {"restored": rel, "version": v.version, "container": c["name"], "replaced_local": replaced_local,
                 "local_outcome": local_outcome, "next_restore_downloads_it": not replaced_local and c["state"] != "LOCAL"}
 
-    def _replace_local(self, c, f, entry, *, replace: bool) -> str:
+    def _kept_the_save(self, c, f, rel: str, v, entry, who) -> None:
+        """B91: the file was saved (or deleted) while the older version was fetched, so nothing on the disk was replaced. On
+        Drive the older version is live by now and the copy before it is in the history; the next sync uploads the save and
+        moves the older version back to the history. DIRTY at once: a save that keeps size and date is not seen by a scan."""
+        ctx = self.ctx
+        with ctx.db.tx():
+            if ctx.db.one("SELECT state FROM files WHERE id=?", (f["id"],))["state"] == "SYNCED":
+                ctx.journal.set_file_state(f["id"], "DIRTY")
+            ctx.oplog.record(who, "history_restore", f"{rel} in {c['name']}: the file changed while version {v.version} was "
+                             "fetched, so the local file was kept; the next sync uploads it", container_id=c["id"],
+                             subject=rel, after={"version": v.version, "md5": entry.md5, "kept_local": True})
+        try:
+            self.sync.write_manifest(ctx.row(c["id"]))
+        except (RemoteError, Offline):
+            pass                                             # the generation is ahead of it: the next tick writes it
+        raise Refused(f"{rel} in {c['name']}: the file changed while the older version was being fetched. Your file was kept and "
+                      "nothing on this computer was replaced. The next sync puts your file on Drive; the older version stays "
+                      "in the history. Close the program that writes the file, then ask again if you still want the older "
+                      "version.", code="file_changed", data={"path": rel, "kept_local": True})
+
+    def _replace_local(self, c, f, entry, *, replace: bool, seen=None) -> str:
         """Download the restored Drive version to the local name (stage, verified, then placed). An existing local
         file is replaced only when the user confirmed it (`replace`); otherwise a file that appeared since the last
-        scan is kept (B9), and nothing is written through a symlinked folder (B8). Returns the place() outcome."""
+        scan is kept (B9), and nothing is written through a symlinked folder (B8). `seen`: the sign of the file that was
+        confirmed; any other one is kept too (B91). Returns the place() outcome."""
         ctx = self.ctx
         stage = os.path.join(ctx.stage_dir, "hist")
         os.makedirs(stage, exist_ok=True)
@@ -1464,7 +1532,9 @@ class Service:
             raise VerifyMismatch("downloaded history version does not match")
         base, rel = (c["path"], f["rel"]) if c["kind"] == "dir" else (os.path.dirname(c["path"]), os.path.basename(c["path"]))
         with window(c["path"]) if c["kind"] == "dir" else _Null():
-            outcome, st = place(tmp, base, rel, want_md5=entry.md5, replace=replace)
+            outcome, st = place(tmp, base, rel, want_md5=entry.md5, replace=replace, **({"expect": seen} if replace else {}))
+        if outcome == "changed":
+            return outcome
         if outcome not in ("placed", "same"):
             ctx.notice("restore_conflict", "urgent", f"{c['name']}: {f['rel']} was not replaced locally ("
                        f"{'an entry appeared at that name' if outcome == 'conflict' else 'its folder is a symlink'}); "
@@ -1643,8 +1713,11 @@ class Service:
     def cmd_notices(self, args, who) -> dict:
         rows = self.db.q("SELECT * FROM notices WHERE delivered=0 ORDER BY id")
         out = [dict(r) for r in rows]
-        if args.get("ack"):
-            self.db.exec("UPDATE notices SET delivered=1 WHERE delivered=0")
+        if args.get("ack"):                                  # B93: only what this answer shows. A notice that says something
+            with self.db.tx():                               # new by now keeps its id, so its time and text count too
+                for n in out:
+                    self.db.exec("UPDATE notices SET delivered=1 WHERE id=? AND ts=? AND message=?",
+                                 (n["id"], n["ts"], n["message"]))
         return {"notices": out}
 
     def cmd_reload(self, args, who) -> dict:
@@ -1770,6 +1843,28 @@ class Service:
 
     def close(self) -> None:
         self.db.close()
+
+
+def _used(r) -> tuple:
+    """What `hotswap touch` and `hotswap run` write down."""
+    return r["last_touch"], r["last_launch"]
+
+
+class _UnlessUsed:
+    """The cancel token of one planned automatic offload (B92): also cancelled once its container was touched or started after
+    the plan was made. The values are compared, not the times: the clock may have been set back."""
+
+    def __init__(self, cancel, db, action):
+        self._cancel, self._db, self._a = cancel, db, action
+
+    @property
+    def used(self) -> bool:
+        r = self._db.one("SELECT last_touch, last_launch FROM containers WHERE id=?", (self._a.container_id,))
+        return self._a.used is not None and r is not None and _used(r) != self._a.used
+
+    @property
+    def cancelled(self) -> bool:
+        return self._cancel.cancelled or self.used
 
 
 class _Null:

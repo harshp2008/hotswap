@@ -14,6 +14,12 @@ from .golive import BOUND
 from .util import human
 
 
+JOB_COMMANDS = ("offload", "restore", "make-room", "verify")          # they queue a job and wait for it
+STOPPED = ("you stopped waiting. If the command was still waiting for its turn, it was taken back and nothing is done. If it had "
+           "started, it runs to its end: `hotswap log` shows it.")
+STOPPED_JOB = ("you stopped waiting. The job stays in the queue and runs: `hotswap jobs` shows it, `hotswap cancel <job>` stops it.")
+
+
 def socket_path(args) -> str:
     if args.socket:
         return args.socket
@@ -49,7 +55,7 @@ def _parser() -> argparse.ArgumentParser:
     add("status", "daemon, area and notices")
     add("list", "managed containers", flag("--state"), flag("--collection"))
     add("detail", "one container with its signals and journal", pos("container"))
-    add("notices", "unread notices")
+    add("notices", "unread notices", flag("--ack", action="store_true", help="mark the ones shown as read"))
     add("job", "one job", pos("job", type=int), flag("--wait", type=float, default=0))
     add("tree", "collections / the files of a container", pos("container", nargs="?"), flag("--prefix", default=""))
     add("preflight", "check a path before registering", pos("path"), flag("--kind", default="container"), flag("--mode", default="dir"))
@@ -251,6 +257,8 @@ def _args_for(a) -> dict:
         return {"container": a.container, "path": a.path, "at": a.at, "version": a.version, "replace_local": a.replace_local}
     if c == "rebuild":
         return {"dry": a.dry}
+    if c == "notices":
+        return {"ack": a.ack}
     if c == "resolve":
         return {"container": a.container, "action": a.action}
     if c == "verify":
@@ -402,7 +410,11 @@ def main(argv: list[str] | None = None) -> int:
                     print(json.dumps(ev, default=str), flush=True)
             except KeyboardInterrupt:
                 return 0
-        resp = cl.request(a.cmd, _args_for(a), a.who)
+        try:
+            resp = cl.request(a.cmd, _args_for(a), a.who)
+        except KeyboardInterrupt:                              # B94
+            print(f"\nhotswap: {STOPPED_JOB if a.cmd in JOB_COMMANDS else STOPPED}", file=sys.stderr)
+            return 130
     bad_verify = a.cmd == "verify" and resp["ok"] and not ((resp["result"] or {}).get("result") or {}).get("ok")
     if a.json:
         print(json.dumps(resp, indent=2, default=str))

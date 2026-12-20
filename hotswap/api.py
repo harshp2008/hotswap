@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import json
 import os
+import select
 import socket
 import stat
 import threading
 
 from .errors import HotswapError
+from .events import Asker, asked_by
 
 COMMANDS = ("status", "list", "tree", "register", "unregister", "keep", "unkeep", "offload", "restore", "cancel",
             "preflight", "log", "undo", "history-list", "history-restore", "rebuild",
@@ -24,6 +26,14 @@ COMMANDS = ("status", "list", "tree", "register", "unregister", "keep", "unkeep"
             "tick", "hook", "go-live")
 # which `who` values a client may claim
 WHO = ("user", "app", "auto")
+
+
+def hung_up(conn: socket.socket) -> bool:
+    """The other end is closed altogether (the program ended, or was killed). Reads nothing. A client that only finished
+    sending and still listens has not hung up."""
+    p = select.poll()
+    p.register(conn, 0)                                     # POLLHUP and POLLERR are always reported
+    return bool(p.poll(0))
 
 
 class ApiServer:
@@ -136,13 +146,19 @@ class ApiServer:
                     who = "user"
                 if who == "auto" and not req.get("_internal"):
                     who = "user"                               # only the daemon itself acts as "auto"
-                try:
-                    res = self.svc.handle(cmd, req.get("args") or {}, who)
-                    send({"id": rid, "ok": True, "result": res})
-                except HotswapError as e:
-                    send({"id": rid, "ok": False, "error": e.to_dict()})
-                except Exception as e:                         # never let a request kill the connection thread
-                    send({"id": rid, "ok": False, "error": {"code": "internal_error", "message": repr(e), "data": {}}})
+                args = req.get("args") or {}
+                with asked_by(Asker(lambda: hung_up(conn))) as asker:
+                    try:
+                        reply = {"ok": True, "result": self.svc.handle(cmd, args, who)}
+                    except HotswapError as e:
+                        reply = {"ok": False, "error": e.to_dict()}
+                    except Exception as e:                     # never let a request kill the connection thread
+                        reply = {"ok": False, "error": {"code": "internal_error", "message": repr(e), "data": {}}}
+                if not send({"id": rid, **reply}) and asker.started:
+                    try:
+                        self.svc.note_unheard(cmd, args, who, reply)
+                    except Exception:                          # the daemon is stopping: its database is closed
+                        pass
         except (ConnectionError, OSError):
             pass                                              # the client went away
         finally:

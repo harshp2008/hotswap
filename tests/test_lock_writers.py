@@ -557,7 +557,8 @@ def test_hook_scripts_can_make_their_launchers_while_the_turn_is_held():
 
 def test_a_hook_script_that_types_one_of_the_nine_is_stopped_by_its_time_limit():
     """The limit of D74, now for nine more commands: the script waits for the very tick that runs it. The daemon goes on, the
-    container is as before, and the command runs when the tick is over."""
+    container is as before. The limit ends the script's command while it waits, so it is taken back and does nothing (B94; before
+    that it ran when the tick was over)."""
     w = make_world(hooks_cfg={"timeout_s": 2})
     try:
         c = metro(w, form=False)
@@ -568,10 +569,11 @@ def test_a_hook_script_that_types_one_of_the_nine_is_stopped_by_its_time_limit()
         assert time.time() - began < 15
         assert w.e.svc.db.one("SELECT timed_out FROM hook_runs ORDER BY id DESC")["timed_out"] == 1
         end = time.time() + 10
-        while not w.e.svc.ctx.row(c["id"])["pinned"] and time.time() < end:
+        while any(t.name == "api-conn" for t in threading.enumerate()) and time.time() < end:
             time.sleep(0.05)
-        assert w.e.svc.ctx.row(c["id"])["pinned"] and w.e.svc.ctx.row(c["id"])["state"] == "LOCAL"
+        assert not w.e.svc.ctx.row(c["id"])["pinned"] and w.e.svc.ctx.row(c["id"])["state"] == "LOCAL"
         assert isinstance(w.e.svc.tick(force_scan=True), dict)
+        assert w.e.svc.handle("keep", {"container": "metro"})["pinned"] is True      # the turn is free
     finally:
         w.srv.stop()
 
