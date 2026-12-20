@@ -1,0 +1,143 @@
+# tests/test_lock_writers.py on the unchanged code of main (2d21080), final version of the tests
+FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF................FFFFFF [ 67%]
+F.F..........F.........FFFFFFFFFF.                                       [100%]
+=================================== FAILURES ===================================
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:86: AssertionError: (IntegrityError('UNIQUE constraint failed: files.container_id, files.rel'), {'blocked': [], 'containers': 1, 'moves': [], 'new_containers': []})
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:101: AssertionError: {'.hotswap-id', 'a.bin', 'b.bin', 'save.dat'}
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:113: AssertionError: (IntegrityError('UNIQUE constraint failed: containers.path'), {'cleaner': {'free': 67103627, 'need': 0}, 'daily': {'hi...'deletes': [], 'hooks': {'offboard': [], 'onboard': [], 'skipped': [], 'watch': {'dangling': [], 'offered': []}}, ...})
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:147: AssertionError: ({'pending': 'duplicate object names on Drive: testarea1/.meta/d280f761-2762-4755-b546-b9a484a49bfc/onboard.sh', 'uplo...etes': [], 'hooks': {'offboard': [], 'onboard': [], 'skipped': ['g1'], 'watch': {'dangling': [], 'offered': []}}, ...})
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:148: AssertionError: (['upload onto existing object without a history move: testarea1/.meta/b7092d52-98ca-4c82-9771-fdb0dacb1c71/onboard.sh'], {'testarea1/.meta/b7092d52-98ca-4c82-9771-fdb0dacb1c71/onboard.sh'})
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:148: AssertionError: (['upload onto existing object without a history move: testarea1/.meta/96f84d1a-3734-4b46-a535-9040585746ec/onboard.sh'], {'testarea1/.meta/96f84d1a-3734-4b46-a535-9040585746ec/onboard.sh'})
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:148: AssertionError: (['upload onto existing object without a history move: testarea1/.meta/19e3f1bb-44e7-4433-b0f2-66e12a8c5a4a/onboard.sh'], {'testarea1/.meta/19e3f1bb-44e7-4433-b0f2-66e12a8c5a4a/onboard.sh'})
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:147: AssertionError: ({'pending': 'duplicate object names on Drive: testarea1/.meta/a947f66c-e389-414f-ba38-4563c97f399b/onboard.sh', 'uplo...etes': [], 'hooks': {'offboard': [], 'onboard': [], 'skipped': ['g1'], 'watch': {'dangling': [], 'offered': []}}, ...})
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:148: AssertionError: (['upload onto existing object without a history move: testarea1/.meta/ee81e645-675e-404b-9612-bc9a0dd0e95f/onboard.sh'], {'testarea1/.meta/ee81e645-675e-404b-9612-bc9a0dd0e95f/onboard.sh'})
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:148: AssertionError: (['upload onto existing object without a history move: testarea1/.meta/23b346a2-24c7-4e37-8032-df7d20e334c0/onboard.sh'], {'testarea1/.meta/23b346a2-24c7-4e37-8032-df7d20e334c0/onboard.sh'})
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:148: AssertionError: (['upload onto existing object without a history move: testarea1/.meta/eb6a3cc7-a2e0-4c92-9d53-a50eb3a1d414/onboard.sh'], {'testarea1/.meta/eb6a3cc7-a2e0-4c92-9d53-a50eb3a1d414/onboard.sh'})
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:158: AssertionError: keep answered while the offload was still deleting
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:187: AssertionError: a LOCAL folder is closed
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:202: AssertionError: {'bytes': 0, 'changed_during_upload': 0, 'deferred': None, 'errors': ["a.bin: Drive copy of Games/g1--74ec34d4/a.bin d...: [Errno 2] No such file or directory: '/tmp/hotswap-sandbox.u60e_t2b/lkw-4xziyyje/area/Games/g1-renamed/a.bin'"], ...}
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:217: assert not True
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:235: assert not True
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:246: AssertionError: (Refused('/tmp/hotswap-sandbox.u60e_t2b/lkw-ry9x9s_x/area/Games/g2 is already a container'), {'cleaner': {'free': 6710...'deletes': [], 'hooks': {'offboard': [], 'onboard': [], 'skipped': [], 'watch': {'dangling': [], 'offered': []}}, ...})
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:324: AssertionError: it did not wait: [{'containers': 2, 'new_containers': [], 'blocked': [], 'moves': []}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:324: AssertionError: it did not wait: [{'apply': True, 'area_id': 'testarea1', 'collections': [{'name': 'Games', 'mode': 'dir'}], 'containers': [{'id': '09cfec3e-f303-4e6e-b3be-05d2eeb91777', 'name': 'g1', 'path': '/tmp/hotswap-sandbox.u60e_t2b/lkw-rixa6xwf/area/Games/g1', 'state': 'LOCAL', 'files': 4, 'drive_path': 'Games/g1--09cfec3e'}], 'new_local': [], 'orphans_on_drive': [], 'skipped': [], 'already_known': ['g0'], 'hooks': {'restored': {}, 'needs_approval': {}}}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:324: AssertionError: it did not wait: [{'uploaded': ['onboard.sh']}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:324: AssertionError: it did not wait: [{'pinned': True, 'container': 'g1'}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:324: AssertionError: it did not wait: [{'pinned': False, 'container': 'g1'}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:324: AssertionError: it did not wait: [{'undone': 4, 'entry': 5, 'summary': 'undo of #4: moved back to /tmp/hotswap-sandbox.u60e_t2b/lkw-i1tpozlj/area/Games/g1'}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:324: AssertionError: it did not wait: [{'unmarked': 'g1', 'delete_from_drive': False, 'remote_delete_txn': None}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:324: AssertionError: it did not wait: [{'container': 'g1', 'action': 'clear'}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:324: AssertionError: it did not wait: [{'container': {'id': '2fa4fea1-0695-4205-af4f-67b45bdf2fb3', 'name': 'g2', 'collection': 'Games', 'path': '/tmp/hotswap-sandbox.u60e_t2b/lkw-lft57y5a/area/Games/g2', 'kind': 'dir', 'state': 'LOCAL', 'base_state': 'LOCAL', 'attention': None, 'pinned': False, 'pin_source': None, 'locked': False, 'size_bytes': 37, 'local_bytes': 37, 'files': {'NEW': 1}, 'idle_days': 0.0, 'drive_path': 'Games/g2--2fa4fea1', 'busy': None, 'managed': True, 'unsynced': 1, 'last_error': None, 'registered_at': 1797730325.8835247, 'last_restore_end': None, 'last_verified': None}, 'preflight': {'path': '/tmp/hotswap-sandbox.u60e_t2b/lkw-lft57y5a/area/Games/g2', 'kind': 'container', 'ok': True, 'errors': [], 'warnings': [], 'size_bytes': 0, 'file_count': 0, 'symlinks': 0, 'details': {}}}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:341: AssertionError: the tick ran beside it: [{'scan': {'containers': 2, 'new_containers': [], 'blocked': [], 'moves': []}, 'process_scan': 0, 'hooks': {'onboard': [], 'offboard': [], 'skipped': [], 'watch': {'offered': [], 'dangling': []}}, 'deletes': [], 'cleaner': {'free': 67102350, 'need': 0}, 'daily': {'oplog_pruned': 0, 'history': {'removed': [], 'kept_newest': 0, 'usage_before': 0, 'usage_after': 0, 'dry_run': False, 'auto_purge': True, 'warn': False, 'paused': False}}}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:341: AssertionError: the tick ran beside it: [{'scan': {'containers': 2, 'new_containers': ['g1'], 'blocked': [], 'moves': []}, 'process_scan': 0, 'hooks': {'onboard': [], 'offboard': [], 'skipped': [], 'watch': {'offered': [], 'dangling': []}}, 'deletes': [], 'cleaner': {'free': 67102450, 'need': 0}, 'daily': {'oplog_pruned': 0, 'history': {'removed': [], 'kept_newest': 0, 'usage_before': 0, 'usage_after': 0, 'dry_run': False, 'auto_purge': True, 'warn': False, 'paused': False}}}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:341: AssertionError: the tick ran beside it: [{'scan': {'containers': 2, 'new_containers': [], 'blocked': [], 'moves': []}, 'process_scan': 0, 'hooks': {'onboard': [], 'offboard': [], 'skipped': ['g1'], 'watch': {'offered': [], 'dangling': []}}, 'deletes': [], 'cleaner': {'free': 67102450, 'need': 0}, 'daily': {'oplog_pruned': 0, 'history': {'removed': [], 'kept_newest': 0, 'usage_before': 0, 'usage_after': 0, 'dry_run': False, 'auto_purge': True, 'warn': False, 'paused': False}}}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:341: AssertionError: the tick ran beside it: [{'scan': {'containers': 2, 'new_containers': [], 'blocked': [], 'moves': []}, 'process_scan': 0, 'hooks': {'onboard': [], 'offboard': [], 'skipped': [], 'watch': {'offered': [], 'dangling': []}}, 'deletes': [], 'cleaner': {'free': 67102450, 'need': 0}, 'daily': {'oplog_pruned': 0, 'history': {'removed': [], 'kept_newest': 0, 'usage_before': 0, 'usage_after': 0, 'dry_run': False, 'auto_purge': True, 'warn': False, 'paused': False}}}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:341: AssertionError: the tick ran beside it: [{'scan': {'containers': 2, 'new_containers': [], 'blocked': [], 'moves': []}, 'process_scan': 0, 'hooks': {'onboard': [], 'offboard': [], 'skipped': [], 'watch': {'offered': [], 'dangling': []}}, 'deletes': [], 'cleaner': {'free': 67102450, 'need': 0}, 'daily': {'oplog_pruned': 0, 'history': {'removed': [], 'kept_newest': 0, 'usage_before': 0, 'usage_after': 0, 'dry_run': False, 'auto_purge': True, 'warn': False, 'paused': False}}}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:341: AssertionError: the tick ran beside it: [{'scan': {'containers': 2, 'new_containers': [], 'blocked': [], 'moves': []}, 'process_scan': 0, 'hooks': {'onboard': [], 'offboard': [], 'skipped': [], 'watch': {'offered': [], 'dangling': []}}, 'deletes': [], 'cleaner': {'free': 67102450, 'need': 0}, 'daily': {'oplog_pruned': 0, 'history': {'removed': [], 'kept_newest': 0, 'usage_before': 0, 'usage_after': 0, 'dry_run': False, 'auto_purge': True, 'warn': False, 'paused': False}}}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:341: AssertionError: the tick ran beside it: [{'scan': {'containers': 1, 'new_containers': [], 'blocked': [], 'moves': []}, 'process_scan': 0, 'hooks': {'onboard': [], 'offboard': [], 'skipped': [], 'watch': {'offered': [], 'dangling': []}}, 'deletes': [], 'cleaner': {'free': 67102487, 'need': 0}, 'daily': {'oplog_pruned': 0, 'history': {'removed': [], 'kept_newest': 0, 'usage_before': 0, 'usage_after': 0, 'dry_run': False, 'auto_purge': True, 'warn': False, 'paused': False}}}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:341: AssertionError: the tick ran beside it: [{'scan': {'containers': 2, 'new_containers': [], 'blocked': [], 'moves': []}, 'process_scan': 0, 'hooks': {'onboard': [], 'offboard': [], 'skipped': [], 'watch': {'offered': [], 'dangling': []}}, 'deletes': [], 'cleaner': {'free': 67102450, 'need': 0}, 'daily': {'oplog_pruned': 0, 'history': {'removed': [], 'kept_newest': 0, 'usage_before': 0, 'usage_after': 0, 'dry_run': False, 'auto_purge': True, 'warn': False, 'paused': False}}}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:341: AssertionError: the tick ran beside it: [{'scan': {'containers': 3, 'new_containers': ['g2'], 'blocked': [], 'moves': []}, 'process_scan': 0, 'hooks': {'onboard': [], 'offboard': [], 'skipped': [], 'watch': {'offered': [], 'dangling': []}}, 'deletes': [], 'cleaner': {'free': 67102413, 'need': 0}, 'daily': {'oplog_pruned': 0, 'history': {'removed': [], 'kept_newest': 0, 'usage_before': 0, 'usage_after': 0, 'dry_run': False, 'auto_purge': True, 'warn': False, 'paused': False}}}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:359: AssertionError: [{'blocked': [], 'containers': 2, 'moves': [], 'new_containers': []}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:359: AssertionError: [{'already_known': ['g0'], 'apply': True, 'area_id': 'testarea1', 'collections': [{'mode': 'dir', 'name': 'Games'}], ...}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:359: AssertionError: [{'uploaded': ['onboard.sh']}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:359: AssertionError: [{'container': 'g1', 'pinned': True}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:359: AssertionError: [{'container': 'g1', 'pinned': False}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:359: AssertionError: [{'entry': 5, 'summary': 'undo of #4: moved back to /tmp/hotswap-sandbox.u60e_t2b/lkw-oa1f6mu_/area/Games/g1', 'undone': 4}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:359: AssertionError: [{'delete_from_drive': False, 'remote_delete_txn': None, 'unmarked': 'g1'}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:359: AssertionError: [{'action': 'clear', 'container': 'g1'}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:359: AssertionError: [{'container': {'attention': None, 'base_state': 'LOCAL', 'busy': None, 'collection': 'Games', ...}, 'preflight': {'details': {}, 'errors': [], 'file_count': 0, 'kind': 'container', ...}}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:373: AssertionError: [{'blocked': [], 'containers': 2, 'moves': [], 'new_containers': []}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:373: AssertionError: [{'entry': 5, 'summary': 'undo of #4: moved back to /tmp/hotswap-sandbox.u60e_t2b/lkw-63ru088u/area/Games/g1', 'undone': 4}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:373: AssertionError: [{'delete_from_drive': False, 'remote_delete_txn': None, 'unmarked': 'g1'}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:373: AssertionError: [{'action': 'clear', 'container': 'g1'}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:373: AssertionError: [{'container': {'attention': None, 'base_state': 'LOCAL', 'busy': None, 'collection': 'Games', ...}, 'preflight': {'details': {}, 'errors': [], 'file_count': 0, 'kind': 'container', ...}}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:373: AssertionError: [{'already_known': ['g0'], 'apply': True, 'area_id': 'testarea1', 'collections': [{'mode': 'dir', 'name': 'Games'}], ...}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:428: AssertionError: (IntegrityError('UNIQUE constraint failed: files.container_id, files.rel'), {'blocked': [], 'containers': 1, 'moves': [], 'new_containers': []})
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:435: AssertionError: [{'delete_from_drive': False, 'remote_delete_txn': None, 'unmarked': 'g1'}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:458: AssertionError: [{'delete_from_drive': False, 'remote_delete_txn': None, 'unmarked': 'g1'}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:458: AssertionError: [{'action': 'clear', 'container': 'g1'}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:458: AssertionError: [{'entry': 5, 'summary': 'undo of #4: moved back to /tmp/hotswap-sandbox.u60e_t2b/lkw-4yxv_awk/area/Games/g1', 'undone': 4}]
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:475: AssertionError: ([{'entry': 5, 'summary': 'undo of #4: moved back to /tmp/hotswap-sandbox.u60e_t2b/lkw-4a2vyik9/area/Games/g1', 'undone': 4}], [Refused('entry 4 was already undone by entry 5')])
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:475: AssertionError: ([{'entry': 5, 'summary': 'undo of #4: unpinned', 'undone': 4}], [Refused('entry 4 was already undone by entry 5')])
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:513: AttributeError: 'IntegrityError' object has no attribute 'code'
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:569: assert 0 == 1
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:614: AssertionError: assert 0 == 1
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:655: AssertionError: the save is gone
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:655: AssertionError: the save is gone
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:655: AssertionError: the save is gone
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:655: AssertionError: the save is gone
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:655: AssertionError: the save is gone
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:655: AssertionError: the save is gone
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:655: AssertionError: the save is gone
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:655: AssertionError: the save is gone
+/tmp/claude-1000/s/341338548498/scratchpad/old/tests/test_lock_writers.py:685: AssertionError: [{'container': 'g1', 'local_outcome': 'conflict', 'next_restore_downloads_it': False, 'replaced_local': False, ...}]
+=========================== short test summary info ============================
+FAILED tests/test_lock_writers.py::test_scan_beside_the_ticks_scan - Assertio...
+FAILED tests/test_lock_writers.py::test_scan_beside_the_daemons_sync - Assert...
+FAILED tests/test_lock_writers.py::test_rebuild_beside_a_tick - AssertionErro...
+FAILED tests/test_lock_writers.py::test_hook_upload_beside_the_ticks_upload[True-upload]
+FAILED tests/test_lock_writers.py::test_hook_upload_beside_the_ticks_upload[True-approve]
+FAILED tests/test_lock_writers.py::test_hook_upload_beside_the_ticks_upload[True-form]
+FAILED tests/test_lock_writers.py::test_hook_upload_beside_the_ticks_upload[True-reset]
+FAILED tests/test_lock_writers.py::test_hook_upload_beside_the_ticks_upload[False-upload]
+FAILED tests/test_lock_writers.py::test_hook_upload_beside_the_ticks_upload[False-approve]
+FAILED tests/test_lock_writers.py::test_hook_upload_beside_the_ticks_upload[False-form]
+FAILED tests/test_lock_writers.py::test_hook_upload_beside_the_ticks_upload[False-reset]
+FAILED tests/test_lock_writers.py::test_keep_during_an_offload_says_what_the_container_is_now
+FAILED tests/test_lock_writers.py::test_unkeep_beside_a_restore - AssertionEr...
+FAILED tests/test_lock_writers.py::test_undo_of_a_rename_beside_the_daemons_sync
+FAILED tests/test_lock_writers.py::test_unregister_beside_the_daemons_sync - ...
+FAILED tests/test_lock_writers.py::test_resolve_rewrite_manifest_beside_a_tick
+FAILED tests/test_lock_writers.py::test_register_beside_the_ticks_scan - Asse...
+FAILED tests/test_lock_writers.py::test_it_waits_for_the_daemons_job[scan] - ...
+FAILED tests/test_lock_writers.py::test_it_waits_for_the_daemons_job[rebuild]
+FAILED tests/test_lock_writers.py::test_it_waits_for_the_daemons_job[hook] - ...
+FAILED tests/test_lock_writers.py::test_it_waits_for_the_daemons_job[keep] - ...
+FAILED tests/test_lock_writers.py::test_it_waits_for_the_daemons_job[unkeep]
+FAILED tests/test_lock_writers.py::test_it_waits_for_the_daemons_job[undo] - ...
+FAILED tests/test_lock_writers.py::test_it_waits_for_the_daemons_job[unregister]
+FAILED tests/test_lock_writers.py::test_it_waits_for_the_daemons_job[resolve]
+FAILED tests/test_lock_writers.py::test_it_waits_for_the_daemons_job[register]
+FAILED tests/test_lock_writers.py::test_the_daemon_waits_for_it[scan] - Asser...
+FAILED tests/test_lock_writers.py::test_the_daemon_waits_for_it[rebuild] - As...
+FAILED tests/test_lock_writers.py::test_the_daemon_waits_for_it[hook] - Asser...
+FAILED tests/test_lock_writers.py::test_the_daemon_waits_for_it[keep] - Asser...
+FAILED tests/test_lock_writers.py::test_the_daemon_waits_for_it[unkeep] - Ass...
+FAILED tests/test_lock_writers.py::test_the_daemon_waits_for_it[undo] - Asser...
+FAILED tests/test_lock_writers.py::test_the_daemon_waits_for_it[unregister]
+FAILED tests/test_lock_writers.py::test_the_daemon_waits_for_it[resolve] - As...
+FAILED tests/test_lock_writers.py::test_the_daemon_waits_for_it[register] - A...
+FAILED tests/test_lock_writers.py::test_it_gives_up_with_busy_and_changes_nothing[scan]
+FAILED tests/test_lock_writers.py::test_it_gives_up_with_busy_and_changes_nothing[rebuild]
+FAILED tests/test_lock_writers.py::test_it_gives_up_with_busy_and_changes_nothing[hook]
+FAILED tests/test_lock_writers.py::test_it_gives_up_with_busy_and_changes_nothing[keep]
+FAILED tests/test_lock_writers.py::test_it_gives_up_with_busy_and_changes_nothing[unkeep]
+FAILED tests/test_lock_writers.py::test_it_gives_up_with_busy_and_changes_nothing[undo]
+FAILED tests/test_lock_writers.py::test_it_gives_up_with_busy_and_changes_nothing[unregister]
+FAILED tests/test_lock_writers.py::test_it_gives_up_with_busy_and_changes_nothing[resolve]
+FAILED tests/test_lock_writers.py::test_it_gives_up_with_busy_and_changes_nothing[register]
+FAILED tests/test_lock_writers.py::test_the_area_is_checked_again_after_the_wait[scan]
+FAILED tests/test_lock_writers.py::test_the_area_is_checked_again_after_the_wait[undo]
+FAILED tests/test_lock_writers.py::test_the_area_is_checked_again_after_the_wait[unregister]
+FAILED tests/test_lock_writers.py::test_the_area_is_checked_again_after_the_wait[resolve]
+FAILED tests/test_lock_writers.py::test_the_area_is_checked_again_after_the_wait[register]
+FAILED tests/test_lock_writers.py::test_the_area_is_checked_again_after_the_wait[rebuild]
+FAILED tests/test_lock_writers.py::test_two_scans_typed_at_once - AssertionEr...
+FAILED tests/test_lock_writers.py::test_a_container_renamed_or_offloaded_during_the_wait_is_seen_as_it_is_now
+FAILED tests/test_lock_writers.py::test_an_offload_queued_during_the_wait_refuses_it[unregister]
+FAILED tests/test_lock_writers.py::test_an_offload_queued_during_the_wait_refuses_it[resolve]
+FAILED tests/test_lock_writers.py::test_an_offload_queued_during_the_wait_refuses_it[undo]
+FAILED tests/test_lock_writers.py::test_the_same_undo_typed_twice_happens_once[undo]
+FAILED tests/test_lock_writers.py::test_the_same_undo_typed_twice_happens_once[keep]
+FAILED tests/test_lock_writers.py::test_the_real_worker_loop_and_each_command[rebuild]
+FAILED tests/test_lock_writers.py::test_a_hook_script_that_types_one_of_the_nine_is_stopped_by_its_time_limit
+FAILED tests/test_lock_writers.py::test_the_command_line_shows_busy - Asserti...
+FAILED tests/test_lock_writers.py::test_b90_a_save_while_the_restore_waits_stops_it[written-dir]
+FAILED tests/test_lock_writers.py::test_b90_a_save_while_the_restore_waits_stops_it[written-file]
+FAILED tests/test_lock_writers.py::test_b90_a_save_while_the_restore_waits_stops_it[replaced-dir]
+FAILED tests/test_lock_writers.py::test_b90_a_save_while_the_restore_waits_stops_it[replaced-file]
+FAILED tests/test_lock_writers.py::test_b90_a_save_while_the_restore_waits_stops_it[same size and time-dir]
+FAILED tests/test_lock_writers.py::test_b90_a_save_while_the_restore_waits_stops_it[same size and time-file]
+FAILED tests/test_lock_writers.py::test_b90_a_save_while_the_restore_waits_stops_it[deleted-dir]
+FAILED tests/test_lock_writers.py::test_b90_a_save_while_the_restore_waits_stops_it[deleted-file]
+FAILED tests/test_lock_writers.py::test_b90_a_file_that_appears_while_it_waits
