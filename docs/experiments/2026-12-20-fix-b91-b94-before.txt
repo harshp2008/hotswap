@@ -1,0 +1,135 @@
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:97: AssertionError: the save is gone
+tests/test_fix_b91_b94.py:121: AssertionError: {'container': 'g1', 'local_outcome': 'placed', 'next_restore_downloads_it': False, 'replaced_local': True, ...}
+tests/test_fix_b91_b94.py:121: AssertionError: {'container': 'g1', 'local_outcome': 'placed', 'next_restore_downloads_it': False, 'replaced_local': True, ...}
+tests/test_fix_b91_b94.py:121: AssertionError: {'container': 'g1', 'local_outcome': 'placed', 'next_restore_downloads_it': False, 'replaced_local': True, ...}
+tests/test_fix_b91_b94.py:134: AssertionError: {'after': {'md5': 'bb0daee80240e4be3e3f84554daa8741', 'version': '20261220-030436-000001'}, 'before': None, 'container_id': 'aaebcd55-582f-4bca-84e8-d1842cd0fc54', 'id': 3, ...}
+tests/test_fix_b91_b94.py:201: AssertionError: {'actions': [{'bytes': 5000, 'cancelled': [], 'container': 'g1', 'files': 2, ...}, {'bytes': 900, 'cancelled': [], 'container': 'g2', 'files': 1, ...}], 'freed_bytes': 5900, 'notices': ['shortfall'], 'shortfall_by
+tests/test_fix_b91_b94.py:201: AssertionError: {'actions': [{'bytes': 5000, 'cancelled': [], 'container': 'g1', 'files': 2, ...}, {'bytes': 900, 'cancelled': [], 'container': 'g2', 'files': 1, ...}], 'freed_bytes': 5900, 'notices': ['shortfall'], 'shortfall_by
+tests/test_fix_b91_b94.py:217: AssertionError: {'actions': [{'bytes': 5000, 'cancelled': [], 'container': 'g1', 'files': 2, ...}], 'freed_bytes': 5000, 'notices': ['shortfall'], 'shortfall_bytes': 49995000}
+tests/test_fix_b91_b94.py:217: AssertionError: {'actions': [{'bytes': 5000, 'cancelled': [], 'container': 'g1', 'files': 2, ...}], 'freed_bytes': 5000, 'notices': ['shortfall'], 'shortfall_bytes': 49995000}
+tests/test_fix_b91_b94.py:217: AssertionError: {'actions': [{'bytes': 5000, 'cancelled': [], 'container': 'g1', 'files': 2, ...}], 'freed_bytes': 5000, 'notices': ['shortfall'], 'shortfall_bytes': 49995000}
+tests/test_fix_b91_b94.py:217: AssertionError: {'actions': [{'bytes': 5000, 'cancelled': [], 'container': 'g1', 'files': 2, ...}], 'freed_bytes': 5000, 'notices': ['shortfall'], 'shortfall_bytes': 49995000}
+tests/test_fix_b91_b94.py:217: AssertionError: {'actions': [{'bytes': 5000, 'cancelled': [], 'container': 'g1', 'files': 2, ...}], 'freed_bytes': 5000, 'notices': ['shortfall'], 'shortfall_bytes': 49995000}
+tests/test_fix_b91_b94.py:217: AssertionError: {'actions': [{'bytes': 5000, 'cancelled': [], 'container': 'g1', 'files': 2, ...}], 'freed_bytes': 5000, 'notices': ['shortfall'], 'shortfall_bytes': 49995000}
+tests/test_fix_b91_b94.py:217: AssertionError: {'actions': [{'bytes': 5000, 'cancelled': [], 'container': 'g1', 'files': 2, ...}], 'freed_bytes': 5000, 'notices': ['shortfall'], 'shortfall_bytes': 49995000}
+tests/test_fix_b91_b94.py:217: AssertionError: {'actions': [{'bytes': 5000, 'cancelled': [], 'container': 'g1', 'files': 2, ...}], 'freed_bytes': 5000, 'notices': ['shortfall'], 'shortfall_bytes': 49995000}
+tests/test_fix_b91_b94.py:227: AssertionError: (None, {'actions': [{'bytes': 5000, 'cancelled': [], 'container': 'g1', 'files': 2, ...}], 'freed_bytes': 5000, 'notices': [], 'shortfall_bytes': 0})
+tests/test_fix_b91_b94.py:240: AssertionError: assert False
+tests/test_fix_b91_b94.py:249: AssertionError: assert ('done' == 'cancelled'
+tests/test_fix_b91_b94.py:249: AssertionError: assert ('done' == 'cancelled'
+tests/test_fix_b91_b94.py:301: AssertionError: ([127], [])
+tests/test_fix_b91_b94.py:329: AssertionError: assert [] == ['an urgent one']
+tests/test_fix_b91_b94.py:341: AssertionError: assert [] == ['two files are missing']
+tests/test_fix_b91_b94.py:435: AssertionError: sync ran although nobody waits for it
+tests/test_fix_b91_b94.py:435: AssertionError: scan ran although nobody waits for it
+tests/test_fix_b91_b94.py:435: AssertionError: rebuild ran although nobody waits for it
+tests/test_fix_b91_b94.py:435: AssertionError: hook ran although nobody waits for it
+tests/test_fix_b91_b94.py:435: AssertionError: keep ran although nobody waits for it
+tests/test_fix_b91_b94.py:435: AssertionError: unkeep ran although nobody waits for it
+tests/test_fix_b91_b94.py:435: AssertionError: undo ran although nobody waits for it
+tests/test_fix_b91_b94.py:435: AssertionError: unregister ran although nobody waits for it
+tests/test_fix_b91_b94.py:435: AssertionError: resolve ran although nobody waits for it
+tests/test_fix_b91_b94.py:435: AssertionError: register ran although nobody waits for it
+tests/test_fix_b91_b94.py:435: AssertionError: history-restore ran although nobody waits for it
+tests/test_fix_b91_b94.py:446: AssertionError: it goes on waiting for nobody
+tests/test_fix_b91_b94.py:497: AssertionError: []
+tests/test_fix_b91_b94.py:552: AssertionError: unregistered all the same
+tests/test_fix_b91_b94.py:552: AssertionError: unregistered all the same
+tests/test_fix_b91_b94.py:552: AssertionError: unregistered all the same
+PASSED tests/test_fix_b91_b94.py::test_b91_an_untouched_file_is_replaced[dir]
+PASSED tests/test_fix_b91_b94.py::test_b91_an_untouched_file_is_replaced[file]
+PASSED tests/test_fix_b91_b94.py::test_b91_a_file_inside_a_locked_container_is_still_replaced
+PASSED tests/test_fix_b91_b94.py::test_b92_an_offload_the_user_asked_for_goes_on
+PASSED tests/test_fix_b91_b94.py::test_b92_used_before_the_plan_changes_nothing
+PASSED tests/test_fix_b91_b94.py::test_b94_who_still_listens_gets_the_answer[stays]
+PASSED tests/test_fix_b91_b94.py::test_b94_who_still_listens_gets_the_answer[only finished sending]
+PASSED tests/test_fix_b91_b94.py::test_b94_a_sync_of_all_that_had_started_does_all
+PASSED tests/test_fix_b91_b94.py::test_b94_the_hour_of_waiting_is_still_an_hour
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[before the download-written-dir]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[before the download-written-file]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[before the download-replaced-dir]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[before the download-replaced-file]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[before the download-same size and time-dir]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[before the download-same size and time-file]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[before the download-deleted-dir]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[before the download-deleted-file]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[during the download-written-dir]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[during the download-written-file]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[during the download-replaced-dir]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[during the download-replaced-file]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[during the download-same size and time-dir]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[during the download-same size and time-file]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[during the download-deleted-dir]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[during the download-deleted-file]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[at the replace step-written-dir]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[at the replace step-written-file]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[at the replace step-replaced-dir]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[at the replace step-replaced-file]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[at the replace step-same size and time-dir]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[at the replace step-same size and time-file]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[at the replace step-deleted-dir]
+FAILED tests/test_fix_b91_b94.py::test_b91_a_save_while_the_restore_works_is_kept[at the replace step-deleted-file]
+FAILED tests/test_fix_b91_b94.py::test_b91_the_daemon_alone_uploads_the_save_afterwards[before the download]
+FAILED tests/test_fix_b91_b94.py::test_b91_the_daemon_alone_uploads_the_save_afterwards[during the download]
+FAILED tests/test_fix_b91_b94.py::test_b91_the_daemon_alone_uploads_the_save_afterwards[at the replace step]
+FAILED tests/test_fix_b91_b94.py::test_b91_the_log_says_what_happened - Asser...
+FAILED tests/test_fix_b91_b94.py::test_b92_a_planned_offload_is_dropped[touch]
+FAILED tests/test_fix_b91_b94.py::test_b92_a_planned_offload_is_dropped[launch]
+FAILED tests/test_fix_b91_b94.py::test_b92_an_offload_that_began_but_deleted_nothing_is_dropped[evict.plan_committed-touch]
+FAILED tests/test_fix_b91_b94.py::test_b92_an_offload_that_began_but_deleted_nothing_is_dropped[evict.plan_committed-launch]
+FAILED tests/test_fix_b91_b94.py::test_b92_an_offload_that_began_but_deleted_nothing_is_dropped[evict.after_lock-touch]
+FAILED tests/test_fix_b91_b94.py::test_b92_an_offload_that_began_but_deleted_nothing_is_dropped[evict.after_lock-launch]
+FAILED tests/test_fix_b91_b94.py::test_b92_an_offload_that_began_but_deleted_nothing_is_dropped[evict.after_evicting_marks-touch]
+FAILED tests/test_fix_b91_b94.py::test_b92_an_offload_that_began_but_deleted_nothing_is_dropped[evict.after_evicting_marks-launch]
+FAILED tests/test_fix_b91_b94.py::test_b92_an_offload_that_began_but_deleted_nothing_is_dropped[evict.after_verify_all-touch]
+FAILED tests/test_fix_b91_b94.py::test_b92_an_offload_that_began_but_deleted_nothing_is_dropped[evict.after_verify_all-launch]
+FAILED tests/test_fix_b91_b94.py::test_b92_the_quota_pass_too - AssertionErro...
+FAILED tests/test_fix_b91_b94.py::test_b92_disposable_folders_of_a_container_in_use_stay
+FAILED tests/test_fix_b91_b94.py::test_b92_an_interrupted_offload_that_waits_to_go_on[touch]
+FAILED tests/test_fix_b91_b94.py::test_b92_an_interrupted_offload_that_waits_to_go_on[launch]
+FAILED tests/test_fix_b91_b94.py::test_b92_hotswap_run_waits_until_the_container_is_open_again
+FAILED tests/test_fix_b91_b94.py::test_b93_a_notice_that_arrives_in_between_stays_unread
+FAILED tests/test_fix_b91_b94.py::test_b93_a_notice_that_says_something_new_in_between_stays_unread
+FAILED tests/test_fix_b91_b94.py::test_b93_the_command_line_has_ack - SystemE...
+FAILED tests/test_fix_b91_b94.py::test_b94_a_command_whose_client_went_away_does_nothing[sync]
+FAILED tests/test_fix_b91_b94.py::test_b94_a_command_whose_client_went_away_does_nothing[scan]
+FAILED tests/test_fix_b91_b94.py::test_b94_a_command_whose_client_went_away_does_nothing[rebuild]
+FAILED tests/test_fix_b91_b94.py::test_b94_a_command_whose_client_went_away_does_nothing[hook]
+FAILED tests/test_fix_b91_b94.py::test_b94_a_command_whose_client_went_away_does_nothing[keep]
+FAILED tests/test_fix_b91_b94.py::test_b94_a_command_whose_client_went_away_does_nothing[unkeep]
+FAILED tests/test_fix_b91_b94.py::test_b94_a_command_whose_client_went_away_does_nothing[undo]
+FAILED tests/test_fix_b91_b94.py::test_b94_a_command_whose_client_went_away_does_nothing[unregister]
+FAILED tests/test_fix_b91_b94.py::test_b94_a_command_whose_client_went_away_does_nothing[resolve]
+FAILED tests/test_fix_b91_b94.py::test_b94_a_command_whose_client_went_away_does_nothing[register]
+FAILED tests/test_fix_b91_b94.py::test_b94_a_command_whose_client_went_away_does_nothing[history-restore]
+FAILED tests/test_fix_b91_b94.py::test_b94_the_request_is_withdrawn_while_the_daemon_is_still_busy
+FAILED tests/test_fix_b91_b94.py::test_b94_who_left_in_the_last_moment_counts_too
+FAILED tests/test_fix_b91_b94.py::test_b94_a_command_that_had_started_runs_to_its_end_and_the_log_shows_it
+FAILED tests/test_fix_b91_b94.py::test_b94_the_real_command_line_stopped_while_it_waits[2]
+FAILED tests/test_fix_b91_b94.py::test_b94_the_real_command_line_stopped_while_it_waits[1]
+FAILED tests/test_fix_b91_b94.py::test_b94_the_real_command_line_stopped_while_it_waits[9]
+FAILED tests/test_fix_b91_b94.py::test_b94_nobody_waits_for_ever_with_the_real_worker
+64 failed, 9 passed in 32.67s
