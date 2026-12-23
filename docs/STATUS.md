@@ -2,7 +2,7 @@
 
 Last updated 2026-12-20, after run fix-b91-b94. Final suites: `docs/experiments/2026-12-20-0956-fix-b91-b94-final-3.md` and
 `docs/experiments/2026-12-20-0956-fix-b91-b94-final-4.md` (2234 / 2216 / 0 / 0 / 18 and 2234 / 2216 / 0 / 0 / 18: run / passed / failed / errors / skipped).
-`main` is at `21d7ac4` (`lock-writers` merged); branch `fix-b91-b94` off it (not pushed, not merged); report:
+Update 2026-12-24: `fix-b91-b94` is now fast-forward merged, so `main` is at `6dd795f`; the repository is on GitHub (`harshp2008/hotswap`, every branch pushed). Before that, `main` was at `21d7ac4` (`lock-writers` merged); report:
 `docs/REPORT-fix-b91-b94.md`. Revert point: `21d7ac4`. Campaign 2000 x 60 on the final code: 0 failed, 1226 s; daemon kills: 40 / 40.
 
 ## Done
@@ -44,7 +44,7 @@ Last updated 2026-12-20, after run fix-b91-b94. Final suites: `docs/experiments/
 ## To do next
 
 1. **Your steps: the runbook, steps 0 and 1, then 2 to 4** (`docs/PHASE7-RUNBOOK.md`, the real first run); paste the outputs
-   back. Before it, merge `fix-b91-b94` into `main` if you are happy with `docs/REPORT-fix-b91-b94.md` ("Read this first").
+   back. (`fix-b91-b94` is already merged into `main`.)
 2. Phase 8: the systemd unit and linger.
 3. Build the quarantine before the first container that holds irreplaceable data (D57).
 4. Decide the three questions of `docs/REPORT-fix-b91-b94.md`: `history-restore` while a program has the file open (B96), the last
