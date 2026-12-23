@@ -56,4 +56,4 @@ Everything the tests create lives under `/tmp/hotswap-sandbox.*` and is removed 
 
 ## License
 
-No license file yet: all rights reserved by the author until one is added.
+MIT, see [LICENSE](LICENSE).
