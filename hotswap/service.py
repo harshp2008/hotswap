@@ -1398,8 +1398,10 @@ class Service:
         at = args.get("at")
         if isinstance(at, str):                            # before the wait: "30s" counts from the moment it was typed
             at = self.clock.now() - _parse_age(at) if at.endswith(("d", "h", "m", "s")) and at[:-1].replace(".", "").isdigit() else float(at)
-        c, _f, rel, path = self._history_target(args)
+        c, f, rel, path = self._history_target(args)
         asked = self._local_sign(c, rel)                     # B90: what the user said may be replaced
+        if args.get("replace_local") and (asked is not None or f is not None and f["state"] in ("SYNCED", "DIRTY", "NEW")):
+            self._refuse_if_held(c, rel, "when it was typed")    # B96: before the wait, and in dry-run too
         if ctx.dry_run:
             return {"dry_run": True, "message": "dry-run: the current Drive copy would move to history and the chosen "
                     "version would be put back", "path": path}
@@ -1433,6 +1435,29 @@ class Service:
         raise Refused(f"{rel} in {c['name']}: the file changed meanwhile, while this waited for its turn. Nothing was restored, "
                       "uploaded or moved. Ask again if you still want the older version.", code="file_changed",
                       data={"path": rel})
+
+    def _holders(self, c, rel: str) -> list:
+        """B96 (D85): the programs that hold the file at `rel` itself: open, mapped or run from it. A working folder in the
+        container, or another file of it, does not count. Found by the path /proc shows, or for a program in another mount
+        namespace by the inode (D47)."""
+        path = os.path.join(c["path"], rel) if c["kind"] == "dir" else c["path"]
+        real = os.path.realpath(path)
+        try:
+            ino = os.lstat(path).st_ino
+        except OSError:                                      # a locked folder: the inode the database knows
+            r = self.ctx.db.one("SELECT inode FROM files WHERE container_id=? AND rel=?", (c["id"], rel))
+            ino = r["inode"] if r else 0
+        return [h for h in self.ctx.handles_fn(c["path"])
+                if h.kind != "cwd" and (h.target == real or ino and h.ino == ino)]
+
+    def _refuse_if_held(self, c, rel: str, when: str) -> None:
+        """B96 (D85): refuse while a program holds the file that would be replaced, and name it, as an offload does."""
+        hs = self._holders(c, rel)
+        if hs:
+            raise Refused(f"{rel} in {c['name']} is open in {describe(hs)}: nothing was restored. A program that keeps the "
+                          "file open would write its next save into the old file, and that save would be lost. Close the "
+                          f"program, then ask again (checked {when}).", code="in_use",
+                          data={"path": rel, "handles": [h.__dict__ for h in hs[:5]]})
 
     def _history_target(self, args):
         """(container, file record or None, path inside the container, path on Drive) of a history-restore, or Refused."""
@@ -1468,6 +1493,14 @@ class Service:
         ctx = self.ctx
         c, f, rel, path = self._history_target(args)
         local_present = bool(f and f["state"] in ("SYNCED", "DIRTY", "NEW") and not c["locked"])
+        confirmed = bool(args.get("replace_local"))
+        if confirmed and seen is not None:
+            self._refuse_if_held(c, rel, "when its turn came")   # B96: before anything on Drive moves
+        held: list = []
+
+        def busy():                                          # B96: the last look at /proc, right before the rename
+            held[:] = self._holders(c, rel)
+            return bool(held)
         v = ctx.store.restore_version(path, version=args.get("version"), at=at, container_id=c["id"])
         entry = ctx.store.stat(path)
         with ctx.db.tx():
@@ -1481,47 +1514,56 @@ class Service:
             ctx.db.update("containers", "id", c["id"], generation=c["generation"] + 1)
         replaced_local = False
         local_outcome = None
-        confirmed = bool(args.get("replace_local"))
         if local_present or confirmed and f["state"] in ("SYNCED", "DIRTY", "NEW"):
-            local_outcome = self._replace_local(c, f, entry, replace=confirmed, seen=seen)
+            local_outcome = self._replace_local(c, f, entry, replace=confirmed, seen=seen, busy=busy)
         elif f["state"] == "NEW" and c["state"] == "LOCAL":
             local_outcome = self._replace_local(c, f, entry, replace=False)
         elif c["state"] == "LOCAL" and f["state"] in ("USER_DELETED",):
             local_outcome = self._replace_local(c, f, entry, replace=False)
         replaced_local = local_outcome in ("placed", "same")
-        if local_outcome == "changed":
-            self._kept_the_save(c, f, rel, v, entry, who)
+        if local_outcome in ("changed", "in_use"):
+            self._kept_the_save(c, f, rel, v, entry, who, held if local_outcome == "in_use" else None)
         self.sync.write_manifest(ctx.row(c["id"]))
         ctx.oplog.record(who, "history_restore", f"{rel} in {c['name']} put back from history version {v.version}",
                          container_id=c["id"], subject=rel, after={"version": v.version, "md5": entry.md5})
         return {"restored": rel, "version": v.version, "container": c["name"], "replaced_local": replaced_local,
                 "local_outcome": local_outcome, "next_restore_downloads_it": not replaced_local and c["state"] != "LOCAL"}
 
-    def _kept_the_save(self, c, f, rel: str, v, entry, who) -> None:
+    def _kept_the_save(self, c, f, rel: str, v, entry, who, held=None) -> None:
         """B91: the file was saved (or deleted) while the older version was fetched, so nothing on the disk was replaced. On
         Drive the older version is live by now and the copy before it is in the history; the next sync uploads the save and
-        moves the older version back to the history. DIRTY at once: a save that keeps size and date is not seen by a scan."""
+        moves the older version back to the history. DIRTY at once: a save that keeps size and date is not seen by a scan.
+        B96: the same when a program opened the file meanwhile (`held`: the handles found by the last look)."""
         ctx = self.ctx
+        why = (f"{describe(held)} opened the file while version {v.version} was fetched" if held else
+               f"the file changed while version {v.version} was fetched")
         with ctx.db.tx():
             if ctx.db.one("SELECT state FROM files WHERE id=?", (f["id"],))["state"] == "SYNCED":
                 ctx.journal.set_file_state(f["id"], "DIRTY")
-            ctx.oplog.record(who, "history_restore", f"{rel} in {c['name']}: the file changed while version {v.version} was "
-                             "fetched, so the local file was kept; the next sync uploads it", container_id=c["id"],
+            ctx.oplog.record(who, "history_restore", f"{rel} in {c['name']}: {why}, so the local file was kept; the next sync "
+                             "uploads it", container_id=c["id"],
                              subject=rel, after={"version": v.version, "md5": entry.md5, "kept_local": True})
         try:
             self.sync.write_manifest(ctx.row(c["id"]))
         except (RemoteError, Offline):
             pass                                             # the generation is ahead of it: the next tick writes it
+        if held:
+            raise Refused(f"{rel} in {c['name']}: {describe(held)} opened the file while the older version was being fetched. "
+                          "Your file was kept and nothing on this computer was replaced. The next sync puts your file on Drive; "
+                          "the older version stays in the history. Close the program, then ask again if you still want the "
+                          "older version.", code="in_use",
+                          data={"path": rel, "kept_local": True, "handles": [h.__dict__ for h in held[:5]]})
         raise Refused(f"{rel} in {c['name']}: the file changed while the older version was being fetched. Your file was kept and "
                       "nothing on this computer was replaced. The next sync puts your file on Drive; the older version stays "
                       "in the history. Close the program that writes the file, then ask again if you still want the older "
                       "version.", code="file_changed", data={"path": rel, "kept_local": True})
 
-    def _replace_local(self, c, f, entry, *, replace: bool, seen=None) -> str:
+    def _replace_local(self, c, f, entry, *, replace: bool, seen=None, busy=None) -> str:
         """Download the restored Drive version to the local name (stage, verified, then placed). An existing local
         file is replaced only when the user confirmed it (`replace`); otherwise a file that appeared since the last
         scan is kept (B9), and nothing is written through a symlinked folder (B8). `seen`: the sign of the file that was
-        confirmed; any other one is kept too (B91). Returns the place() outcome."""
+        confirmed; any other one is kept too (B91). `busy`: asked right before the rename whether a program holds the file
+        (B96). Returns the place() outcome."""
         ctx = self.ctx
         stage = os.path.join(ctx.stage_dir, "hist")
         os.makedirs(stage, exist_ok=True)
@@ -1532,8 +1574,9 @@ class Service:
             raise VerifyMismatch("downloaded history version does not match")
         base, rel = (c["path"], f["rel"]) if c["kind"] == "dir" else (os.path.dirname(c["path"]), os.path.basename(c["path"]))
         with window(c["path"]) if c["kind"] == "dir" else _Null():
-            outcome, st = place(tmp, base, rel, want_md5=entry.md5, replace=replace, **({"expect": seen} if replace else {}))
-        if outcome == "changed":
+            outcome, st = place(tmp, base, rel, want_md5=entry.md5, replace=replace,
+                                **({"expect": seen, "busy": busy} if replace else {}))
+        if outcome in ("changed", "in_use"):
             return outcome
         if outcome not in ("placed", "same"):
             ctx.notice("restore_conflict", "urgent", f"{c['name']}: {f['rel']} was not replaced locally ("
