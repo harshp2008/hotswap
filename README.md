@@ -30,9 +30,13 @@ A background service that keeps a fixed-size storage area on a Linux laptop (gam
 ## Install (development)
 
 ```bash
+git clone https://github.com/harshp2008/hotswap.git
+cd hotswap
 pipx install --editable .
 hotswap --help
 ```
+
+`--editable` makes `hotswap` and `hotswapd` run the code of this folder, so do not switch branches while the daemon runs.
 
 The packaged systemd unit (`packaging/systemd/hotswapd.service`) and `hotswap setup-area` are steps you run yourself; the runbook walks through them in order.
 

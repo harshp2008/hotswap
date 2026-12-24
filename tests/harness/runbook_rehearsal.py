@@ -146,6 +146,9 @@ class Rehearsal:
 
     # ---- the daemon in "terminal A" ---------------------------------------------------------------------------------------------
     def start_daemon(self, cmd: str):
+        if self.daemon and self.daemon.poll() is None:      # never two: the one before would be left behind
+            self.say("   [a daemon still ran in terminal A: Ctrl+C first]")
+            self.ctrl_c()
         self.daemon = subprocess.Popen(["bash", "-c", cmd], cwd=self.home, env=self.env, stdout=subprocess.DEVNULL,
                                        stderr=subprocess.DEVNULL, start_new_session=True)
         for _ in range(100):
