@@ -21,8 +21,9 @@
 
 ## Done / To do / Bugs (kept up to date during the run)
 
-- Done: worktree and branch; B96 tests first (20 of 24 fail on `main`); B96 fix (D85); related files 326 / 326 pass.
-- To do: mutations, probe, campaign, kills, two full suites; decisions D86 to D88 and the old open ones; runbook rehearsal;
+- Done: worktree and branch; B96 tests first (20 of 24 fail on `main`); B96 fix (D85); related files 326 / 326 pass; mutations
+  10 / 10; campaign step `restore-held` (fix off: 21 of 40 seeds fail, all B96); Stage 4 probe (four new cases); earlier probes unchanged.
+- To do: two full suites, campaign 2000 x 60, daemon kills; decisions D86 to D88 and the old open ones; runbook rehearsal;
   docs reorganisation; STATUS, BUGS, README; PR; report.
 - Bugs: B96 fixed on this branch. Open: B81, B95, B97 (B97 kept as built, D86).
 
@@ -42,6 +43,34 @@ live on Drive, the one before it in the history, the file is marked DIRTY and th
 
 Related files after the fix (`test_fix_b96`, `test_fix_b91_b94`, `test_history`, `test_history_restore_overlap`,
 `test_b76_history_restore_order`, `test_integrity_inuse`, `test_lock_writers`, `test_remote_history`): 326 run, 326 passed, 243 s.
+
+## Stage 3: mutations and the campaign with the fix off
+
+`tests/harness/mutations_b96.json`, 10 cases, `python3 -m tests.harness.mutate <dir> tests/harness/mutations_b96.json`. First round
+9 of 10: switching off the `in_use` branch of `_replace_local` sent a wrong "an entry appeared at that name" notice and no test
+looked. An assertion was added (no `restore_conflict` notice); second round 10 of 10 (`2026-12-24-fix-b96-docs-mutations.txt`).
+
+New campaign step `restore-held` (`tests/test_integrity_random.py`): a program opens the file when the command is typed, before or
+during the download, or at the replace step, keeps it open, and saves through it after the answer. With `_holders` finding nothing
+(all three looks off), 40 seeds from 810000: 21 fail, all with `B96 restore-held ...: the program's save went into a file that is no
+longer at the name` (`2026-12-24-fix-b96-docs-campaign-fix-off.txt`). The 21 kept sandboxes were removed with the marker-checked helper.
+
+## Stage 4: probes
+
+`python3 -m tests.harness.audit_probe_fixes`: 14 cases, the last four new (`2026-12-24-fix-b96-docs-stage4-probe.txt`).
+
+| case | what happened |
+|---|---|
+| a program keeps the file open (the B96 case) | refused, `in_use`, names the program; the program's later save is the file in the folder |
+| a program opens it during the download | the file is kept (`in_use`, "was kept"); after the program closed it, the ticks put its save on Drive |
+| a real child process and the real `/proc` scan | refused, names `python3 (pid N, fd)`; its save is on the disk and, after the ticks, on Drive |
+| a shell in the folder and another file held | the restore goes ahead (`placed`) |
+| PARTIAL container (locked), the file held from before the lock | refused; after the program closed, `placed` |
+| a save between the last look and the rename | B97, as before (kept as built, D86) |
+
+`audit_probe` and `audit_probe_small` again: the same as on 20 December except ids, paths and times (`-audit-probe-after.txt`,
+`-audit-probe-small-after.txt`). The small probe's notices case runs now; the file kept on 20 December shows it breaking in the
+version before its adjustment.
 
 ## Choices and their undo
 
