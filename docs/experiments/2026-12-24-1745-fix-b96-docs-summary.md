@@ -1,6 +1,6 @@
 # Experiment fix-b96-docs: B96, the open decisions, the runbook rehearsed again, the docs brought up to date
 
-- **Date:** 2026-12-24, start 17:44 IST, end (running)
+- **Date:** 2026-12-24, start 17:44 IST, end 22:35 IST (a usage-limit pause from about 19:20 to 21:30)
 - **Work queue item:** `hotswap-b96-docs`, attempt 1, unattended
 - **Branch:** `fix-b96-docs` off `origin/main` (`aafbefd`), worktree `../hotswap-wq-b96`. Draft PR to `main`, not merged
   (`main` is the owner's `pipx --editable` install).
@@ -24,10 +24,19 @@
 - Done: worktree and branch; B96 tests first (20 of 24 fail on `main`); B96 fix (D85); related files 326 / 326 pass; mutations
   10 / 10; campaign step `restore-held` (fix off: 21 of 40 seeds fail, all B96); Stage 4 probe (four new cases); earlier probes unchanged.
   Runbook rehearsed (fresh area and the owner's state), runbook corrected.
-  Decisions D85 to D88; docs reorganised (reports in `docs/reports/`, experiments index, Machine block in records); BUGS, README.
-- To do: two full suites, campaign 2000 x 60, daemon kills (running from `../hotswap-wq-b96-measure`); STATUS, README counts;
-  report; PR; tracker; work-queue report.
-- Bugs: B96 fixed on this branch. Open: B81, B95, B97 (B97 kept as built, D86).
+  Decisions D85 to D88; docs reorganised (reports in `docs/reports/`, experiments index, Machine block in records); BUGS, README,
+  STATUS, the run's report. Final suites twice, campaign 2000 x 60, daemon kills 40 / 40 (Stage 7). Draft PR #2. Tracker,
+  audit-fixes file marked, work-queue report.
+- To do: nothing left in this item. Next run: see NEEDS_HARSH and the report's backlog.
+- Bugs: B96 fixed on this branch. Open: B81, B95, B97 (B97 kept as built, D86). No new bug found.
+
+## NEEDS_HARSH (none blocks this branch)
+
+1. Merge `fix-b96-docs` (PR #2) into `main` when ready, with `hotswapd` stopped: your editable install runs `main`.
+2. Before go-live (runbook 4.2): pin `MetroLastLightRedux` and `Watch Dogs 2` (recommended, `hotswap keep`) or unregister them.
+   Whether they are registered was not checked (the real database and daemon were not touched).
+
+Audit item 5 (should `real-home-baseline.txt*` stay public) needed no decision: those files were never committed (`.gitignore`).
 
 ## Stage 1: tests first
 
@@ -121,6 +130,28 @@ says `READY` at once. Not changed: the tick is the one place that clears the not
 - The shell guard stopped six commands of mine (a redirect to a path in a variable, two heredocs it could not parse, a `git mv` in a
   loop, the QUIET flag written with `>` twice): each was done another way it allows (literal paths, the file tools, the guard's own
   "copy from a temp file" route for the flag). None was reworded to slip past it.
+
+## Stage 7: final suites, campaign, daemon kills (measured last, QUIET flag set)
+
+Run one at a time from a second, clean worktree `../hotswap-wq-b96-measure` (removed at the end), with fresh baselines of the
+real area and home taken on 24 December (`HOTSWAP_BASELINE_FILE`, `HOTSWAP_HOME_BASELINE_FILE`).
+
+| what | commit | result | time | load (1 / 5 / 15 min) |
+|---|---|---|---|---|
+| full suite 1 | `2bd8cb4` | 2259 run, 2241 passed, 0 failed, 0 errors, 18 skipped; real area and home unchanged | 1181 s | 4.88 before; 1.35 / 1.90 / 3.29 after; 19 `claude` |
+| full suite 2 | `53adf00` | 2259 run, 2241 passed, 0 failed, 0 errors, 18 skipped; real area and home unchanged | 1131 s | 1.01 / 1.77 / 3.21 before; 1.05 / 1.53 / 2.18 after |
+| campaign 2000 x 60, 20 jobs | `d5ea932` | 0 failed, 131 779 steps, 4320 `restore-held` | 1540 s | 1.63 before; 22.02 at the end (its own workers); 18 `claude` |
+| daemon kills, seeds 100 to 119 x 2 | `d5ea932` | 40 / 40 recovered (junit, second run) | 719 s | 6.74 / 6.09 / 11.53 before; 2.71 after |
+
+Between the code of suite 1 and the head only docs, the rehearsal driver (not in the suite) and `record_experiment.py` changed;
+suite 2 ran the head's tests. Suite timings are under light load; the campaign time is higher than on 20 December (1226 s): it
+ran at 22 load with the QUIET flag set, and other runs' Gradle builds were active. Not a measured regression: the campaign is a
+correctness run, not a benchmark.
+
+The kills ran twice: the first run's summary line was cut by my `tail` (every seeded kill printed PASSED), so it ran again with a
+junit file. In that second run the session-wide real-home check at teardown failed once: `~/.local/bin/evdi_helper` (uscreen,
+another project, same size) was replaced at 22:09:25 while other runs were active; hotswap never names that file. Evidence:
+`2026-12-24-fix-b96-docs-daemon-kills.txt`, `-campaign-final.txt`, the two suite records.
 
 ## Choices and their undo
 

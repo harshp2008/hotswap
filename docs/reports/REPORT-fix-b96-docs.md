@@ -1,6 +1,6 @@
 # Report: B96 fixed, the open decisions closed, the runbook rehearsed again, the docs reorganised
 
-2026-12-24, branch `fix-b96-docs` off `main` (`aafbefd`), worktree `../hotswap-wq-b96`. Pushed; draft PR to `main`, **not merged**
+2026-12-24, branch `fix-b96-docs` off `main` (`aafbefd`), worktree `../hotswap-wq-b96`. Pushed; draft PR #2 to `main` (https://github.com/harshp2008/hotswap/pull/2), **not merged**
 (`main` is your `pipx --editable` install). **Revert point for the whole run: `aafbefd`** (nothing of it is on `main`).
 Run record: `../experiments/2026-12-24-1745-fix-b96-docs-summary.md`.
 
@@ -34,9 +34,9 @@ Run record: `../experiments/2026-12-24-1745-fix-b96-docs-summary.md`.
 
 | | before (`main`) | after (this branch) |
 |---|---|---|
-| full suite: run / passed / failed / errors / skipped | 2234 / 2216 / 0 / 0 / 18 (run fix-b91-b94, same code but docs and the licence field) | TBD |
-| random campaign, 2000 seeds x 60 steps | 0 failed, 1226 s (run fix-b91-b94) | TBD |
-| daemon kills, seeds 100 to 119 x 2 | 40 / 40 (run fix-b91-b94) | TBD |
+| full suite: run / passed / failed / errors / skipped | 2234 / 2216 / 0 / 0 / 18 (run fix-b91-b94, same code but docs and the licence field) | 2259 / 2241 / 0 / 0 / 18, twice (`2bd8cb4`, 1181 s; `53adf00`, 1131 s) |
+| random campaign, 2000 seeds x 60 steps | 0 failed, 1226 s (run fix-b91-b94) | 0 failed, 1540 s (`d5ea932`; 131 779 steps, 4320 of them `restore-held`) |
+| daemon kills, seeds 100 to 119 x 2 | 40 / 40 (run fix-b91-b94) | 40 / 40 (`d5ea932`, junit; the run's one error is the real-home check catching another project's `~/.local/bin/evdi_helper` being replaced, see the evidence) |
 | the new tests (`tests/test_fix_b96.py`) | 20 of 24 fail | 25 of 25 pass |
 | mutation checks (`tests/harness/mutations_b96.json`) | | 10 of 10 caught (first round 9 of 10) |
 | campaign with the fix off, 40 seeds | | 21 fail, all naming B96 |
@@ -104,7 +104,8 @@ below the table now. DESIGN describes D85.
 | | |
 |---|---|
 | run record | `../experiments/2026-12-24-1745-fix-b96-docs-summary.md` |
-| suites | TBD |
+| suites | `../experiments/2026-12-24-1835-fix-b96-docs-final-1.md`, `-1855-fix-b96-docs-final-2.md` |
+| campaign, daemon kills | `../experiments/2026-12-24-fix-b96-docs-campaign-final.txt`, `-daemon-kills.txt` |
 | before the fix, mutations, campaign with the fix off | `../experiments/2026-12-24-fix-b96-docs-before.txt`, `-mutations.txt`, `-campaign-fix-off.txt` |
 | probes | `../experiments/2026-12-24-fix-b96-docs-stage4-probe.txt`, `-audit-probe-after.txt`, `-audit-probe-small-after.txt` |
 | runbook rehearsal | `../experiments/2026-12-24-fix-b96-docs-runbook-rehearsal.txt`, `-owner-state.txt` |

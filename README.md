@@ -15,7 +15,7 @@ dry-run, the first real run ([docs/PHASE7-RUNBOOK.md](docs/PHASE7-RUNBOOK.md)) n
 - Clock safety: forward and backward clock jumps are detected and taken off idle time; an unclear jump holds automatic offloads.
 - Desktop entries and onboarding/offboarding hooks for games and apps that live in the area.
 
-**Test evidence:** the last full suite ran 2234 tests twice with 0 failures (18 skipped), and a random campaign of 2000 runs x 60 steps on the final code had 0 failures, with 40 of 40 real daemon kills recovered (20 Dec 2026). The tests use a fake Drive and a fake area with fault injection; one gated test uses a throwaway folder on the real Drive. 97 bugs found so far, 93 fixed, 4 open ([docs/BUGS.md](docs/BUGS.md)).
+**Test evidence:** on the branch `fix-b96-docs` (24 Dec 2026, not yet merged) the full suite ran 2259 tests twice with 0 failures (18 skipped), a random campaign of 2000 runs x 60 steps had 0 failures, and 40 of 40 real daemon kills recovered. `main` had 2234 tests, same results (20 Dec). The tests use a fake Drive and a fake area with fault injection; one gated test uses a throwaway folder on the real Drive. 97 bugs found so far, 94 fixed (B96 on the branch), 3 open ([docs/BUGS.md](docs/BUGS.md)).
 
 ## Not built yet
 
