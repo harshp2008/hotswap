@@ -62,6 +62,7 @@ def test_b96_refused_at_once_while_a_program_has_the_file_open(how, kind):
     before = snapshot(e)
     out = outcome(restore(e, ask))
     refused_in_use(out)
+    assert "when it was typed" in str(out), out              # before the wait for its turn, not after it
     assert out.data["path"] == rel and out.data["handles"][0]["name"] == GAME, out.data
     assert snapshot(e) == before, "something moved on Drive or in the database"
     assert local(path) == A and left_over(e) == []
@@ -115,6 +116,21 @@ def test_b96_no_local_file_means_nothing_to_protect():
     hold(e, path)                                            # a program still holds the deleted file
     out = restore(e, {k: v for k, v in ask.items() if k != "replace_local"})()
     assert out["local_outcome"] == "placed" and local(path) == V0
+
+
+def test_b96_a_locked_container_with_the_file_still_open():
+    """PARTIAL: the container is locked (0000), the file is still local, and a program holds it from before the lock."""
+    e, cid, path, rel, ask = history_world("dir")
+    e.svc.handle("sync", {"container": cid})
+    e.clock.advance(minutes=31)
+    e.svc.offload_engine.offload(cid, ["other.bin"], who="test", reason="one file", rules="test")
+    assert e.svc.ctx.row(cid)["locked"] and e.files(cid)[rel] == "SYNCED"
+    hold(e, path)
+    before = snapshot(e)
+    refused_in_use(outcome(restore(e, ask)))
+    assert snapshot(e) == before
+    e.handles.clear()
+    assert restore(e, ask)()["local_outcome"] == "placed"
 
 
 # ---- the program opens it while the restore waits for its turn ------------------------------------------------------------------
@@ -173,6 +189,8 @@ def test_b96_opened_while_the_restore_works_keeps_the_file(moment, kind, monkeyp
     assert done, "nothing was opened: the test did not do what it says"
     refused_in_use(out, kept=True)
     assert local(path) == A, "the file the program holds was replaced"
+    assert e.svc.db.scalar("SELECT COUNT(*) FROM notices WHERE kind='restore_conflict'", (), 0) == 0, \
+        "a notice says something else than what happened"
     assert left_over(e) == [], "a temp copy stayed behind"
     assert on_drive(e, V0, V1) == [], "a version that Drive held is gone"
     log = e.svc.handle("log", {})["entries"]

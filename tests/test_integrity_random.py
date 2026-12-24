@@ -77,7 +77,8 @@ class IRun(Run):
                      ("op_use", 2), ("op_clock_fault", 1), ("op_clock_correct", 1), ("op_clock_unclassified", 1),
                      ("op_drop_container", 1), ("op_leftover", 1), ("op_overlap_sync", 2),
                      ("op_overlap_restore", 2), ("op_future_save", 1), ("op_overlap_command", 3),
-                     ("op_restore_save", 2), ("op_planned_use", 2), ("op_ack", 1), ("op_client_gone", 2)]
+                     ("op_restore_save", 2), ("op_planned_use", 2), ("op_ack", 1), ("op_client_gone", 2),
+                     ("op_restore_held", 2)]
     ENV_CFG = {"history": {"keep_days": 5.0}, "sync": {"delete_grace_hours": 72.0}}
 
     def __init__(self, seed: int):
@@ -605,6 +606,66 @@ class IRun(Run):
         self.model[p][rel] = now
         svc.run_jobs()
         if "refused" in res:                                   # cut short by a fault: the next tick finishes the operation
+            self._pass_tick()
+        return msg
+
+    # ---- a program holds the file while a history-restore is at work (B96) ---------------------------------------------
+    def op_restore_held(self):
+        """The program opens the file when the command is typed, or while the older version is fetched, keeps it open, and
+        writes its save through what it holds once the command has answered. That save must be the file at the name."""
+        p = self.local_container()
+        r = self.row(p) if p else None
+        olds = [(v, v["path"][len(r["drive_path"]) + 1:]) for v in
+                self.call("history-list", {"container": r["id"]}).get("versions", [])] if p else []
+        olds = [(v, rel) for v, rel in olds if isinstance(self.model[p].get(rel), bytes) and rel not in self.rotten[p]
+                and os.path.lexists(os.path.join(p, rel))]
+        if not olds:
+            return "restore-held: nothing"
+        (v, rel), name, svc = self.rnd.choice(olds), os.path.basename(p), self.e.svc
+        full, saved = os.path.join(p, rel), self.rnd.randbytes(self.rnd.randint(1, 5000))
+        moment, held = self.rnd.choice(["typed", "before", "during", "replace"]), []
+        self.maybe_fault()
+
+        def grab():
+            if not held:
+                held.append(open(full, "r+b"))
+                self.e.handles.open(full)
+        if moment == "typed":
+            grab()
+        obj, method = (safepath, "md5_at") if moment == "replace" else (svc.ctx.store, "download")
+        real = getattr(obj, method)
+
+        def passing(*a, **kw):
+            if moment == "before":
+                grab()
+            out = real(*a, **kw)
+            if moment != "typed":
+                grab()
+            return out
+        setattr(obj, method, passing)
+        try:
+            res = self.call("history-restore", {"container": r["id"], "path": rel, "version": v["version"], "replace_local": True})
+        finally:
+            if obj is safepath:
+                safepath.md5_at = real
+            else:
+                delattr(obj, method)
+            self.e.fd._fail.clear()
+        if held:                                               # the program saves into what it holds, and closes it
+            held[0].seek(0)
+            held[0].write(saved)
+            held[0].truncate()
+            held[0].close()
+        self.e.handles.clear()
+        if held:
+            self._stamp_file(f"edit {name}/{rel}")
+        with open(full, "rb") as fh:
+            now = fh.read()
+        msg = f"restore-held {name}/{rel}, {moment}, {'held' if held else 'not held'} -> {res.get('refused') or res.get('local_outcome')}"
+        assert now == saved if held else True, f"B96 {msg}: the program's save went into a file that is no longer at the name"
+        self.model[p][rel] = now
+        svc.run_jobs()
+        if "refused" in res:                                   # in use, or cut short by a fault: the next tick finishes it
             self._pass_tick()
         return msg
 

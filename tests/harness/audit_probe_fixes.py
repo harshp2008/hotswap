@@ -1,4 +1,5 @@
 """Run fix-b91-b94, Stage 4: what the four fixes (B91 to B94) could have broken, or left open, beside the daemon.
+Run fix-b96-docs added the last four cases (B96: a program that holds the file during `history-restore`).
 
 As in audit_probe_small.py: one side is held at a step, the other runs, and what is there afterwards is printed. It judges
 nothing and is not part of the suite (docs/REPORT-fix-b91-b94.md).
@@ -81,6 +82,78 @@ def case_program_keeps_the_file_open(E):
     fh.close()
     ticks(e)
     return True, f"restore {short(out)[:80]} | after the program wrote and closed: the disk holds {holds(path)}, the save is on Drive: {on_drive(e, SAVE)}"
+
+
+# ---- B96 (run fix-b96-docs): the fix, forced from the sides it could still leak through ----------------------------------------
+def case_program_opens_it_during_the_download(E):
+    """A program opens the file only while the older version is being fetched, and writes after the restore has answered."""
+    from tests.test_history_restore_overlap import history_world, restore
+    e, cid, path, _rel, args = history_world("dir")
+    real = e.svc.ctx.store.download
+    fh = []
+
+    def download(*a, **kw):
+        out = real(*a, **kw)
+        if not fh:
+            fh.append(open(path, "r+b"))
+            e.handles.open(path)
+        return out
+    e.svc.ctx.store.download = download
+    out = ask(restore(e, args))
+    e.svc.ctx.store.download = real
+    fh[0].seek(0)
+    fh[0].write(SAVE)
+    fh[0].truncate()
+    fh[0].close()
+    e.handles.clear()
+    ticks(e)
+    return True, f"restore {short(out)[:110]} | after the program wrote and closed: the disk holds {holds(path)}, the save is on Drive: {on_drive(e, SAVE)}"
+
+
+def case_real_program_and_the_real_proc_scan(E):
+    """A real child process keeps the file open; the daemon looks in the real /proc."""
+    import subprocess
+    from tests.test_history_restore_overlap import history_world, restore
+    e, cid, path, _rel, args = history_world("dir")
+    e.svc.ctx.handles_fn = e.svc.ctx.proc_handles
+    ready = path + ".ready"
+    code = (f"import sys\nfh=open({path!r},'r+b')\nopen({ready!r},'w').close()\nsys.stdin.readline()\n"
+            f"fh.seek(0); fh.write({SAVE!r}); fh.truncate(); fh.close()\n")
+    p = subprocess.Popen([sys.executable, "-c", code], stdin=subprocess.PIPE)
+    for _ in range(200):
+        if os.path.exists(ready):
+            break
+        time.sleep(0.02)
+    os.unlink(ready)
+    out = ask(restore(e, args))
+    p.communicate(b"go\n", timeout=10)
+    ticks(e)
+    return True, f"restore {short(out)[:110]} | after the program wrote and closed: the disk holds {holds(path)}, the save is on Drive: {on_drive(e, SAVE)}"
+
+
+def case_program_only_in_the_folder(E):
+    """A shell sits in the container folder and a launcher holds another file: the restore goes ahead."""
+    from tests.test_history_restore_overlap import history_world, restore
+    e, cid, path, _rel, args = history_world("dir")
+    e.handles.open(os.path.dirname(path), kind="cwd")
+    e.handles.open(os.path.join(os.path.dirname(path), "other.bin"))
+    out = ask(restore(e, args))
+    return True, f"restore {short(out)[:110]} | the disk holds {holds(path)}"
+
+
+def case_locked_container_with_the_file_open(E):
+    """The container is PARTIAL (locked, the file still local) and a program still holds the file from before the lock."""
+    from tests.test_history_restore_overlap import history_world, restore
+    e, cid, path, rel, args = history_world("dir")
+    e.svc.handle("sync", {"container": cid})
+    e.clock.advance(minutes=31)
+    e.svc.offload_engine.offload(cid, ["other.bin"], who="probe", reason="probe: one file", rules="probe")
+    e.handles.open(path)
+    st = e.svc.ctx.row(cid)
+    out = ask(restore(e, args))
+    e.handles.clear()
+    again = ask(restore(e, args))
+    return True, f"container {st['state']} locked={st['locked']} | restore while held: {short(out)[:110]} | after the program closed: {short(again)[:90]}"
 
 
 def case_killed_before_the_save_is_marked(E):
@@ -272,7 +345,9 @@ def case_many_waiting_clients_leave(E):
 CASES = [case_save_between_look_and_rename, case_program_keeps_the_file_open, case_killed_before_the_save_is_marked,
          case_drive_fails_while_the_save_is_kept, case_touch_after_the_first_delete, case_room_for_a_restore,
          case_client_gone_while_at_work, case_client_of_a_job_gone, case_client_gone_between_two_turns,
-         case_many_waiting_clients_leave]
+         case_many_waiting_clients_leave,
+         case_program_opens_it_during_the_download, case_real_program_and_the_real_proc_scan, case_program_only_in_the_folder,
+         case_locked_container_with_the_file_open]
 
 
 def main() -> int:
