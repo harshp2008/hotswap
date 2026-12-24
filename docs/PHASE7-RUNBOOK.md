@@ -10,8 +10,13 @@ partition, your Drive `HotSwap/` folder or your GNOME desktop.
 Use two terminals: **A** runs the daemon, **B** is for everything else. Keep both out of `/mnt/hotswap` (a terminal whose
 current folder is inside a container makes it "active", and the partition cannot be unmounted).
 
-Last rehearsed on 2026-12-10 (branch `hardening-bundle`): every command of sections 0 to 4 that does not need the real
-partition, `sudo`, `pipx` or GNOME, with the outputs below.
+Last rehearsed on 2026-12-24 (branch `fix-b96-docs`, `python3 -m tests.harness.runbook_rehearsal`): every command of
+sections 0 to 4 that does not need the real partition, `sudo`, `pipx` or GNOME, with the outputs below. Transcript:
+`docs/experiments/2026-12-24-fix-b96-docs-runbook-rehearsal.txt`.
+
+**Where you are (24 December):** on 20 December you did step 0 (`pipx install --editable .`), wrote the config (dry-run) and
+ran `setup-area`; `/mnt/hotswap/Games` holds `hotswap-trial`, `MetroLastLightRedux` and `Watch Dogs 2`. Go on with 2.6 or
+wherever you stopped. Before 4.2 read [Other containers before go-live](#other-containers-before-go-live).
 
 **The partition already holds `/mnt/hotswap/_unmanaged`** (your Wine game setup; not managed by hotswap).
 
@@ -39,7 +44,7 @@ pipx install --editable .
 hotswap --help
 ```
 
-**Expect:** the first prints the branch you mean to run: `main` once you have merged `hardening-bundle`. pipx reports
+**Expect:** the first prints `main` (the branch your install runs). pipx reports
 that `hotswap` and `hotswapd` are available. The help lists commands including `scan-stats`, `setup-area` and `go-live`.
 **Paste back:** all three outputs. **Undo:** `pipx uninstall hotswap`.
 
@@ -288,7 +293,9 @@ hotswap register /mnt/hotswap/Games/hotswap-trial
 hotswap list
 ```
 
-**Expect:** one line, `LOCAL ... None/hotswap-trial` (`None` means it is in no collection). Nothing else.
+**Expect:** one line, `LOCAL ... None/hotswap-trial` (`None` means it is in no collection). Nothing else, unless you registered
+`MetroLastLightRedux` and `Watch Dogs 2` on 20 December: then those two lines too (`LOCAL ... None/MetroLastLightRedux`,
+`LOCAL ... None/Watch Dogs 2`), and in 3.3 `scan` says `"containers": 3`.
 
 ### 3.3 Scan and sync
 
@@ -361,7 +368,22 @@ ls -A /mnt/hotswap/Games/hotswap-trial
 
 ## 4. Go-live trial, still only this one container
 
-Check `hotswap list` first: it must show `hotswap-trial` and nothing else.
+Check `hotswap list` first: it must show `hotswap-trial` and nothing else, or only other containers that are pinned (below).
+
+### Other containers before go-live
+
+`go-live` makes offloads real for **every** registered container, not only for `hotswap-trial`: from then on the cleaner may
+offload any of them when the partition runs low. If `hotswap list` shows `MetroLastLightRedux` or `Watch Dogs 2` (or any
+other), pin each one first, so that nothing offloads it during the trial:
+
+```bash
+hotswap keep MetroLastLightRedux && hotswap keep "Watch Dogs 2" && hotswap list
+```
+
+**Expect:** `"pinned": true` twice, and both lines of the list end with `[pinned]`. A pinned container is still scanned and synced, but
+never offloaded (not by the cleaner, quotas, `make-room` or a typed `offload`). **Undo:** `hotswap unkeep <name>`.
+If you would rather take them out of hotswap for the trial, `hotswap unregister <name>` does that and leaves every local file
+(and the Drive copy) where it is.
 
 Do not edit the config between 3.4 and 4.2; `go-live` then asks for a new dry-run.
 
@@ -492,9 +514,10 @@ Without `--replace-local` it refuses to overwrite. If the daemon is syncing at t
 runs (B84, D78). If the file was saved during that wait, it stops with `[file_changed]` and has changed nothing: look at the
 file, and type the command again if you still want the old version (B90, D80). If the file is saved
 while the command is already at work, it stops with `[file_changed]` too: your save stays, and the next sync uploads it (B91, D81).
-Still close the program that writes the file before you type this: a program that keeps the file open and writes to it
-afterwards loses that save (B96). Only if it ends with `[busy]` after an hour, stop
-and paste. **Leaves behind:** the old versions stay in Drive `.history/` (30 days).
+If a program has the file open (a game that keeps its save open), it refuses with `[in_use]`, names the program and changes
+nothing: close the program and type it again (B96, D85). If the program opens the file while the command is already at work,
+your file is kept the same way as a save (`[in_use]`, "Your file was kept"). Only if it ends with `[busy]` after an hour,
+stop and paste. **Leaves behind:** the old versions stay in Drive `.history/` (30 days).
 If the date was wrong while some versions were written, `history-restore` without `--version` refuses with
 `version_order` and lists the versions in the order they were written; run it again with `--version <name>` (D69).
 
@@ -544,7 +567,8 @@ hotswap go-live --revoke
 hotswap status && rclone lsf -R --files-only gdrive:HotSwap/hotswap1
 ```
 
-**Expect:** `mode dry-run`; the six container files, plus `.history/...` entries and `_state/state.db`.
+**Expect:** `mode dry-run`; the six container files, plus `.history/...` entries and `_state/state.db`. An `[info]` line about
+the trial's offload may still be listed; it is only information.
 **Paste back:** all outputs.
 
 ### 4.9 Clean up the trial (when Claude has seen the outputs)
@@ -609,7 +633,8 @@ folder with `chmod`.
 
 ## What you must NOT do yet
 
-1. Do not register Metro, or move or copy it into `/mnt/hotswap`.
+1. Do not register any other folder until the trial is over. `MetroLastLightRedux` and `Watch Dogs 2` are already in
+   `/mnt/hotswap/Games`: keep them pinned while hotswap is live (see [Other containers before go-live](#other-containers-before-go-live)).
 2. Do not register `/mnt/hotswap/_unmanaged` or anything in it, and do not run `hotswap register --collection` on `Games`,
    `Projects` or `Files`: every folder you put there later would be managed without asking.
 3. Do not install the systemd unit and do not run `loginctl enable-linger` (phase 8).
