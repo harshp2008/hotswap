@@ -23,13 +23,14 @@
 
 - Done: worktree and branch; B96 tests first (20 of 24 fail on `main`); B96 fix (D85); related files 326 / 326 pass; mutations
   10 / 10; campaign step `restore-held` (fix off: 21 of 40 seeds fail, all B96); Stage 4 probe (four new cases); earlier probes unchanged.
-- To do: two full suites, campaign 2000 x 60, daemon kills; decisions D86 to D88 and the old open ones; runbook rehearsal;
+  Runbook rehearsed (fresh area and the owner's state), runbook corrected.
+- To do: two full suites, campaign 2000 x 60, daemon kills; decisions D86 to D88 and the old open ones;
   docs reorganisation; STATUS, BUGS, README; PR; report.
 - Bugs: B96 fixed on this branch. Open: B81, B95, B97 (B97 kept as built, D86).
 
 ## Stage 1: tests first
 
-`tests/test_fix_b96.py`, 24 tests, on the unchanged code: 20 failed, 4 passed (the four check what must stay right: a program
+`tests/test_fix_b96.py`, 24 tests at first (25 after Stage 4 added the locked-container case), on the unchanged code: 20 failed, 4 passed (the four check what must stay right: a program
 that uses another file of the container or has its working folder there does not stop a restore; no local file, nothing to
 protect). Evidence: `2026-12-24-fix-b96-docs-before.txt`.
 
@@ -72,10 +73,37 @@ longer at the name` (`2026-12-24-fix-b96-docs-campaign-fix-off.txt`). The 21 kep
 `-audit-probe-small-after.txt`). The small probe's notices case runs now; the file kept on 20 December shows it breaking in the
 version before its adjustment.
 
+## Stage 5: the runbook rehearsed again
+
+New: `tests/harness/runbook_rehearsal.py` (the driver of 10 December was not kept). It runs every `bash` block of
+`docs/PHASE7-RUNBOOK.md` in order with the real CLI and daemon, on an area folder in `/tmp/hotswap-sandbox.*` with an
+`_unmanaged` folder and `lost+found`, a local folder as Drive through the real `rclone`, HOME and XDG in the sandbox. The mount
+check is faked only inside the two commands (a flag file that `sudo umount` / `sudo mount` remove and create). Not run: `pipx`,
+`lsattr`, `chattr`, `sudo touch`, `findmnt`, `fuser` on the partition, and the GNOME steps 4.1, 4.5, 4.6. Two variants:
+a fresh area, and `--owner-state` (small `MetroLastLightRedux` and `Watch Dogs 2` registered before 3.1, as on the real
+partition since 20 December). Transcripts: `2026-12-24-fix-b96-docs-runbook-rehearsal.txt` and `-owner-state.txt`.
+
+Every "Expect" matched the real output, except where the runbook had drifted:
+
+| runbook said | now |
+|---|---|
+| last rehearsed 10 December, `main` "once you have merged `hardening-bundle`" | 24 December; `main` |
+| nothing about where the owner is | a note: step 0, the config and `setup-area` done on 20 December, three folders in `Games` |
+| "`hotswap list` must show `hotswap-trial` and nothing else"; "do not register Metro, or move it into `/mnt/hotswap`" | both other games are in `Games` already. New step before go-live: pin them (`hotswap keep`), tested in the owner-state variant (`[pinned]`, go-live check all `ok`, nothing of theirs offloaded) |
+| 3.2 / 3.3: one container | with the owner's two: three lines, `"containers": 3` |
+| 4.7: a program that keeps the file open loses its save (B96) | refused with `[in_use]`, names the program (D85). The extra step of the rehearsal shows it with a real `python3` holding `file1.txt`, then the restore works after it closed |
+| 4.8 status: nothing about notices | an `[info]` line about the trial's offload may still be listed |
+
+Seen, not a runbook step: a daemon that keeps running while the partition is unmounted and mounted again says
+`AREA_UNMOUNTED` in `status` until its next tick, while commands already work. The runbook restarts the daemon (2.6), so it
+says `READY` at once. Not changed: the tick is the one place that clears the notice and sets `READY` again.
+
 ## Choices and their undo
 
 | choice | why | undo |
 |---|---|---|
 | No Stage 0 suite on `main`: the baseline is the last run's final suites (2234 / 2216 / 0 / 0 / 18 on `6dd795f`) | since `6dd795f` only README, docs, LICENSE and `pyproject.toml` (licence field) changed; the machine was loaded by another run | run `scripts/run_suite.sh stage0-main` on `aafbefd` |
 | Only the file itself counts for B96, not a working folder or another file of the container | the lost save comes from a program that holds that file; refusing for any use of the folder would block restores while a launcher or a shell sits in the folder | widen `Service._holders` to every handle of `ctx.handles_fn(c["path"])` |
+| Pin the owner's other two containers before go-live (runbook), rather than unregister them | reversible with `unkeep`, keeps his setup, and the rehearsal shows nothing pinned is touched while live; unregister stays offered as the alternative | edit the section "Other containers before go-live" |
+| The rehearsal driver is kept in `tests/harness/` and is not part of the suite | the next rehearsal is one command; it needs no partition and changes nothing outside its sandbox | delete `tests/harness/runbook_rehearsal.py` |
 | The third look (inside `place`) keeps the file instead of refusing before Drive moved | at that point Drive already holds the older version; the B91 path (keep, mark DIRTY, upload later) loses nothing and is tested | none needed; revert the branch's code commit to drop B96 as a whole |
