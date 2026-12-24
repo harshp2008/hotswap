@@ -5,6 +5,8 @@ Last updated 2026-12-20, after run fix-b91-b94. Final suites: `docs/experiments/
 Update 2026-12-24: `fix-b91-b94` is now fast-forward merged, so `main` is at `6dd795f`; the repository is on GitHub (`harshp2008/hotswap`, every branch pushed). Before that, `main` was at `21d7ac4` (`lock-writers` merged); report:
 `docs/REPORT-fix-b91-b94.md`. Revert point: `21d7ac4`. Campaign 2000 x 60 on the final code: 0 failed, 1226 s; daemon kills: 40 / 40.
 
+Update 2026-12-24: an outside UX audit of the command line is in `docs/ux-audit-2026-12-24.md` (2 broken, 7 confusing, 1 ugly, 4 polish; nothing fixed yet).
+
 ## Done
 
 | Phase | What | Evidence |
