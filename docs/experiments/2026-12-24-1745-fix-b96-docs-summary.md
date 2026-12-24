@@ -24,8 +24,9 @@
 - Done: worktree and branch; B96 tests first (20 of 24 fail on `main`); B96 fix (D85); related files 326 / 326 pass; mutations
   10 / 10; campaign step `restore-held` (fix off: 21 of 40 seeds fail, all B96); Stage 4 probe (four new cases); earlier probes unchanged.
   Runbook rehearsed (fresh area and the owner's state), runbook corrected.
-- To do: two full suites, campaign 2000 x 60, daemon kills; decisions D86 to D88 and the old open ones;
-  docs reorganisation; STATUS, BUGS, README; PR; report.
+  Decisions D85 to D88; docs reorganised (reports in `docs/reports/`, experiments index, Machine block in records); BUGS, README.
+- To do: two full suites, campaign 2000 x 60, daemon kills (running from `../hotswap-wq-b96-measure`); STATUS, README counts;
+  report; PR; tracker; work-queue report.
 - Bugs: B96 fixed on this branch. Open: B81, B95, B97 (B97 kept as built, D86).
 
 ## Stage 1: tests first
@@ -97,6 +98,29 @@ Every "Expect" matched the real output, except where the runbook had drifted:
 Seen, not a runbook step: a daemon that keeps running while the partition is unmounted and mounted again says
 `AREA_UNMOUNTED` in `status` until its next tick, while commands already work. The runbook restarts the daemon (2.6), so it
 says `READY` at once. Not changed: the tick is the one place that clears the notice and sets `READY` again.
+
+## Stage 6: decisions and docs
+
+- D85 (B96, built), D86 (B97 kept), D87 (Ctrl-C on the commands that queue a job kept), D88 (the four open questions of
+  `REPORT-review.md` and the two left in `REPORT-q2-q4-q5.md`, each closed with what later work did; two backlog items, not built).
+- `DECISIONS.md`: the D24 note stood in the middle of the table, so D67 to D84 rendered as one paragraph on GitHub; moved below.
+- The hotswap part of `~/Documents/project-org-audit-fixes.md`: 1. the 17 reports into `docs/reports/`, every link fixed (the
+  docs index, STATUS, DECISIONS, BUGS, DESIGN, eight run records, seven docstrings in tests); 2. `docs/experiments/README.md`
+  (naming, every run with machine, record, evidence and report) and a Machine block written by `scripts/record_experiment.py`;
+  3. STATUS header; 4. README `git clone` first; 5. the home listings were never public (gitignored since they were made).
+- DESIGN describes D85; the old reports' decision sections point to D85 to D88.
+
+## Incidents
+
+- **A rehearsal daemon was left running for 11 minutes** (18:11 to 18:22). The first rehearsal attempt started the daemon of
+  step 2.6 again without stopping the first one (the driver missed the prose "Ctrl+C in terminal A"); the second start gave up,
+  the first one ran on in its sandbox, which the driver then removed. Found with `ps` while checking on the suite; stopped with
+  SIGINT to its process group. It had HOME, XDG and its area inside the removed sandbox, so it could reach nothing else. Fixed in
+  the driver twice: Ctrl+C before `sudo mount` in 2.6, and `start_daemon` stops a running one first. The later rehearsals ended
+  with their daemon stopped (`[Ctrl+C in terminal A: the daemon ended with 0]`).
+- The shell guard stopped five commands of mine (a redirect to a path in a variable, a heredoc with backticks, a `git mv` in a
+  loop, the QUIET flag written with `>`): each was done another way it allows (literal paths, the file tools, the guard's own
+  "copy from a temp file" route for the flag). None was reworded to slip past it.
 
 ## Choices and their undo
 
