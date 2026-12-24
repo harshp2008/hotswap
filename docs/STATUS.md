@@ -1,9 +1,8 @@
 # Status
 
-Last updated 2026-12-20, after run fix-b91-b94. Final suites: `docs/experiments/2026-12-20-0956-fix-b91-b94-final-3.md` and
-`docs/experiments/2026-12-20-0956-fix-b91-b94-final-4.md` (2234 / 2216 / 0 / 0 / 18 and 2234 / 2216 / 0 / 0 / 18: run / passed / failed / errors / skipped).
-Update 2026-12-24: `fix-b91-b94` is now fast-forward merged, so `main` is at `6dd795f`; the repository is on GitHub (`harshp2008/hotswap`, every branch pushed). Before that, `main` was at `21d7ac4` (`lock-writers` merged); report:
-`docs/reports/REPORT-fix-b91-b94.md`. Revert point: `21d7ac4`. Campaign 2000 x 60 on the final code: 0 failed, 1226 s; daemon kills: 40 / 40.
+Last updated 2026-12-24, after run fix-b96-docs. `main` is at `aafbefd` (on GitHub, `harshp2008/hotswap`) and is what your
+`pipx --editable` install runs. Branch `fix-b96-docs` (draft PR #2) is **not merged**: B96 reaches your install when you merge it.
+Its final suites, campaign and daemon kills: `docs/reports/REPORT-fix-b96-docs.md`. Revert point: `aafbefd`.
 
 ## Done
 
@@ -32,6 +31,7 @@ Update 2026-12-24: `fix-b91-b94` is now fast-forward merged, so `main` is at `6d
 | b83-b84 | A change dated in the future is uploaded as soon as it is stable, and still counts as recent for the cleaner (B83, D77); `history-restore` takes turns with the daemon's syncs (B84, D78); every command checked for running beside the daemon: 9 of 32 still can, B85 to B89 found, B90 a side effect, all open; campaign steps `future-save` and `overlap-restore` | `docs/reports/REPORT-b83-b84.md`, `tests/test_b83_future_dated.py`, `test_history_restore_overlap.py`, `tests/harness/audit_probe.py`, `mutate.py`, `docs/experiments/2026-12-20-b83b84-summary.md` |
 | lock-writers | The nine commands that still ran beside the daemon take turns with it (B85 to B89, D79); `history-restore` stops when the file changed while it waited (B90, D80); the small writes and the other actions of `resolve`, `undo` and `hook` forced beside the daemon: B91 to B95 found, open; campaign step `overlap-command` | `docs/reports/REPORT-lock-all-writers.md`, `tests/test_lock_writers.py`, `tests/harness/audit_probe_small.py`, `mutations_lock_writers.json`, `docs/experiments/2026-12-20-lockwriters-summary.md` |
 | fix-b91-b94 | `history-restore` keeps a file that was saved while it worked (B91, D81); `touch` and `hotswap run` cancel a planned automatic offload (B92, D82); `notices --ack` marks only what it showed (B93, D83); a command whose client went away before its turn does nothing (B94, D84); B96, B97 found, open; campaign steps `restore-save`, `planned-use`, `ack`, `client-gone` | `docs/reports/REPORT-fix-b91-b94.md`, `tests/test_fix_b91_b94.py`, `tests/harness/audit_probe_fixes.py`, `mutations_b91_b94.json`, `docs/experiments/2026-12-20-fix-b91-b94-summary.md` |
+| fix-b96-docs (branch, not merged) | `history-restore --replace-local` refuses while a program holds the file and names it (B96, D85); B97 and Ctrl-C on job-queue commands kept as built (D86, D87); the old open questions closed (D88); runbook rehearsed again with a kept driver and corrected (pin the two other games before go-live); reports in `docs/reports/`, experiments index, machine specs in every record; campaign step `restore-held` | `docs/reports/REPORT-fix-b96-docs.md`, `tests/test_fix_b96.py`, `mutations_b96.json`, `tests/harness/runbook_rehearsal.py`, `docs/experiments/2026-12-24-1745-fix-b96-docs-summary.md` |
 
 ## Not built on purpose
 
@@ -43,14 +43,15 @@ Update 2026-12-24: `fix-b91-b94` is now fast-forward merged, so `main` is at `6d
 
 ## To do next
 
-1. **Your steps: the runbook, steps 0 and 1, then 2 to 4** (`docs/PHASE7-RUNBOOK.md`, the real first run); paste the outputs
-   back. (`fix-b91-b94` is already merged into `main`.)
+1. **Your steps: the runbook** (`docs/PHASE7-RUNBOOK.md`). Done on 20 December: `pipx install`, the config (mode `dry-run`),
+   `setup-area`; `Games` holds `hotswap-trial`, `MetroLastLightRedux` and `Watch Dogs 2`. Next: merge `fix-b96-docs`, then step 1
+   on. **Before go-live (4.2), pin the other two games** (`hotswap keep`; the runbook's "Other containers before go-live").
+   Paste the outputs back. After the first real run, look whether B81 showed.
 2. Phase 8: the systemd unit and linger.
 3. Build the quarantine before the first container that holds irreplaceable data (D57).
-4. Decide the three questions of `docs/reports/REPORT-fix-b91-b94.md`: `history-restore` while a program has the file open (B96), the last
-   microseconds before the replacement (B97), and Ctrl-C on commands that queue a job. None blocks step 1. After the first real run,
-   look whether B81 showed. Still open from before: `docs/reports/REPORT-q2-q4-q5.md` (3 and 4) and `docs/reports/REPORT-review.md`.
-5. A GUI over the hook form.
+4. A GUI over the hook form.
+5. Backlog, not decided to build (D86 to D88): finish an interrupted `history-restore` by itself; retry a typed `offload`
+   cancelled because files appeared; drop a queued job whose terminal went away; swap the files in one step in `history-restore`.
 
 ## Known limitations of the tests
 
@@ -71,10 +72,9 @@ Update 2026-12-24: `fix-b91-b94` is now fast-forward merged, so `main` is at `6d
 
 ## Bugs
 
-See `docs/BUGS.md`: 97 found, 93 fixed, 4 open:
+See `docs/BUGS.md`: 97 found, 94 fixed (B96 on the branch `fix-b96-docs`), 3 open:
 
 - B81: after a daemon was killed, `hotswap verify` can list hotswap's own scratch manifest as `EXTRA` until the next sync
   that is due. No file is affected. Kept as built (owner's D2): **watch after the first real run**.
 - B95: a waiting command is not always next when many jobs are queued. Only costs waiting time; kept as built (owner's choice).
-- B96: a program that keeps a file open during `history-restore --replace-local` and writes to it later loses that save.
-- B97: a save in the few microseconds between the last look of `history-restore` and its rename is replaced.
+- B97: a save in the few microseconds between the last look of `history-restore` and its rename is replaced. Kept as built (D86).
