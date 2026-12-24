@@ -118,8 +118,8 @@ says `READY` at once. Not changed: the tick is the one place that clears the not
   SIGINT to its process group. It had HOME, XDG and its area inside the removed sandbox, so it could reach nothing else. Fixed in
   the driver twice: Ctrl+C before `sudo mount` in 2.6, and `start_daemon` stops a running one first. The later rehearsals ended
   with their daemon stopped (`[Ctrl+C in terminal A: the daemon ended with 0]`).
-- The shell guard stopped five commands of mine (a redirect to a path in a variable, a heredoc with backticks, a `git mv` in a
-  loop, the QUIET flag written with `>`): each was done another way it allows (literal paths, the file tools, the guard's own
+- The shell guard stopped six commands of mine (a redirect to a path in a variable, two heredocs it could not parse, a `git mv` in a
+  loop, the QUIET flag written with `>` twice): each was done another way it allows (literal paths, the file tools, the guard's own
   "copy from a temp file" route for the flag). None was reworded to slip past it.
 
 ## Choices and their undo
