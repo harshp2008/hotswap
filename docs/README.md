@@ -11,6 +11,7 @@ Read in this order: [STATUS.md](STATUS.md) (where things stand and what's next),
 | [DECISIONS.md](DECISIONS.md) | Every ambiguous point and the choice made (D1, D2, ...); reports and records cite these ids |
 | [BUGS.md](BUGS.md) | Every bug found (B1, B2, ...), its fix and its test |
 | [PHASE7-RUNBOOK.md](PHASE7-RUNBOOK.md) | The first real run on the real partition, step by step, with expected outputs |
+| [ux-audit-2026-12-24.md](ux-audit-2026-12-24.md) | Outside review of the command line: what confuses or breaks, with fixes (none applied yet) |
 
 ## Reports, one per work run (oldest first)
 
