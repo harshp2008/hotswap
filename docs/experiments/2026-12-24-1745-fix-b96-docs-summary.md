@@ -1,6 +1,6 @@
 # Experiment fix-b96-docs: B96, the open decisions, the runbook rehearsed again, the docs brought up to date
 
-- **Date:** 2026-12-24, start 17:44 IST, end 22:35 IST (a usage-limit pause from about 19:20 to 21:30)
+- **Date:** 2026-12-24, start 17:44 IST, end 22:35 IST (a usage-limit pause from about 18:55 to 21:30)
 - **Work queue item:** `hotswap-b96-docs`, attempt 1, unattended
 - **Branch:** `fix-b96-docs` off `origin/main` (`aafbefd`), worktree `../hotswap-wq-b96`. Draft PR to `main`, not merged
   (`main` is the owner's `pipx --editable` install).
