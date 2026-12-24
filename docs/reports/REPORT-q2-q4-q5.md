@@ -5,6 +5,8 @@ Revert point for the whole run: `054265a`.
 
 ## Unresolved: read this first
 
+**Since closed:** 1 by D58 to D61 (run clock-offset); 3 kept as an accepted limit and 4 settled by D70 (B69 fixed in run hardening-bundle), both recorded in D88 on 2026-12-24. 2 is a known limit, listed in DESIGN.md.
+
 1. **The forward-jump pause is weak protection.** It was built as specified: like the backwards case, it lasts until a tick
    sees a sane clock. The next tick, about 5 seconds later, sees the clock where it now is and lifts the pause, and the
    next cleaner check (within a minute) goes by the new date. If the clock stays 40 days ahead, every container then looks

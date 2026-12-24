@@ -1,0 +1,5 @@
+Campaign with the B96 fix switched off in a throwaway copy (Service._holders finds nothing, so all three looks are off),
+40 seeds x 60 steps (seeds from 810000), 10 jobs, 35 s. Each has to fail.
+
+B96 off: 21 of 40 seeds fail, named in the failure: {'B96': 21}; moments: {'typed': 8, 'replace': 7, 'during': 5, 'before': 1}
+   e.g. AssertionError: B96 restore-held C0/f0.bin, typed, held -> placed: the program's save went into a file that is no longer at the name

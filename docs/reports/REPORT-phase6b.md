@@ -9,9 +9,9 @@ or the journal ordering.
 
 | run | record | run | passed | failed | skipped |
 |---|---|---|---|---|---|
-| Stage 0, `main` | `experiments/2026-12-07-0210-phase6b-stage0-main.md` | 485 | 472 | 0 | 13 |
-| Final suite, `6ba69bf` | `experiments/2026-12-07-0259-phase6b-final.md` | 592 | 576 | 0 | 16 |
-| Real Drive, full module | `experiments/2026-12-07-0335-phase6b-real-drive.md` | 15 | 15 | 0 | 0 |
+| Stage 0, `main` | `../experiments/2026-12-07-0210-phase6b-stage0-main.md` | 485 | 472 | 0 | 13 |
+| Final suite, `6ba69bf` | `../experiments/2026-12-07-0259-phase6b-final.md` | 592 | 576 | 0 | 16 |
+| Real Drive, full module | `../experiments/2026-12-07-0335-phase6b-real-drive.md` | 15 | 15 | 0 | 0 |
 
 The 16 skips are the single-seed replay test and the 15 real-Drive tests. Real area and home were unchanged.
 

@@ -56,7 +56,7 @@ The campaign has a new step (`overlap`), so the same seed number no longer makes
 check between them looked at `ctx.busy`, which nothing ever sets for a sync. So there was no exclusion.
 
 **Shown on the unchanged code** (real threads, one sync held at each of its steps, the file saved again in between):
-`experiments/2026-12-10-sync-overlap-b82-before.txt`. In 8 cases a version that Drive held was lost for good. The other
+`../experiments/2026-12-10-sync-overlap-b82-before.txt`. In 8 cases a version that Drive held was lost for good. The other
 failures: overwritten without a history move, two Drive objects of one name, no manifest, or a failed sync. The fake
 Drive was taught one thing for this, that Google Drive allows two objects of one name.
 
@@ -90,7 +90,7 @@ that moment is still reported as `MISSING`.
 
 A failing case now moves its sandbox to `/tmp/hotswap-sandbox.XXXXXX/world`, writes `evidence.txt` beside it (verify output,
 jobs, journal rows, Drive listing, daemon log) and names both in the message. Shown with a forced failure:
-`experiments/2026-12-11-sync-overlap-forced-kill-failure.txt`. The wait loop that called `status <name>` is fixed.
+`../experiments/2026-12-11-sync-overlap-forced-kill-failure.txt`. The wait loop that called `status <name>` is fixed.
 
 **One thing to know:** that broken loop always wasted 25 seconds, which hid B81 most of the time. With it fixed, the
 test asks `verify` again for up to 90 s, but only while the scratch manifest is its *one* complaint. How long it waited is recorded.
@@ -99,8 +99,8 @@ test asks `verify` again for up to 90 s, but only while the scratch manifest is 
 
 | | |
 |---|---|
-| run record | `experiments/2026-12-11-sync-overlap-summary.md` |
-| load test for B81 | `experiments/2026-12-11-sync-overlap-b81-load.txt` |
-| probe for B84 | `experiments/2026-12-11-sync-overlap-b84-probe.txt` |
-| raw failures before each change | `experiments/2026-12-10-sync-overlap-{b82,d1,d2}-before.txt` |
+| run record | `../experiments/2026-12-11-sync-overlap-summary.md` |
+| load test for B81 | `../experiments/2026-12-11-sync-overlap-b81-load.txt` |
+| probe for B84 | `../experiments/2026-12-11-sync-overlap-b84-probe.txt` |
+| raw failures before each change | `../experiments/2026-12-10-sync-overlap-{b82,d1,d2}-before.txt` |
 | runbook | step 3.3 says the sync may wait; step 4.6b says what `PENDING_REPAIR` means |

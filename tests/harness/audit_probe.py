@@ -1,7 +1,7 @@
 """Run b83-b84, Stage 3: commands that write from the connection's thread without taking turns with the worker.
 
 Each case holds one side at a step, lets the other side run, lets the first go on, and prints what is there afterwards. It
-judges nothing and is not part of the suite: the outcomes are findings that wait for a decision (docs/REPORT-b83-b84.md).
+judges nothing and is not part of the suite: the outcomes are findings that wait for a decision (docs/reports/REPORT-b83-b84.md).
 
 usage:  python3 -m tests.harness.audit_probe
 """

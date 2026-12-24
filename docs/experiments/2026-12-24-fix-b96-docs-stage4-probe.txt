@@ -1,0 +1,79 @@
+# fix-b96-docs, Stage 4: python3 -m tests.harness.audit_probe_fixes (all 14 cases; the last four are new), 2026-12-24 18:06 IST, code 66fe6fe
+# '?' is the name of a pretend process (tests/harness/env.py FakeHandles has no /proc entry); the real one says python3
+save_between_look_and_rename: The save lands after the last look at the file and before the rename (a few microseconds in reality).
+  ran beside each other: True
+  restore {'restored': 'save.dat', 'version': '20261224-124705-000001', 'container': 'g1',
+  the disk holds the old version, the save is on Drive: False
+
+program_keeps_the_file_open: A program opened the file before the restore, keeps it open, and writes only after the replacement.
+  ran beside each other: True
+  restore Refused('save.dat in g1 is open in ? (pid 4242, fd): nothing was restored. A pro
+  after the program wrote and closed: the disk holds the save, the save is on Drive: False
+
+killed_before_the_save_is_marked: The daemon dies after it kept the save and before it writes that down.
+  ran beside each other: True
+  written: kept on the disk True, on Drive True, files {'SYNCED'}, verify ok=True []
+  same size and time: kept on the disk True, on Drive True, files {'SYNCED'}, verify ok=True []
+
+drive_fails_while_the_save_is_kept: The save was kept, and Drive fails when the list of files is written. What does the user read, what is there later?
+  ran beside each other: True
+  the user reads Refused('save.dat in g1: the file changed while the older version was being fetched. Your file was kept and nothing on t
+  the disk holds the save
+  after the ticks on Drive: True, verify ok=True []
+  log: save.dat in g1: the file changed while version 20261224-124705-000001 was fetched, so the local file was kept;
+
+touch_after_the_first_delete: The touch comes when the offload has already removed one batch.
+  ran beside each other: True
+  touch {'container': 'g1', 'idle_days': 0.0}
+  cleaner done {'actions': [{'container': 'g1', 'txn': 1, 'files': 1, 'bytes': 3000, 'state': 'PARTIAL', 'cancelled': [('b.bin', 'cancelled'), ('save.dat', 'cancelle
+  state PARTIAL, locked 1, pinned 0, managed 1, attention None, files [('.hotswap-id', 'SYNCED'), ('a.bin', 'EVICTED'), ('b.bin', 'SYNCED'), ('save.dat', 'SYNCED')]
+  verify ok=True []
+  after a restore state LOCAL, locked 0, pinned 0, managed 1, attention None, verify ok=True []
+
+room_for_a_restore: A restore needs room; the container that would make it is started meanwhile.
+  ran beside each other: True
+  restore {'job': 2, 'state': 'failed', 'result': None, 'needed_bytes': 4185304, 'files': 1, 'error': {'code': 'area_full', 'message': 'area full: making room did not free enough', 'data': {}}}
+  idle: state LOCAL, locked 0, pinned 0, managed 1, attention None
+  big: state OFFLOADED, locked 1, pinned 0, managed 1, attention None, verify ok=True []
+
+client_gone_while_at_work: The client of a history-restore goes away after it started: during the copy on Drive.
+  ran beside each other: True
+  the disk holds the old version, verify ok=True []
+  log ['`hotswap history-restore` (23f0f4e1-e861-48be-be5d-8bfeadb9aed8) had started before the one who asked went away, so it ran to its ', 'save.dat in g1 put back from history version 20261224-124706-000001']
+
+client_of_a_job_gone: The client of `offload`, `restore`, `make-room` goes away while the job is still in the queue (they queue a job, they do not wait
+  ran beside each other: True
+  offload: before state LOCAL, locked 0, pinned 0, managed 1, attention None, the client is gone, then state OFFLOADED, locked 1, pinned 0, managed 1, attention None
+  restore: before state OFFLOADED, locked 1, pinned 0, managed 1, attention None, the client is gone, then state LOCAL, locked 0, pinned 0, managed 1, attention None
+  make-room: before state LOCAL, locked 0, pinned 0, managed 1, attention None, the client is gone, then state OFFLOADED, locked 1, pinned 0, managed 1, attention None
+
+client_gone_between_two_turns: `resolve --action restore` has its turn, then waits for its own job; the client goes away in that wait.
+  ran beside each other: True
+  state LOCAL, locked 0, pinned 0, managed 1, attention None, verify ok=True []
+  log ['`hotswap resolve` (g1) had started before the one who asked went away, so it ran to its end: done']
+
+many_waiting_clients_leave: 40 commands wait, all clients go away at once, the daemon is still busy: does a thread or a lock stay behind?
+  ran beside each other: True
+  waiting 40, after they left 0, the next command took 0.08 s, state LOCAL, locked 0, pinned 0, managed 1, attention None
+
+program_opens_it_during_the_download: A program opens the file only while the older version is being fetched, and writes after the restore has answered.
+  ran beside each other: True
+  restore Refused('save.dat in g1: ? (pid 4242, fd) opened the file while the older version was being fetched. Your file
+  after the program wrote and closed: the disk holds the save, the save is on Drive: True
+
+real_program_and_the_real_proc_scan: A real child process keeps the file open; the daemon looks in the real /proc.
+  ran beside each other: True
+  restore Refused('save.dat in g1 is open in python3 (pid 2188675, fd): nothing was restored. A program that keeps the f
+  after the program wrote and closed: the disk holds the save, the save is on Drive: True
+
+program_only_in_the_folder: A shell sits in the container folder and a launcher holds another file: the restore goes ahead.
+  ran beside each other: True
+  restore {'restored': 'save.dat', 'version': '20261224-124721-000001', 'container': 'g1', 'replaced_local': True, 'loca
+  the disk holds the old version
+
+locked_container_with_the_file_open: The container is PARTIAL (locked, the file still local) and a program still holds the file from before the lock.
+  ran beside each other: True
+  container PARTIAL locked=1
+  restore while held: Refused('save.dat in g1 is open in ? (pid 4242, fd): nothing was restored. A program that keeps the file open 
+  after the program closed: {'restored': 'save.dat', 'version': '20261224-124721-000001', 'container': 'g1', 'replaced
+

@@ -2,7 +2,7 @@
 with one small write (touch, launch, notices --ack, reload, go-live, cancel) and the other actions of resolve, undo and hook.
 
 As in audit_probe.py: one side is held at a step, the other runs, the first goes on, and what is there afterwards is printed.
-It judges nothing and is not part of the suite (docs/REPORT-lock-all-writers.md).
+It judges nothing and is not part of the suite (docs/reports/REPORT-lock-all-writers.md).
 
 usage:  python3 -m tests.harness.audit_probe_small [name...]
 """

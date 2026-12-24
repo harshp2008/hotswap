@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Write one experiment record under docs/experiments/ after a test run (date, time, metadata, exact counts, revert hash)."""
+"""Write one experiment record under docs/experiments/ after a test run (date, time, the machine, metadata, exact counts,
+revert hash)."""
 import argparse
 import datetime as dt
 import os
@@ -12,6 +13,46 @@ import xml.etree.ElementTree as ET
 def git(*a: str) -> str:
     r = subprocess.run(["git", *a], capture_output=True, text=True)
     return r.stdout.strip()
+
+
+def _read(path: str) -> str:
+    try:
+        with open(path, encoding="utf-8", errors="replace") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def _out(*cmd: str) -> str:
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        return ""
+
+
+def machine() -> list[str]:
+    """The laptop the run was on, collected (never typed in): hostname, model, CPU, cores and threads, RAM, OS, GNOME, kernel,
+    tools, and the load when the record is written."""
+    cpu = next((ln.split(":", 1)[1].strip() for ln in _read("/proc/cpuinfo").splitlines() if ln.startswith("model name")), "?")
+    lscpu = dict((k.strip(), v.strip()) for k, v in (ln.split(":", 1) for ln in _out("lscpu").splitlines() if ":" in ln))
+    try:
+        cores = int(lscpu.get("Core(s) per socket", "0")) * int(lscpu.get("Socket(s)", "1"))
+    except ValueError:
+        cores = 0
+    mem = next((int(ln.split()[1]) for ln in _read("/proc/meminfo").splitlines() if ln.startswith("MemTotal:")), 0)
+    osr = next((ln.split("=", 1)[1].strip('"') for ln in _read("/etc/os-release").splitlines()
+                if ln.startswith("PRETTY_NAME=")), "?")
+    model = _read("/sys/devices/virtual/dmi/id/product_name").strip() or "?"
+    rclone = (_out("rclone", "version").splitlines() or ["no rclone"])[0]
+    load = " / ".join(f"{x:.2f}" for x in os.getloadavg())
+    return ["## Machine", "",
+            "| | |", "|---|---|",
+            f"| hostname | `{platform.node()}` ({model}) |",
+            f"| CPU | {cpu}, {cores or '?'} cores, {os.cpu_count()} threads |",
+            f"| RAM | {mem / 1024 / 1024:.1f} GiB |",
+            f"| OS | {osr}, {_out('gnome-shell', '--version') or 'no GNOME Shell'}, kernel {platform.release()} |",
+            f"| tools | Python {platform.python_version()}, {rclone} |",
+            f"| load when written | {load} (1 / 5 / 15 min) |", ""]
 
 
 def main() -> int:
@@ -63,6 +104,7 @@ def main() -> int:
         f"- **Revert commit hash (last state before this run):** `{head}`" + (f"; its parent is `{prev}`" if prev else ""),
         "- **Mode:** all tests run on throwaway areas under `/tmp/hotswap-sandbox.*`; modes observe/dry-run/live on throwaway data only; fake Drive and local-folder rclone only",
         "",
+    ] + machine() + [
         "## Counts (exact)",
         "",
         f"| tests run | passed | failed | errors | skipped |",

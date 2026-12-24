@@ -20,4 +20,4 @@ B46 fixed, B47 open; D38, D39.
 
 ## Checks
 
-`/mnt/hotswap` and the real home matched their baselines at every check. Report: `docs/REPORT-phase7-prep.md`.
+`/mnt/hotswap` and the real home matched their baselines at every check. Report: `docs/reports/REPORT-phase7-prep.md`.

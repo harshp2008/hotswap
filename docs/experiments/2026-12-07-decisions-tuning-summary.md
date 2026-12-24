@@ -27,4 +27,4 @@ B40 to B45 (45 in total in `docs/BUGS.md`); D34 to D37 (`docs/DECISIONS.md`).
 
 ## Checks
 
-`/mnt/hotswap` and the real home were identical to their baselines at every check. Report: `docs/REPORT-decisions-tuning.md`.
+`/mnt/hotswap` and the real home were identical to their baselines at every check. Report: `docs/reports/REPORT-decisions-tuning.md`.
