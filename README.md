@@ -2,14 +2,16 @@
 
 A background service that keeps a fixed-size storage area on a Linux laptop (games, projects, other big folders) backed by Google Drive. When the area runs low on space it offloads whole idle folders to Drive, and it brings them back when you launch one or ask for it. Every automatic change is written down before it happens, and a local file is deleted only after Drive is proven to hold an identical copy, so a crash, a killed process or a network drop never loses a file.
 
-**State (24 Dec 2026): core daemon and command line built and heavily tested; not yet run on the real partition.** There is no GUI yet. See [docs/STATUS.md](docs/STATUS.md) for the full picture.
+**State (24 Dec 2026): core daemon and command line built and heavily tested; installed and set up on the real partition in
+dry-run, the first real run ([docs/PHASE7-RUNBOOK.md](docs/PHASE7-RUNBOOK.md)) not yet done.** There is no GUI yet. See
+[docs/STATUS.md](docs/STATUS.md) for the full picture.
 
 ## What works today
 
 - `hotswapd`, the daemon: owns all state (SQLite, WAL, `synchronous=FULL`), a write-ahead journal with a state machine, crash recovery, and every Drive write (through `rclone`).
 - `hotswap`, the command line, talking to the daemon over a Unix socket: register containers, offload, restore, pin (`keep`), `run` (the launch wrapper: restores a container if needed, then starts the program), `verify`, `history-restore`, `rebuild`, `resolve`, `notices`, `go-live`, `scan-stats` and more.
 - Three modes: `observe`, `dry-run` and `live`. `live` can only be switched on with `hotswap go-live`.
-- Drive history: every overwrite or removal on Drive first moves the old copy aside, with limits by age and size, and the newest version is never purged.
+- Drive history: every overwrite or removal on Drive first moves the old copy aside, with limits by age and size, and the newest version is never purged. `history-restore --replace-local` brings an older version back over the local file, and refuses while a program has that file open.
 - Clock safety: forward and backward clock jumps are detected and taken off idle time; an unclear jump holds automatic offloads.
 - Desktop entries and onboarding/offboarding hooks for games and apps that live in the area.
 
@@ -46,7 +48,7 @@ The packaged systemd unit (`packaging/systemd/hotswapd.service`) and `hotswap se
 scripts/run_suite.sh suite
 ```
 
-Everything the tests create lives under `/tmp/hotswap-sandbox.*` and is removed afterwards; the real area is only read, by `scripts/check_real_area_untouched.sh`. `scripts/record_experiment.py` writes the run's record into `docs/experiments/`.
+Everything the tests create lives under `/tmp/hotswap-sandbox.*` and is removed afterwards; the real area is only read, by `scripts/check_real_area_untouched.sh`. `scripts/record_experiment.py` writes the run's record, with the machine it ran on, into `docs/experiments/`. `python3 -m tests.harness.runbook_rehearsal` runs every command of the runbook against a throwaway area.
 
 ## Layout
 
@@ -56,7 +58,7 @@ Everything the tests create lives under `/tmp/hotswap-sandbox.*` and is removed 
 | `tests/` | The suite, plus `tests/harness/` (fake Drive, fake area, fault injection, campaign, probes) |
 | `scripts/` | Suite runner, experiment recorder, transfer measurement, safety checks for the real area and home |
 | `packaging/` | systemd unit and the `hotswap-before-launch` helper |
-| `docs/` | Design, status, decisions, bugs, runbook, one report per work run, and experiment records. Start at [docs/README.md](docs/README.md) |
+| `docs/` | Design, status, decisions, bugs, runbook; one report per work run in `docs/reports/`; experiment records in `docs/experiments/` (index: [docs/experiments/README.md](docs/experiments/README.md)). Start at [docs/README.md](docs/README.md) |
 
 ## License
 
