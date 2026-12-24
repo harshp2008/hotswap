@@ -19,7 +19,7 @@
 **Two small gaps are left in B91, both found in Stage 4 and both already in `main`.** I fixed neither, because each needs a
 choice of yours (below). Until then: close the program that writes the file before you type `history-restore`.
 
-**Needs your decision**
+**Needs your decision** (decided on 2026-12-24: 1 option B, built in run fix-b96-docs, D85; 2 option A, D86; 3 option A, D87)
 
 1. **B96: a program that keeps the file open.** Example: the game opened `save.dat` at its start and keeps it open. You type
    `history-restore --replace-local`; the old version is put in place. An hour later the game writes its save into the file it still
@@ -88,7 +88,7 @@ Four new campaign steps: `restore-save`, `planned-use`, `ack`, `client-gone`. Wi
 
 ## Stage 4
 
-`python3 -m tests.harness.audit_probe_fixes`, ten forced cases, output in `experiments/2026-12-20-fix-b91-b94-stage4-probe.txt`.
+`python3 -m tests.harness.audit_probe_fixes`, ten forced cases, output in `../experiments/2026-12-20-fix-b91-b94-stage4-probe.txt`.
 
 | case | what happened |
 |---|---|
@@ -110,9 +110,9 @@ the cases of B91 to B94 now end well and the others are as before. One case ther
 
 | | |
 |---|---|
-| run record | `experiments/2026-12-20-fix-b91-b94-summary.md` |
-| suites | `experiments/2026-12-20-0821-fix-b91-b94-stage0-main.md`, `2026-12-20-0904-fix-b91-b94-final-1.md` and `-final-2.md` (1 failed), `2026-12-20-0956-fix-b91-b94-final-3.md`, `2026-12-20-0956-fix-b91-b94-final-4.md` |
-| failures before the fix | `experiments/2026-12-20-fix-b91-b94-before.txt` |
-| mutations, campaign with a fix off | `experiments/2026-12-20-fix-b91-b94-mutations.txt`, `2026-12-20-fix-b91-b94-campaign-fix-off.txt` |
-| Stage 4 | `experiments/2026-12-20-fix-b91-b94-stage4-probe.txt`, `-audit-probe-after.txt`, `-audit-probe-small-after.txt` |
+| run record | `../experiments/2026-12-20-fix-b91-b94-summary.md` |
+| suites | `../experiments/2026-12-20-0821-fix-b91-b94-stage0-main.md`, `2026-12-20-0904-fix-b91-b94-final-1.md` and `-final-2.md` (1 failed), `2026-12-20-0956-fix-b91-b94-final-3.md`, `2026-12-20-0956-fix-b91-b94-final-4.md` |
+| failures before the fix | `../experiments/2026-12-20-fix-b91-b94-before.txt` |
+| mutations, campaign with a fix off | `../experiments/2026-12-20-fix-b91-b94-mutations.txt`, `2026-12-20-fix-b91-b94-campaign-fix-off.txt` |
+| Stage 4 | `../experiments/2026-12-20-fix-b91-b94-stage4-probe.txt`, `-audit-probe-after.txt`, `-audit-probe-small-after.txt` |
 | runbook | step 3.3 (Ctrl-C), step 4.7 (a save during `history-restore`) |

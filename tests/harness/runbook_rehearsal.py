@@ -5,7 +5,7 @@ in a sandbox (`/tmp/hotswap-sandbox.*`, made and removed by tests/harness/sandbo
 real `rclone` binary talks to it), and HOME and the XDG folders point into the sandbox. The mount check is faked in the two
 commands only (`os.path.ismount` and the UUID/label lookup of hotswap.area), from a flag file that `sudo umount` / `sudo mount`
 remove and create. What needs the real partition, sudo, pipx or GNOME is not run and says so. After each command the transcript
-shows the runbook's "Expect" paragraph next to the real output; it judges nothing (docs/REPORT-fix-b96-docs.md).
+shows the runbook's "Expect" paragraph next to the real output; it judges nothing (docs/reports/REPORT-fix-b96-docs.md).
 
 With --owner-state, two small folders named like the owner's (`MetroLastLightRedux`, `Watch Dogs 2`) are put in `Games` and
 registered before step 3.1, as on the real partition since 20 December.

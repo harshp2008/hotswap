@@ -1,4 +1,4 @@
-"""hardening-bundle, Stage 4: three behaviours that were analysed and left as they are (docs/REPORT-hardening-bundle.md).
+"""hardening-bundle, Stage 4: three behaviours that were analysed and left as they are (docs/reports/REPORT-hardening-bundle.md).
 
 (a) after the clock is set back, a container changed "in the future" stays "recently changed" until the date catches up
     (D63, on the side of keeping): the cleaner finds no candidate and even a manual offload is refused;

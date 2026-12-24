@@ -11,9 +11,9 @@ failed attempts on crash-safety code" was never triggered.
 
 | Run | Record | Run | Passed | Failed | Skipped |
 |---|---|---|---|---|---|
-| Stage 0, `main` after the merge | `experiments/2026-12-07-0034-stage0-main-merge.md` | 398 | 397 | 0 | 1 |
-| Stage 1, phase 5 | `experiments/2026-12-07-0045-stage1-phase5.md` | 430 | 429 | 0 | 1 |
-| Final, all stages | `experiments/2026-12-07-0141-phase5-6-5b-final.md` | 485 | 472 | 0 | 13 |
+| Stage 0, `main` after the merge | `../experiments/2026-12-07-0034-stage0-main-merge.md` | 398 | 397 | 0 | 1 |
+| Stage 1, phase 5 | `../experiments/2026-12-07-0045-stage1-phase5.md` | 430 | 429 | 0 | 1 |
+| Final, all stages | `../experiments/2026-12-07-0141-phase5-6-5b-final.md` | 485 | 472 | 0 | 13 |
 
 The 13 skips are: the single-seed replay test (needs `HOTSWAP_RANDOM_SEED`) and the 12 tests of `tests/test_real_drive.py`,
 which only run when `HOTSWAP_REAL_DRIVE_BASE` names a `HotSwap-TEST-<timestamp>` folder. Those 12 passed against the real
@@ -24,7 +24,7 @@ folders): unchanged before and after every stage and around the final run.
 
 ### Stage 0: merge and scope
 `review-fixes` merged into `main` locally (no push), suite green. Scope of the three phases written to
-`experiments/2026-12-07-scope-phase5-6-5b.md`.
+`../experiments/2026-12-07-scope-phase5-6-5b.md`.
 
 ### Stage 1 / phase 5: launch wrapper and locking edge cases (commit `13f5d56`)
 - `hotswap run <container|path> -- <command>` (`hotswap/launch.py`): resolves a path inside a container, refuses when
@@ -37,7 +37,7 @@ folders): unchanged before and after every stage and around the final run.
 - B23 fixed (a config pin left a marker that outlived it).
 
 ### Stage 2 / phase 6: real Drive (commit `4c91be9`)
-Details and every number are in `experiments/2026-12-07-0139-stage2-real-drive.md`. One throwaway folder
+Details and every number are in `../experiments/2026-12-07-0139-stage2-real-drive.md`. One throwaway folder
 (`HotSwap-TEST-20261207-004613`), 25 MB uploaded, removed with a verified listing. The model agreed with real Drive on
 copy/verify/download, the server-side history move, restore, the refusal to delete a file whose Drive copy changed,
 interrupted upload (nothing under the final name), duplicate-name refusal, odd and case-variant names, and Google-native

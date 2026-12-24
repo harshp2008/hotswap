@@ -2,7 +2,7 @@
 Run fix-b96-docs added the last four cases (B96: a program that holds the file during `history-restore`).
 
 As in audit_probe_small.py: one side is held at a step, the other runs, and what is there afterwards is printed. It judges
-nothing and is not part of the suite (docs/REPORT-fix-b91-b94.md).
+nothing and is not part of the suite (docs/reports/REPORT-fix-b91-b94.md).
 
 usage:  python3 -m tests.harness.audit_probe_fixes [name...]
 """

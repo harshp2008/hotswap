@@ -51,7 +51,7 @@ refused with `file_changed`, which follows from the owner's rule for B90.
 ## Bugs and decisions
 
 B85 to B90 fixed (D79, D80). B91 to B95 new, open. B81 open, watch after the first real run.
-NEEDS_DECISION: two, in `../REPORT-lock-all-writers.md`.
+NEEDS_DECISION: two, in `../reports/REPORT-lock-all-writers.md`.
 
 ## Real area and home
 
