@@ -268,7 +268,7 @@ def _registered(api, path: str):
 
 
 def add(api, appid: str, *, games_dir: str, steam_root: str | None = None, delete_original: bool = False,
-        say=print) -> dict:
+        max_bytes: int | None = None, say=print) -> dict:
     app = find_app(appid, steam_root or default_steam_root())
     target = os.path.join(games_dir, app["installdir"])
     staging = os.path.join(games_dir, INCOMING + app["installdir"])
@@ -300,6 +300,10 @@ def add(api, appid: str, *, games_dir: str, steam_root: str | None = None, delet
         if busy:
             raise HotswapError(f"{app['name']} is in use by {', '.join(busy[:5])}: quit the game first", code="in_use")
         size = tree_size(src)
+        if max_bytes and size > max_bytes:
+            raise HotswapError(f"{app['name']} is {size / (1 << 30):.2f} GiB, more than hotswap takes in one container "
+                               f"({max_bytes / (1 << 30):.0f} GiB, eviction.max_container_gb): left where it is",
+                               code="too_large")
         _check_free(api, size)
         if os.path.lexists(staging):
             say(f"removing the unfinished copy {staging} of an earlier attempt")

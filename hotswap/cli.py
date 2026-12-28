@@ -406,7 +406,12 @@ def steam_cmd(cl, a) -> int:
                 print(f"{r['appid']:>9}  {r['where']:<8}  {r['name']}  ({r['common']})")
             return 0
         if a.steam_op == "add":
-            res = steam.add(api, a.appid, games_dir=games, steam_root=root, delete_original=a.delete_original, say=say)
+            try:
+                max_gb = load_config(default_config_path(), live_allowed=True).eviction.max_container_gb
+            except ConfigError:
+                max_gb = default_config().eviction.max_container_gb
+            res = steam.add(api, a.appid, games_dir=games, steam_root=root, delete_original=a.delete_original,
+                            max_bytes=int(max_gb * (1 << 30)), say=say)
         else:
             res = steam.remove(api, a.appid, games_dir=games, steam_root=root, delete_area_copy=a.delete_area_copy, say=say)
     except HotswapError as e:

@@ -99,7 +99,7 @@ def test_add_moves_links_registers_syncs_and_verifies(s):
     assert not os.path.exists(s.old) and os.path.islink(s.game)
 
 
-@pytest.mark.parametrize("why", ["downloading", "flags", "in_use", "full", "target_exists"])
+@pytest.mark.parametrize("why", ["downloading", "flags", "in_use", "full", "target_exists", "too_large"])
 def test_add_refuses_and_leaves_the_game_alone(s, why, monkeypatch):
     before = listing(s.game)
     p = None
@@ -117,11 +117,13 @@ def test_add_refuses_and_leaves_the_game_alone(s, why, monkeypatch):
     elif why == "full":
         monkeypatch.setattr(steam, "tree_size", lambda root: 10 << 30)
         want = "area_full"
+    elif why == "too_large":
+        want = "too_large"
     else:
         os.makedirs(s.target)
         want = "exists"
     try:
-        assert code(s.add) == want
+        assert code(s.add, max_bytes=(1 * MB if why == "too_large" else None)) == want
     finally:
         if p:
             p.kill()
