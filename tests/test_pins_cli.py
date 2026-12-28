@@ -151,6 +151,7 @@ def test_every_cli_subcommand_is_exercised(served, capsys, monkeypatch):
     ok("doctor")
     assert ok("verify", "g1")["result"]["result"]["ok"] is True      # its own tests: test_integrity_verify.py
     assert ok("verify", "--all")["result"]["result"]["ok"] is True
+    assert ok("steam", "list", "--steam-root", os.path.join(e.root, "no-steam")) == []     # its own tests: test_steam.py
     cfgp = os.path.join(e.root, "reload.toml")                # a real file: with none, reload would load the DEFAULT config
     open(cfgp, "w").write(f'[area]\nmount = "{e.area}"\nsize_gb = {e.capacity / (1 << 30)}\ndrive_remote = "fake:HotSwap"\n'
                           'require_mountpoint = false\n[mode]\nmode = "live"\n[eviction]\nlow_free_gb = 0.0078\n'
