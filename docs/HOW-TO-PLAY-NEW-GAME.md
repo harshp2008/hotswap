@@ -9,13 +9,22 @@ on Drive, and when the disk runs low it removes the local copy of a game you hav
 (`hotswap restore`) downloads it and checks every file. Your **saves are never touched**: they are not inside the game
 folder (see "Where your saves are" below), and hotswap only ever offloads the game folder.
 
-hotswap only does something while its daemon runs. Start it in a terminal and leave that terminal open:
+hotswap's daemon runs as a systemd user service (since 2026-12-29): it starts at boot, before you log in (linger is on),
+and restarts itself if it crashes. You do not need a terminal for it.
 
 ```bash
-hotswapd
+systemctl --user status hotswapd       # is it running?
+hotswap status                          # what is it doing?
+journalctl --user -u hotswapd -n 50     # its log
+systemctl --user restart hotswapd       # only when no offload or restore is running (hotswap jobs)
+systemctl --user disable --now hotswapd # stop it and keep it from starting at boot
 ```
 
-(It is not yet a system service; that is phase 8.)
+At boot it waits up to 2 minutes for `/mnt/hotswap` to be mounted (a local drop-in:
+`~/.config/systemd/user/hotswapd.service.d/wait-for-area.conf`). After every reboot it pauses *automatic* offloads until you
+check the date and run `hotswap resolve --action clock-ok` (or for 24 hours); offloading and restoring by hand still work.
+
+The daemon runs the code in the repo folder (`pipx install --editable`): do not switch branches there while it runs.
 
 ## A Steam game (bought on Steam, played through Heroic or Steam)
 
@@ -65,6 +74,8 @@ hotswap verify "<Game>"
 Do **not** do this for Watch Dogs 2.
 
 ## Playing a game that was offloaded
+
+MetroLastLightRedux is offloaded since 2026-12-29 (20.48 GB freed). To play it again: `hotswap restore MetroLastLightRedux`.
 
 Heroic cannot bring a game back by itself (it checks that the game's files exist before it runs anything). So:
 

@@ -6,6 +6,13 @@ date was checked against Google and Cloudflare; Metro verified (OK 57); `go-live
 offloaded, restored, verified (OK 5) and unregistered. Mode stays `live`. `hotswap steam add|remove|list` built and tested in
 the sandbox (`tests/test_steam.py`); how to use it: `docs/HOW-TO-PLAY-NEW-GAME.md`. Revert point: `aafbefd`.
 
+**2026-12-29:** final suite 2 on `f89ecb6`: 2250 run, 2232 passed, 0 failed, 18 skipped
+(`docs/experiments/2026-12-29-0004-steam-onboard-final-2.md`). Pacify (Steam app 967050) moved with `hotswap steam add`:
+118 files checked, 119 uploaded (5 973 750 230 bytes), verify OK; original kept as
+`steamapps/common/.hotswap-old-Pacify`; its `compatdata` checksum unchanged. MetroLastLightRedux verified (OK 57) and
+offloaded on the owner's yes: 56 of 56 files, 20 480 782 210 bytes freed (area 30 -> 48.6 GiB free). hotswapd now runs
+as the systemd user unit (enabled, active, linger on) with a local wait-for-mount drop-in; phase 8 done.
+
 Last updated 2026-12-20, after run fix-b91-b94. Final suites: `docs/experiments/2026-12-20-0956-fix-b91-b94-final-3.md` and
 `docs/experiments/2026-12-20-0956-fix-b91-b94-final-4.md` (2234 / 2216 / 0 / 0 / 18 and 2234 / 2216 / 0 / 0 / 18: run / passed / failed / errors / skipped).
 Update 2026-12-24: `fix-b91-b94` is now fast-forward merged, so `main` is at `6dd795f`; the repository is on GitHub (`harshp2008/hotswap`, every branch pushed). Before that, `main` was at `21d7ac4` (`lock-writers` merged); report:
@@ -44,7 +51,6 @@ Update 2026-12-24: `fix-b91-b94` is now fast-forward merged, so `main` is at `6d
 
 - Phases 8 to 12: GUI, Nautilus extension, mount view, restic snapshots, git catalog.
 - Packed mode for trees of many small files: only measured.
-- Installing the systemd unit, `loginctl enable-linger` (sudo), and `hotswap setup-area` on the real partition: you do these.
   Nothing in any test run writes to `/mnt/hotswap`, `~/.local/share/applications` or `~/.local/bin` (checked before and after).
 - Your Wine game setup in `/mnt/hotswap/_unmanaged` is outside hotswap. Heroic: it cannot restore an offloaded game on launch (its file checks run before launch options, see the steam-onboard record): restore by hand. Updates, verify and uninstall of a symlinked Steam game are not yet seen on a real game.
 
@@ -52,7 +58,7 @@ Update 2026-12-24: `fix-b91-b94` is now fast-forward merged, so `main` is at `6d
 
 1. **Your steps:** the real save test with Pacify and the first real `hotswap steam add` (steps in the steam-onboard record
    and `docs/HOW-TO-PLAY-NEW-GAME.md`); then runbook 4.9 (remove the trial folder and launcher) when you like.
-2. Phase 8: the systemd unit and linger.
+2. The real save test with Pacify (offload, restore, compare the `compatdata` checksum): needs your yes.
 3. Build the quarantine before the first container that holds irreplaceable data (D57).
 4. Decide the three questions of `docs/REPORT-fix-b91-b94.md`: `history-restore` while a program has the file open (B96), the last
    microseconds before the replacement (B97), and Ctrl-C on commands that queue a job. None blocks step 1. After the first real run,
