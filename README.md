@@ -18,7 +18,7 @@ A background service that keeps a fixed-size storage area on a Linux laptop (gam
 
 ## Not built yet
 
-- Phases 8 to 12: the systemd unit and linger, the GUI, the Nautilus extension, the mount view, restic snapshots and the git catalog.
+- Phases 9 to 12 (phase 8, the systemd user unit with linger, is installed on this laptop since 2026-12-29): the GUI, the Nautilus extension, the mount view, restic snapshots and the git catalog.
 - The quarantine for containers that hold irreplaceable data (designed, decision D57).
 - Packed mode for trees of many small files (only measured).
 
