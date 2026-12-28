@@ -1,5 +1,11 @@
 # Status
 
+**Update 2026-12-28: live on the real partition** (branch `steam-onboard`, record
+`docs/experiments/2026-12-28-2319-phase7-live-trial-and-steam.md`). The clock hold after the reboot was cleared after the
+date was checked against Google and Cloudflare; Metro verified (OK 57); `go-live --check` 10 x ok; `go-live`; `hotswap-trial`
+offloaded, restored, verified (OK 5) and unregistered. Mode stays `live`. `hotswap steam add|remove|list` built and tested in
+the sandbox (`tests/test_steam.py`); how to use it: `docs/HOW-TO-PLAY-NEW-GAME.md`. Revert point: `aafbefd`.
+
 Last updated 2026-12-20, after run fix-b91-b94. Final suites: `docs/experiments/2026-12-20-0956-fix-b91-b94-final-3.md` and
 `docs/experiments/2026-12-20-0956-fix-b91-b94-final-4.md` (2234 / 2216 / 0 / 0 / 18 and 2234 / 2216 / 0 / 0 / 18: run / passed / failed / errors / skipped).
 Update 2026-12-24: `fix-b91-b94` is now fast-forward merged, so `main` is at `6dd795f`; the repository is on GitHub (`harshp2008/hotswap`, every branch pushed). Before that, `main` was at `21d7ac4` (`lock-writers` merged); report:
@@ -32,19 +38,20 @@ Update 2026-12-24: `fix-b91-b94` is now fast-forward merged, so `main` is at `6d
 | b83-b84 | A change dated in the future is uploaded as soon as it is stable, and still counts as recent for the cleaner (B83, D77); `history-restore` takes turns with the daemon's syncs (B84, D78); every command checked for running beside the daemon: 9 of 32 still can, B85 to B89 found, B90 a side effect, all open; campaign steps `future-save` and `overlap-restore` | `docs/REPORT-b83-b84.md`, `tests/test_b83_future_dated.py`, `test_history_restore_overlap.py`, `tests/harness/audit_probe.py`, `mutate.py`, `docs/experiments/2026-12-20-b83b84-summary.md` |
 | lock-writers | The nine commands that still ran beside the daemon take turns with it (B85 to B89, D79); `history-restore` stops when the file changed while it waited (B90, D80); the small writes and the other actions of `resolve`, `undo` and `hook` forced beside the daemon: B91 to B95 found, open; campaign step `overlap-command` | `docs/REPORT-lock-all-writers.md`, `tests/test_lock_writers.py`, `tests/harness/audit_probe_small.py`, `mutations_lock_writers.json`, `docs/experiments/2026-12-20-lockwriters-summary.md` |
 | fix-b91-b94 | `history-restore` keeps a file that was saved while it worked (B91, D81); `touch` and `hotswap run` cancel a planned automatic offload (B92, D82); `notices --ack` marks only what it showed (B93, D83); a command whose client went away before its turn does nothing (B94, D84); B96, B97 found, open; campaign steps `restore-save`, `planned-use`, `ack`, `client-gone` | `docs/REPORT-fix-b91-b94.md`, `tests/test_fix_b91_b94.py`, `tests/harness/audit_probe_fixes.py`, `mutations_b91_b94.json`, `docs/experiments/2026-12-20-fix-b91-b94-summary.md` |
+| steam-onboard | Phase 7 live trial on `/mnt/hotswap` and the real Drive (the throwaway container only); `hotswap steam add/remove/list`: checked copy of a Steam/Heroic-Steam game into `Games/`, symlink back, register, sync, verify, and the reverse; saves in `compatdata` shown unchanged through offload and restore (sandbox) | `docs/experiments/2026-12-28-2319-phase7-live-trial-and-steam.md`, `tests/test_steam.py`, `docs/HOW-TO-PLAY-NEW-GAME.md` |
 
 ## Not built on purpose
 
-- Phases 7 to 12: GUI, Nautilus extension, mount view, restic snapshots, git catalog.
+- Phases 8 to 12: GUI, Nautilus extension, mount view, restic snapshots, git catalog.
 - Packed mode for trees of many small files: only measured.
 - Installing the systemd unit, `loginctl enable-linger` (sudo), and `hotswap setup-area` on the real partition: you do these.
   Nothing in any test run writes to `/mnt/hotswap`, `~/.local/share/applications` or `~/.local/bin` (checked before and after).
-- Your Wine game setup in `/mnt/hotswap/_unmanaged` is outside hotswap; Heroic's four open behaviours with hotswap stay unverified.
+- Your Wine game setup in `/mnt/hotswap/_unmanaged` is outside hotswap. Heroic: it cannot restore an offloaded game on launch (its file checks run before launch options, see the steam-onboard record): restore by hand. Updates, verify and uninstall of a symlinked Steam game are not yet seen on a real game.
 
 ## To do next
 
-1. **Your steps: the runbook, steps 0 and 1, then 2 to 4** (`docs/PHASE7-RUNBOOK.md`, the real first run); paste the outputs
-   back. (`fix-b91-b94` is already merged into `main`.)
+1. **Your steps:** the real save test with Pacify and the first real `hotswap steam add` (steps in the steam-onboard record
+   and `docs/HOW-TO-PLAY-NEW-GAME.md`); then runbook 4.9 (remove the trial folder and launcher) when you like.
 2. Phase 8: the systemd unit and linger.
 3. Build the quarantine before the first container that holds irreplaceable data (D57).
 4. Decide the three questions of `docs/REPORT-fix-b91-b94.md`: `history-restore` while a program has the file open (B96), the last
