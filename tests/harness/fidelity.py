@@ -30,6 +30,7 @@ def _sha256(path: str) -> str:
 
 
 def xattrs(path: str) -> dict:
+    """The extended attributes of a path."""
     try:
         names = os.listxattr(path, follow_symlinks=False)
     except OSError as e:
@@ -48,6 +49,7 @@ def xattrs(path: str) -> dict:
 
 
 def is_sparse(st) -> bool:
+    """Does the file have holes?"""
     return stat.S_ISREG(st.st_mode) and st.st_blocks * 512 < st.st_size
 
 
@@ -99,6 +101,7 @@ def _dir_xattrs(full: str, mode: int) -> dict:
 
 
 def compare(before: dict, after: dict, *, fields=FIELDS, ignore=()) -> list:
+    """The differences between two tree snapshots."""
     diffs = []
     for rel in sorted(set(before) | set(after)):
         if rel in ignore:

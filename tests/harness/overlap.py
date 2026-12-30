@@ -82,6 +82,7 @@ def drive_like_google(fd) -> dict:
 
 
 class Pair:
+    """Two actions on one container, the second started while the first is stopped at a chosen point."""
     def __init__(self, e, cid: str, *, first: str, point: str, patience: float = PATIENCE_S, typed=None):
         self.typed = typed or (lambda: next(iter(e.svc.handle("sync", {"container": cid})["synced"].values())))
         self.e, self.cid, self.first, self.point, self.patience = e, cid, first, point, patience

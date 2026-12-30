@@ -33,10 +33,12 @@ _NAME = re.compile(r"^/tmp/hotswap-sandbox\.[A-Za-z0-9_]{6,}$")
 
 
 def marker_text(path: str) -> str:
+    """What the marker file of a sandbox must say."""
     return f"created by the hotswap test suite for {path}\n"
 
 
 def create() -> str:
+    """Make a new marked sandbox and return its path."""
     p = tempfile.mkdtemp(prefix="hotswap-sandbox.", dir="/tmp")
     fd = os.open(os.path.join(p, MARKER), os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as fh:
@@ -52,6 +54,7 @@ def _mounts() -> list[str]:
 
 
 def is_ours(path: str) -> tuple[bool, str]:
+    """(may it be removed, why not) for a path."""
     if not _NAME.match(path):
         return False, "name does not match /tmp/hotswap-sandbox.XXXXXX"
     if os.path.realpath(path) != path:
@@ -98,6 +101,7 @@ def _open_locked_dirs(path: str) -> None:
 
 
 def remove(path: str) -> tuple[bool, str]:
+    """Remove a sandbox, only if it is provably ours."""
     ok, why = is_ours(path)
     if not ok:
         return False, why
@@ -110,6 +114,7 @@ def remove(path: str) -> tuple[bool, str]:
 
 
 def clean(dry: bool = False) -> int:
+    """Remove every leftover sandbox that is ours."""
     removed = 0
     for d in sorted(glob.glob(PREFIX + "*")):
         ok, why = is_ours(d)
@@ -130,6 +135,7 @@ def clean(dry: bool = False) -> int:
 
 
 def main(argv: list[str]) -> int:
+    """Command line: create, remove or clean."""
     if not argv:
         print(__doc__)
         return 2

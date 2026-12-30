@@ -27,6 +27,7 @@ TMP = ".fake-tmp"
 
 
 class FakeDrive(Remote):
+    """A `Remote` kept in a local folder, with injectable failures."""
     def __init__(self, root: str, *, strict: bool = True):
         self.root = root
         os.makedirs(root, exist_ok=True)
@@ -64,6 +65,7 @@ class FakeDrive(Remote):
             time.sleep(self.latency)
 
     def fail_next(self, op: str, exc: Exception | None = None, count: int = 1, match: str = "*") -> None:
+        """Make the next matching operations fail."""
         self._fail.append({"op": op, "exc": exc or RemoteError("injected failure"), "count": count, "match": match})
 
     def _maybe_fail(self, op: str, path: str) -> None:
@@ -89,10 +91,12 @@ class FakeDrive(Remote):
 
     # ---- interface -------------------------------------------------------------------------------------------
     def reachable(self) -> bool:
+        """False while offline or with a broken login."""
         self._count("reachable")
         return not self.offline and not self.auth_broken
 
     def lsjson(self, path: str = "", recursive: bool = False) -> list[RemoteEntry]:
+        """List a folder."""
         with self.lock:
             self._count("lsjson", path)
             self._maybe_fail("lsjson", path)
@@ -117,6 +121,7 @@ class FakeDrive(Remote):
             return out
 
     def stat(self, path: str) -> RemoteEntry | None:
+        """One object, or None."""
         with self.lock:
             self._count("stat", path)
             self._maybe_fail("stat", path)
@@ -128,6 +133,7 @@ class FakeDrive(Remote):
             return self._entry(path.strip("/"), full)
 
     def upload(self, local: str, path: str) -> None:
+        """Upload one file."""
         with self.lock:
             self._count("upload", path)
             self._maybe_fail("upload", path)
@@ -155,6 +161,7 @@ class FakeDrive(Remote):
             os.replace(tmp, dst)
 
     def download(self, path: str, local: str) -> None:
+        """Download one file."""
         with self.lock:
             self._count("download", path)
             self._maybe_fail("download", path)
@@ -197,6 +204,7 @@ class FakeDrive(Remote):
             raise RemoteError("batch had failures: " + "; ".join(errors[:5]))
 
     def download_many(self, prefix: str, local_root: str, rels: list[str], *, nbytes: int = 0) -> None:
+        """Download several files; failures are reported after the rest."""
         self._count("download_many", prefix, len(rels))
         errors = []
         for rel in rels:
@@ -212,6 +220,7 @@ class FakeDrive(Remote):
             raise RemoteError("batch had failures: " + "; ".join(errors[:5]))
 
     def moveto(self, src: str, dst: str) -> None:
+        """Move an object."""
         with self.lock:
             self._count("moveto", src, dst)
             self._maybe_fail("moveto", src)
@@ -224,6 +233,7 @@ class FakeDrive(Remote):
             os.replace(s, d)
 
     def copyto(self, src: str, dst: str) -> None:
+        """Copy an object."""
         with self.lock:
             self._count("copyto", src, dst)
             self._maybe_fail("copyto", src)
@@ -250,6 +260,7 @@ class FakeDrive(Remote):
             os.replace(s, d)
 
     def read_bytes(self, path: str) -> bytes:
+        """The content of an object."""
         with self.lock:
             self._count("read", path)
             self._maybe_fail("read", path)
@@ -260,6 +271,7 @@ class FakeDrive(Remote):
                 return fh.read()
 
     def write_bytes(self, path: str, data: bytes) -> None:
+        """Write an object."""
         with self.lock:
             self._count("write", path)
             self._maybe_fail("write", path)
@@ -272,17 +284,21 @@ class FakeDrive(Remote):
             os.replace(tmp, full)
 
     def mkdir(self, path: str) -> None:
+        """Create a folder."""
         os.makedirs(self._p(path), exist_ok=True)
 
     def about(self) -> dict | None:
+        """Space figures of the folder behind the fake."""
         st = os.statvfs(self.root)
         return {"total": st.f_blocks * st.f_frsize, "free": st.f_bavail * st.f_frsize}
 
     # ---- test conveniences -----------------------------------------------------------------------------------
     def exists(self, path: str) -> bool:
+        """Is there an object at `path`?"""
         return os.path.isfile(self._p(path))
 
     def peek(self, path: str) -> bytes:
+        """Read an object without counting an operation."""
         with open(self._p(path), "rb") as fh:
             return fh.read()
 
@@ -301,6 +317,7 @@ class FakeDrive(Remote):
         os.replace(s, d)
 
     def find_in_trash(self, path: str) -> list[str]:
+        """Trashed copies of a path."""
         out = []
         troot = os.path.join(self.root, TRASH)
         for dirpath, _d, files in os.walk(troot):
@@ -312,6 +329,7 @@ class FakeDrive(Remote):
         return out
 
     def all_objects(self, prefix: str = "") -> dict[str, str]:
+        """{path: md5} of everything stored."""
         res = {}
         base = self._p(prefix)
         for dirpath, dirnames, files in os.walk(base):

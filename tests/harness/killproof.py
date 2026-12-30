@@ -35,6 +35,7 @@ def stop(w: dict) -> None:
 
 
 def journal_rows(db_path: str) -> str:
+    """The journal of a database as text, for an evidence report."""
     out = []
     try:
         conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True, timeout=5)
@@ -50,6 +51,7 @@ def journal_rows(db_path: str) -> str:
 
 
 def listing(root: str) -> str:
+    """A tree as text, for an evidence report."""
     out = []
     for dp, dirs, files in os.walk(root):
         for n in sorted(dirs + files):

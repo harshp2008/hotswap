@@ -49,6 +49,7 @@ def _write_line(path: str, line: str) -> None:
 
 
 def arm() -> None:
+    """Start counting write steps."""
     global _armed
     _armed = True
 
@@ -207,6 +208,7 @@ class _Conn(sqlite3.Connection):
     WRITES = ("INSERT", "UPDATE", "DELETE", "REPLACE", "CREATE", "DROP", "ALTER")
 
     def execute(self, sql, *a, **k):
+        """Run a statement, treating a commit as a write step."""
         head = sql.lstrip()[:8].upper()
         commit = head.startswith(("COMMIT", "END"))
         auto = not self.in_transaction and head.startswith(self.WRITES)

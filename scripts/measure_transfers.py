@@ -28,6 +28,7 @@ THROTTLE = re.compile(r"rate ?limit|userRateLimitExceeded|Error 403|Error 429|to
 
 
 class Stop(Exception):
+    """The measurement must not go on."""
     pass
 
 
@@ -46,6 +47,7 @@ def sandbox_home() -> str:
 
 
 def watch_log(path: str) -> list:
+    """Lines of an rclone log that show rate limiting or retries."""
     try:
         with open(path, encoding="utf-8", errors="replace") as fh:
             # a listing of a folder that nothing has been uploaded to yet is logged as an ERROR and is expected
@@ -56,16 +58,19 @@ def watch_log(path: str) -> list:
 
 
 class Run:
+    """One measurement session against a throwaway folder, with a byte budget."""
     def __init__(self, base: str, sb: str, out: dict):
         self.base, self.sb, self.out, self.moved = base, sb, out, 0
 
     def spend(self, nbytes: int) -> None:
+        """Count bytes against the budget before moving them."""
         if self.moved + nbytes > BUDGET:
             raise Stop(f"the next step would pass the {BUDGET} byte budget ({self.moved} already moved)")
         self.moved += nbytes
         self.out["bytes_moved"] = self.moved
 
     def remote(self, cfg, paths, sub: str):
+        """An rclone remote for a subfolder of the test folder."""
         from hotswap.daemon import build_remote
         r = build_remote(cfg.with_changes(area={"drive_remote": f"{self.base}/{sub}"}), paths)
         log = os.path.join(self.sb, f"rclone-{sub}.log")
@@ -73,6 +78,7 @@ class Run:
         return r, log
 
     def sweep(self, transfers: int, payload: dict, rid: str) -> dict:
+        """Time upload and download at one `transfers` setting."""
         from tests.harness.env import Env
         e = Env(name=f"m{transfers}", cfg={"sync": {"transfers": transfers}})
         rem, log = self.remote(e.cfg, e.paths, f"t{transfers}-{rid}")
@@ -113,6 +119,7 @@ class Run:
         return row
 
     def tarball(self, payload: dict, rid: str) -> None:
+        """Time the same data as one tar file."""
         from hotswap.util import md5_file
         from tests.harness.env import Env
         e = Env(name="mtar")
@@ -162,6 +169,7 @@ class Run:
 
 
 def main(argv: list[str]) -> int:
+    """Command line of the measurement."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("base", nargs="?", help="<remote>:HotSwap-TEST-YYYYMMDD-HHMMSS")
     ap.add_argument("--local", action="store_true", help="use a folder in the sandbox instead of Drive")

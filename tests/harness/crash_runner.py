@@ -11,6 +11,7 @@ from tests.harness.env import Env
 
 
 def main() -> int:
+    """Run one operation on an existing environment in this process, so that a crash point can kill it."""
     root, op = sys.argv[1], sys.argv[2]
     ref = sys.argv[3] if len(sys.argv) > 3 else None
     extra = json.loads(sys.argv[4]) if len(sys.argv) > 4 else {}

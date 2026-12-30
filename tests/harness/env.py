@@ -60,15 +60,18 @@ class FakeHandles:
         return [h for h in self.items if h.target == root or h.target.startswith(root + os.sep) or root.startswith(h.target + os.sep) and False]
 
     def open(self, path: str, pid: int = 4242, kind: str = "fd") -> Handle:
+        """Pretend a process has `path` open."""
         h = Handle(pid, kind, os.path.realpath(path) if os.path.exists(path) else path)
         self.items.append(h)
         return h
 
     def clear(self) -> None:
+        """Close every pretend handle."""
         self.items.clear()
 
 
 class Env:
+    """A whole hotswap installation on a fake area and a fake Drive, inside the sandbox."""
     def __init__(self, *, live: bool = True, capacity_mb: int = 64, cfg: dict | None = None, area_id: str = "testarea1",
                  name: str = "t", strict_drive: bool = True, root: str | None = None):
         base = sandbox_root()
@@ -130,6 +133,7 @@ class Env:
 
     @classmethod
     def open(cls, root: str) -> "Env":
+        """Reopen an environment another process made."""
         import json
         with open(os.path.join(root, "env.json")) as fh:
             kw = json.load(fh)["kw"]
@@ -173,13 +177,16 @@ class Env:
         return self.svc
 
     def start(self):
+        """Run recovery, as the daemon does at start."""
         return self.svc.start()
 
     # ---- building data -----------------------------------------------------------------------------------------
     def data(self, n: int) -> bytes:
+        """Reproducible random bytes."""
         return self._rnd.randbytes(n)
 
     def add_collection(self, name: str, mode: str = "dir") -> str:
+        """Make and register a collection folder."""
         p = os.path.join(self.area, name)
         os.makedirs(p, exist_ok=True)
         self.svc.handle("register", {"path": p, "kind": "collection", "mode": mode})
@@ -222,24 +229,30 @@ class Env:
         return {"id": cid, "path": root, "name": name}
 
     def sync(self, ref: str | None = None) -> dict:
+        """Let changed files settle, then sync."""
         self.svc.db.exec("UPDATE containers SET last_change_seen = last_change_seen - 3600 WHERE last_change_seen IS NOT NULL")
         self.clock.advance(minutes=11)
         return self.svc.handle("sync", {"container": ref, "force": True}) if ref else self.svc.handle("sync", {"force": True})
 
     def container(self, ref: str) -> dict:
+        """The container as the API reports it."""
         return self.svc.ctx.container_dict(self.svc.ctx.resolve(ref))
 
     def files(self, ref: str) -> dict:
+        """{path: state} of a container's files."""
         c = self.svc.ctx.resolve(ref)
         return {r["rel"]: r["state"] for r in self.svc.ctx.file_rows(c["id"])}
 
     def offload(self, ref: str, **kw) -> dict:
+        """Offload by command and wait."""
         return self.svc.handle("offload", {"container": ref, "force": True, "wait": 60, **kw})
 
     def restore(self, ref: str, **kw) -> dict:
+        """Restore by command and wait."""
         return self.svc.handle("restore", {"container": ref, "wait": 60, **kw})
 
     def snapshot_tree(self, root: str) -> dict:
+        """Every file and symlink under a folder with its content, to compare before and after."""
         out = {}
         for dp, dn, fs in os.walk(root):
             for f in fs:

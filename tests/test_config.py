@@ -1,3 +1,4 @@
+"""The config loader: defaults, the full document from the design, validation errors and install paths."""
 import pytest
 
 from hotswap.config import build, default_config, load_config, resolve_paths

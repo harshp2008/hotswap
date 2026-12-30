@@ -28,6 +28,7 @@ XDG = (("HOME", "home"), ("XDG_DATA_HOME", "xdg/data"), ("XDG_CONFIG_HOME", "xdg
 
 
 def one(task: tuple[int, int]) -> dict:
+    """Run one seed of the random campaign in its own sandbox."""
     seed, steps = task
     sb = _sb.create()
     os.environ["HOTSWAP_SANDBOX"] = sb
@@ -62,6 +63,7 @@ def one(task: tuple[int, int]) -> dict:
 
 
 def main(argv=None) -> int:
+    """Run many seeds in parallel and report the failures."""
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--seeds", type=int, default=2000)
     ap.add_argument("--base", type=int, default=0)

@@ -23,10 +23,12 @@ PATIENCE = 1.0
 
 
 def both(first, point, second):
+    """Overlap two actions with the harness's patience."""
     return overlap(first, point, second, PATIENCE)
 
 
 def job(e, kind, cid, args):
+    """A callable that queues one job and waits for it."""
     def run():
         j = e.svc._submit(kind, cid, "user", args)
         e.svc.run_jobs()
@@ -35,6 +37,7 @@ def job(e, kind, cid, args):
 
 
 def ticks(e, n=2):
+    """Let time pass and tick, a few times."""
     for _ in range(n):
         e.clock.advance(minutes=31)
         e.svc.tick(force_scan=True)
@@ -42,6 +45,7 @@ def ticks(e, n=2):
 
 
 def state(e, cid):
+    """The container's state and flags on one line."""
     r = e.svc.ctx.row(cid)
     return f"state {r['state']}, locked {r['locked']}, pinned {r['pinned']}, managed {r['managed']}, attention {r['attention']}"
 
@@ -406,6 +410,7 @@ CASES = [case_touch_sync, case_touch_cleaner, case_launch_cleaner, case_notices_
 
 
 def main() -> int:
+    """Run the named probes (all by default) and print what each saw."""
     from tests.harness import audit_probe
     only = sys.argv[1:]
     audit_probe.CASES = [c for c in CASES if not only or c.__name__[5:] in only]

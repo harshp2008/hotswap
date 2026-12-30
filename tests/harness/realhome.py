@@ -8,10 +8,12 @@ import sys
 
 
 def real_home() -> str:
+    """The user's real home folder, whatever `HOME` says."""
     return pwd.getpwuid(os.getuid()).pw_dir            # not $HOME: tests redirect that to the sandbox
 
 
 def places() -> list[str]:
+    """The real folders that no test may change."""
     h = real_home()
     return [os.path.join(h, ".local", "share", "applications"), os.path.join(h, ".local", "bin"),
             os.path.join(h, ".local", "share", "hotswap"), os.path.join(h, ".local", "state", "hotswap"),
@@ -19,6 +21,7 @@ def places() -> list[str]:
 
 
 def listing() -> str:
+    """Every entry under them with mode, size and time."""
     lines = []
     for base in places():
         if not os.path.isdir(base):
@@ -37,6 +40,7 @@ def listing() -> str:
 
 
 def fingerprint() -> str:
+    """A hash of that listing."""
     return hashlib.sha256(listing().encode()).hexdigest()
 
 
