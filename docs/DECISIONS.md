@@ -108,3 +108,11 @@ Eviction by the cleaner takes the largest files first until the need is met, so 
 last file left. The container is locked (0000) exactly like an OFFLOADED one, shows `PARTIAL`, and is the first pick of
 rule 2 on the next run, which removes the marker and makes it OFFLOADED. Chosen over special-casing the marker in the pure
 policy, so every worked-example row of the policy stays as specified.
+
+## D89: the transfer cap only while a program runs in the area (B100, hotswap-trust-check)
+
+"Active" for the cap is the same signal as for offloads: a process with a file open in a managed container (the /proc scan
+of `handles_index`), asked before every transfer. Not chosen: the busy state of a container (a transfer itself would count)
+or the launch record of `hotswap run` (a game started without the wrapper would not count). A failing scan means no cap,
+because the rate never decides whether a transfer happens. Undo: in `hotswap/daemon.py` drop the `wire_bwlimit` call (the
+remote keeps the fixed `bwlimit_while_active`), or set `bwlimit_idle = "5M"` in the config to cap every transfer again.
