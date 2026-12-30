@@ -21,7 +21,7 @@ import os
 import shutil
 import stat
 
-from .errors import AreaUnmounted, Cancelled, HotswapError, Offline, RemoteError, Refused
+from .errors import AreaUnmounted, HotswapError, Offline, Refused
 from .events import CancelToken
 from .faults import crashpoint
 from .journal import MISSING_ON_DRIVE

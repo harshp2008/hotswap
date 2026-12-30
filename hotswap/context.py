@@ -19,7 +19,7 @@ from .journal import Journal
 from .lock import open_handles
 from .oplog import OpLog
 from .rclone import Remote
-from .util import DAY, Clock, gb, real_space
+from .util import DAY, Clock, real_space
 
 SET_BACK_NOTED = "clock_set_back_noted"      # meta (D75): {notice kind: [[container id, until], ...]} already named to the user
 

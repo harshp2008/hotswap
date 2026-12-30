@@ -11,7 +11,7 @@ import uuid
 
 from .errors import Refused
 from .lock import is_locked, window
-from .scan import (ID_MARKER, KEEP_MARKER, discover_children, identity_ok, name_problem, nesting_errors, preflight,
+from .scan import (ID_MARKER, KEEP_MARKER, discover_children, identity_ok, name_problem, preflight,
                    read_local_cfg, scan_container)
 from .util import atomic_write
 

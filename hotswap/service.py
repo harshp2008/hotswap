@@ -15,11 +15,11 @@ from dataclasses import dataclass, field
 
 from . import golive
 from .catalog import Catalog
-from .config import load_config, resolve_paths
+from .config import load_config
 from .context import SET_BACK_NOTED, Ctx
 from .db import Database
-from .errors import (AreaUnmounted, AuthBroken, Cancelled, ConfigError, DiskFull, DuplicateName, HotswapError, Offline,
-                     RateLimited, Refused, RemoteError, VerifyMismatch)
+from .errors import (AreaUnmounted, AuthBroken, ConfigError, DuplicateName, HotswapError, Offline, RateLimited, Refused,
+                     RemoteError, VerifyMismatch)
 from .events import CancelToken, asker
 from .journal import MISSING_ON_DRIVE
 from .lock import describe, window
@@ -30,10 +30,10 @@ from .rebuild import Rebuilder
 from .recovery import Recovery
 from .restore import RestoreEngine
 from .safepath import UnsafePath, place, sign, split_rel
-from .scan import KEEP_MARKER, preflight, scan_container
+from .scan import scan_container
 from .rclone import SCRATCH_SUFFIX
 from .sync import MANIFEST, SyncEngine, manifest_rel
-from .util import DAY, atomic_write, gb, human, md5_file
+from .util import DAY, gb, human, md5_file
 
 TRANSFER_KINDS = ("offload", "restore")
 USED_MEANWHILE = "used since the offload was planned"                 # B92

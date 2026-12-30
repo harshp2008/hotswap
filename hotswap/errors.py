@@ -59,10 +59,6 @@ class VerifyMismatch(HotswapError):
     code = "verify_mismatch"
 
 
-class Cancelled(HotswapError):
-    code = "cancelled"
-
-
 class DiskFull(HotswapError):
     code = "disk_full"
 
