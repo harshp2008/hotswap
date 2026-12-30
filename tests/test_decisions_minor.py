@@ -11,7 +11,7 @@ import pytest
 
 from hotswap import scan
 from hotswap.errors import HotswapError, Offline
-from hotswap.hooks import generate_scripts
+from hotswap.hook_form import generate_scripts
 from hotswap.lock import window
 from hotswap.rclone import RcloneRemote
 from tests.harness.env import Env

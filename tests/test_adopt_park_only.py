@@ -8,7 +8,7 @@ import pytest
 
 from hotswap import cli
 from hotswap.errors import Refused
-from hotswap.hooks import validate_form
+from hotswap.hook_form import validate_form
 from tests.test_decisions_unadopt import adopt, assert_as_the_installer_left_it, installer, read, w  # noqa: F401
 from tests.test_golive import xdg  # noqa: F401
 from tests.test_hooks import metro, notices

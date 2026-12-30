@@ -648,7 +648,7 @@ def test_b37_own_folder_name_that_drive_cannot_keep_is_refused(e, bad, kind):
 def test_b37_a_launcher_value_can_never_start_a_new_line():
     """A container renamed after registration keeps its Drive path, but its local path goes into the launcher: a
     newline there must not end the `Path=` line and add a key; a backslash must survive the spec's two unescape steps."""
-    from hotswap.hooks import parse_desktop, render_desktop
+    from hotswap.hook_desktop import parse_desktop, render_desktop
     text = render_desktop("0" * 32, "Game", {"exec": "bin/run.sh", "icon": "i.png"}, "/area/Games/odd\nExec=evil\\x")
     lines = text.splitlines()
     assert not any(ln.startswith("Exec=evil") for ln in lines), text
