@@ -125,6 +125,7 @@ def setup(w):
     for name in PREPARED:
         files = wait_synced(w, name, timeout=3600)
         w.record({"step": "setup-sync", "container": name, "files": files, "seconds_since_start": round(time.time() - t0, 1)})
+        assert files and set(files) == {"SYNCED"}, f"setup: {name} did not sync: {files}"
     rc, out = w.cli("offload", "s01", "--trial", "--force", timeout=600)
     w.record({"step": "dry-run offload", "rc": rc, "out": out[-400:]})
     rc, out = w.cli("go-live", "--check", timeout=600)

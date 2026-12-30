@@ -80,6 +80,15 @@ def md5_bytes_file(path: str) -> str:
     return h.hexdigest()
 
 
+def api_result(resp) -> dict:
+    """The `result` of a `hotswap --json` answer ({"ok": .., "result": {..}} or {"ok": false, "error": ..}); {} when
+    there is none. (Campaign 2 read the answer without this unwrapping, saw no file counts, and waited 6 h in setup.)"""
+    if not isinstance(resp, dict):
+        return {}
+    r = resp.get("result") if "ok" in resp else resp
+    return r if isinstance(r, dict) else {}
+
+
 class World:
     """One throwaway installation: sandbox HOME, area, config, launchers, fault control, daemon."""
 
@@ -345,7 +354,7 @@ rclone_binary = "{self.rclone}"
     def detail(self, name: str) -> dict:
         """`hotswap detail` as JSON."""
         _rc, d = self.cli("detail", name, js=True, timeout=120)
-        return d if isinstance(d, dict) else {}
+        return api_result(d)
 
     def drive_md5s(self) -> dict[str, str]:
         """Every live object of the throwaway HotSwap folder: {path: md5}, listed by the real rclone."""
@@ -401,6 +410,7 @@ rclone_binary = "{self.rclone}"
         while time.time() < end:
             s = self.state(name)
             _rc, jobs = self.cli("jobs", js=True, timeout=60)
+            jobs = api_result(jobs)
             busy = isinstance(jobs, dict) and any(j.get("state") in ("queued", "running", "waiting_network")
                                                    for j in jobs.get("jobs", []))
             if s.split()[0] in want and not busy:
