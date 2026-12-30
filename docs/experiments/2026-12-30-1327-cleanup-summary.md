@@ -18,11 +18,14 @@
 - Baseline suite started as `scripts/run_suite.sh cleanup-baseline` (writes its record into this folder).
   `HOTSWAP_BASELINE_FILE` pointed at a scratch file: the committed `real-area-baseline.txt` is older than the live area
   setup, so `verify` against it reports a difference.
+- Baseline (commit `8358e10`, same code as the base), 1502 s: 2260 results, 2241 passed, 0 failed, 18 skipped, 1 error
+  (`2026-12-30-1353-cleanup-baseline.md`). The error is the `real_home_untouched` session fixture: the live `hotswapd`
+  wrote its own `state.db` and `plans/` during the run (a restore the owner asked for). Tests run with a sandbox `HOME`.
+  Later runs check `applications/`, `~/.local/bin` and `.config/hotswap` separately, which the daemon does not write.
 - Dead-code candidates found with ruff, vulture, gortex and `git grep` (lint tools in a throwaway venv).
 
 ## To do
 
-1. Read the baseline record; note exact counts here and commit it.
 2. Remove dead code (candidates below), suite after each batch.
 3. Organisation: `hotswap/service.py` (1927 lines) and `hotswap/hooks.py` (1126) are the files to split.
 4. Commenting audit.
