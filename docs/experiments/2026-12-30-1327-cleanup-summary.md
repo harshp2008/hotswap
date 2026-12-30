@@ -45,9 +45,13 @@
 | run | commit | results | passed | failed | errors | skipped | record |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | baseline | `8358e10` (same code as base) | 2260 | 2241 | 0 | 1 | 18 | `2026-12-30-1353-cleanup-baseline.md` |
+| after dead code | `6c899c0` | 2260 | 2241 | 0 | 1 | 18 | `2026-12-30-1427-cleanup-deadcode.md` |
 
 The 1 error is B99: the `real_home_untouched` session check saw the live `hotswapd` write its own `state.db` and `plans/`
-(a restore the owner had asked for; the plan file says `"who": "user"`). Tests run with a sandbox `HOME`.
+(a restore the owner had asked for; the plan file says `"who": "user"`). Tests run with a sandbox `HOME`. During the second
+run `agy` updated itself in `~/.local/bin` and another project wrote a desktop entry; the same check reported those too.
+
+Mutation cases after the split: a sample of one per new `service_*` module, 5 of 5 caught by real test failures.
 
 Test changes made by this run, all required by the moves: one patch of `service.scan_container` now patches the three
 modules that call it (`test_sync_overlap.py`); four test imports point at the new hook modules; 37 `file` values in
