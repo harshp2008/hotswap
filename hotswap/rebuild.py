@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import os
-import stat
 import uuid
 
 from .errors import Offline, Refused, RemoteError
@@ -98,7 +97,6 @@ class Rebuilder:
 
     # ---- one collection ---------------------------------------------------------------------------------------------
     def _collection(self, cname, cpath, mode, col, by_id, known_ids, rep, apply) -> None:
-        ctx = self.ctx
         mans_by_name = {m["name"]: m for m in by_id.values() if m["_collection"] == cname}
         cands, _loose = discover_children(cpath, mode)
         seen_names = set()

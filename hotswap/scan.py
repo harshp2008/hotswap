@@ -522,7 +522,7 @@ def identity_ok(c) -> bool | None:
         return False
 
 
-def scan_container(db, jr: Journal, cfg, clock: Clock, c, *, mode_check=None) -> ScanResult:
+def scan_container(db, jr: Journal, cfg, clock: Clock, c) -> ScanResult:
     """Compare one container with the database and record NEW / DIRTY / USER_DELETED. Never touches a locked one.
 
     Mass-delete guard (DESIGN.md 'Your own deletions'): more than max_user_delete_pct of the container or more

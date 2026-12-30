@@ -22,7 +22,7 @@ import time
 from .errors import DiskFull, DuplicateName, Offline, Refused, RemoteError, VerifyMismatch
 from .events import CancelToken, Stopped, stop_when
 from .faults import crashpoint
-from .lock import is_locked, lock_dir, unlock_dir, window
+from .lock import unlock_dir, window
 from .safepath import UnsafePath, fsync_at, lstat_at, open_dir, place, split_rel
 from .sync import manifest_rel
 from .util import apply_xattrs, fsync_dir, gb, md5_file, punch_zero_holes
@@ -352,7 +352,7 @@ class RestoreEngine:
                     raise failure
         except Stopped:
             return stopped(work[i:])                           # whatever was half-way in the stage folder is discarded
-        except (Offline, RemoteError) as e:
+        except (Offline, RemoteError):
             # network dropped (or Drive failed): finished files stay, the container stays locked; caller parks the job
             self._park(c, tid)
             raise
