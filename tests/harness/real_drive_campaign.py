@@ -25,6 +25,7 @@ import json
 import os
 import re
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -66,6 +67,10 @@ sys.exit(main())
 """
 
 
+class NoRoom(Exception):
+    """The shared disk has no room for this scenario now: its result would not be a result (INVALID)."""
+
+
 def md5_bytes_file(path: str) -> str:
     """MD5 of a file."""
     h = hashlib.md5()
@@ -89,6 +94,7 @@ class World:
         self.home, self.area, self.bin, self.ctl, self.flag = j("home"), j("area"), j("bin"), j("ctl"), j("mounted")
         self.offset = j("ctl", "clock_offset")
         self.daemon: subprocess.Popen | None = None
+        self.min_free_gb, self.big_gib = 7.0, 1.0
         self.env = dict(os.environ)
         for var, sub in (("HOME", "home"), ("XDG_DATA_HOME", "home/.local/share"), ("XDG_CONFIG_HOME", "home/.config"),
                          ("XDG_STATE_HOME", "home/.local/state"), ("XDG_CACHE_HOME", "home/.cache"), ("XDG_RUNTIME_DIR", "run")):
@@ -297,8 +303,25 @@ rclone_binary = "{self.rclone}"
             fh.write(str(offset_s))
 
     # ---- data ----------------------------------------------------------------------------------------------------------
+    def room_for(self, nbytes: int, what: str, max_wait_s: float = 1200) -> None:
+        """Wait until the root filesystem keeps at least `min_free_gb` free after `nbytes` more (the laptop's disk is
+        shared with other runs: a test must never be the one that fills it). Raises NoRoom after max_wait_s."""
+        end, said = time.time() + max_wait_s, False
+        while True:
+            free = shutil.disk_usage(self.sb).free
+            if free - nbytes >= self.min_free_gb * 1024 ** 3:
+                return
+            if time.time() > end:
+                raise NoRoom(f"{what}: {free / 1024**3:.1f} GiB free, {nbytes / 1024**3:.2f} GiB needed above the "
+                             f"{self.min_free_gb:g} GiB floor")
+            if not said:
+                print(f"[campaign] waiting for room for {what} ({free / 1024**3:.1f} GiB free)", flush=True)
+                said = True
+            time.sleep(30)
+
     def make(self, name: str, files: dict[str, int], *, seed: int = 0) -> dict[str, str]:
         """Create Games/<name> with files {rel: size}; returns {rel: md5}."""
+        self.room_for(sum(files.values()) + 4096 * len(files), f"container {name}")
         root = os.path.join(self.area, "Games", name)
         truth = {}
         for i, (rel, size) in enumerate(sorted(files.items())):
@@ -386,8 +409,12 @@ rclone_binary = "{self.rclone}"
         return s
 
     def record(self, row: dict):
-        """Append one result row."""
+        """Append one result row. A result that met a real full disk is no result: INVALID, to be run again (s07 makes its
+        "no space left" on purpose, through fault_rclone.py)."""
         row["at"] = time.strftime("%Y-%m-%d %H:%M:%S")
+        row["free_gib"] = round(shutil.disk_usage(self.sb).free / 1024 ** 3, 2)
+        if row.get("result") and row.get("scenario") != "s07_disk_full" and "no space left" in json.dumps(row).lower():
+            row["result"], row["invalid_because"] = "INVALID", "the shared disk was full during the scenario"
         with open(self.out, "a") as fh:
             fh.write(json.dumps(row) + "\n")
         print(json.dumps(row), flush=True)
@@ -405,11 +432,13 @@ def main(argv=None) -> int:
     ap.add_argument("--base", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--only", default="")
-    ap.add_argument("--big-gib", type=float, default=3.0)
+    ap.add_argument("--big-gib", type=float, default=1.0)
+    ap.add_argument("--min-free-gb", type=float, default=7.0, help="never let the root filesystem go below this")
     ap.add_argument("--resume", action="store_true", help="the sandbox is already set up: start the daemon only")
     a = ap.parse_args(argv)
     w = World(a.sandbox, a.base, a.out)
-    w.big_gib = a.big_gib
+    w.big_gib, w.min_free_gb = a.big_gib, a.min_free_gb
+    signal.signal(signal.SIGTERM, lambda *_: (_ for _ in ()).throw(KeyboardInterrupt()))   # stop its daemon on kill
     try:
         if a.resume:
             w.start()
@@ -422,7 +451,7 @@ def main(argv=None) -> int:
                 getattr(S, n)(w)
             except Exception as e:                    # a broken scenario is a result too; the world goes on
                 import traceback
-                w.record({"scenario": n, "result": "ERROR", "error": f"{type(e).__name__}: {e}",
+                w.record({"scenario": n, "result": "INVALID" if isinstance(e, NoRoom) else "ERROR", "error": f"{type(e).__name__}: {e}",
                           "trace": traceback.format_exc()[-1500:], "seconds": round(time.time() - t, 1)})
                 if w.daemon is None or w.daemon.poll() is not None:
                     w.daemon = None

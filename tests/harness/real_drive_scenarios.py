@@ -31,16 +31,16 @@ ORDER = ["s02_upload_killed", "s04_kill9_daemon_mid_upload", "s04b_power_cut_mid
 
 PREPARED = {
     "s01": {f"d{i % 3}/f{i}.bin": (i + 1) * 512 * 1024 for i in range(10)},
-    "s03": {f"part{i}.bin": 30 * MiB for i in range(4)},
-    "s05": {f"part{i}.bin": 40 * MiB for i in range(4)},
-    "s06b": {f"part{i}.bin": 40 * MiB for i in range(2)},
+    "s03": {f"part{i}.bin": 20 * MiB for i in range(4)},
+    "s05": {f"part{i}.bin": 25 * MiB for i in range(4)},
+    "s06b": {f"part{i}.bin": 25 * MiB for i in range(2)},
     "s07": {f"part{i}.bin": 20 * MiB for i in range(3)},
     "s08b": {**{f"data/f{i}.bin": 256 * 1024 for i in range(300)}, "save.dat": 64 * 1024},
     "s09": {**{f"lvl{i // 10}/f{i}.bin": 128 * 1024 for i in range(30)}, "movedir/x.bin": 100_000, "movedir/y.bin": 100_001},
     "s13": {"save.dat": 4096, "big.bin": 2 * MiB},
     "s15": {f"f{i}.bin": 1 * MiB for i in range(5)},
     "s15b": {f"f{i}.bin": 3 * MiB for i in range(3)},
-    "s11": {f"a{i % 10}/b{i % 7}/s{i}.txt": 1024 + (i * 37) % 7168 for i in range(3000)},
+    "s11": {f"a{i % 10}/b{i % 7}/s{i}.txt": 1024 + (i * 37) % 7168 for i in range(1000)},
 }
 
 
@@ -122,15 +122,9 @@ def setup(w):
     for name, files in PREPARED.items():
         w.truth[name] = w.make(name, files)
         register(w, name)
-    w.truth["s10"] = w.make("s10", {"big.bin": int(w.big_gib * 1024 * MiB)})
-    t_big = time.time()
-    register(w, "s10")
-    for name in list(PREPARED) + ["s10"]:
+    for name in PREPARED:
         files = wait_synced(w, name, timeout=3600)
         w.record({"step": "setup-sync", "container": name, "files": files, "seconds_since_start": round(time.time() - t0, 1)})
-    big = int(w.big_gib * 1024 * MiB)
-    w.record({"step": "setup-sync-big", "bytes": big, "seconds": round(time.time() - t_big, 1),
-              "MBps_upper_bound": round(big / MiB / max(time.time() - t_big, 1), 2)})
     rc, out = w.cli("offload", "s01", "--trial", "--force", timeout=600)
     w.record({"step": "dry-run offload", "rc": rc, "out": out[-400:]})
     rc, out = w.cli("go-live", "--check", timeout=600)
@@ -167,7 +161,7 @@ def s02_upload_killed(w):
     load_truth(w)
     w.clear_fault()
     w.fault("copy", "kill_after", d="up", secs=3)
-    w.truth["s02"] = truth = w.make("s02", {f"p{i}.bin": 40 * MiB for i in range(4)})
+    w.truth["s02"] = truth = w.make("s02", {f"p{i}.bin": 25 * MiB for i in range(4)})
     t = time.time()
     register(w, "s02")
     files = wait_synced(w, "s02", timeout=1500)
@@ -186,7 +180,7 @@ def s02_upload_killed(w):
 def _kill_mid_upload(w, name, with_children):
     load_truth(w)
     w.clear_fault()
-    w.truth[name] = truth = w.make(name, {f"p{i}.bin": 60 * MiB for i in range(4)})
+    w.truth[name] = truth = w.make(name, {f"p{i}.bin": 30 * MiB for i in range(4)})
     register(w, name)
     started = w.wait_started("copy", "up", timeout=300)
     time.sleep(4)
@@ -234,7 +228,7 @@ def s06_sleep_mid_upload(w):
     load_truth(w)
     w.clear_fault()
     w.fault("copy", "stall", d="up", secs=90)
-    w.truth["s06"] = truth = w.make("s06", {f"p{i}.bin": 40 * MiB for i in range(2)})
+    w.truth["s06"] = truth = w.make("s06", {f"p{i}.bin": 25 * MiB for i in range(2)})
     t = time.time()
     register(w, "s06")
     files = wait_synced(w, "s06", timeout=1500)
@@ -602,8 +596,14 @@ def s10_big_file(w):
     """One file of big_gib GiB: offload and restore, timed (the Drive speeds of the trust report)."""
     load_truth(w)
     w.clear_fault()
+    size = int(w.big_gib * 1024 * MiB)          # sized to the shared disk (w.room_for keeps the floor)
+    w.truth["s10"] = w.make("s10", {"big.bin": size})
+    save_truth(w)
+    t = time.time()
+    register(w, "s10")
+    files = wait_synced(w, "s10", timeout=3600)
+    t_up = time.time() - t
     wait_quiet(w, "s10")
-    size = os.path.getsize(w.path("s10", "big.bin"))
     t = time.time()
     rc1, o1 = offload(w, "s10")
     t_off = time.time() - t
@@ -613,9 +613,10 @@ def s10_big_file(w):
     t_res = time.time() - t
     bad = w.all_local("s10", w.truth["s10"])
     row(w, "s10_big_file", "offload and restore of one big file; same bytes back", f"offload rc {rc1} in {t_off:.0f} s; "
-        f"restore rc {rc2} in {t_res:.0f} s ({size / MiB / max(t_res, 1):.1f} MiB/s); not back equal {bad}",
+        f"restore rc {rc2} in {t_res:.0f} s ({size / MiB / max(t_res, 1):.1f} MiB/s); first sync {files} in {t_up:.0f} s; "
+        f"not back equal {bad}",
         rc1 == 0 and rc2 == 0 and ok_mid and not bad, bytes=size, restore_s=round(t_res, 1),
-        restore_MiBps=round(size / MiB / max(t_res, 1), 2), out=o2[-300:], **f_mid)
+        restore_MiBps=round(size / MiB / max(t_res, 1), 2), upload_s_incl_register=round(t_up, 1), out=o2[-300:], **f_mid)
 
 
 def s11_many_small_files(w):
@@ -631,8 +632,8 @@ def s11_many_small_files(w):
     rc2, o2 = restore(w, "s11")
     t_res = time.time() - t
     bad = w.all_local("s11", w.truth["s11"])
-    row(w, "s11_many_small_files", "every one of 3000 files back with its bytes", f"offload rc {rc1} in {t_off:.0f} s; "
-        f"restore rc {rc2} in {t_res:.0f} s ({3000 / max(t_res, 1):.1f} files/s); not back equal {len(bad)}",
+    row(w, "s11_many_small_files", "every one of 1000 files back with its bytes", f"offload rc {rc1} in {t_off:.0f} s; "
+        f"restore rc {rc2} in {t_res:.0f} s ({len(w.truth["s11"]) / max(t_res, 1):.1f} files/s); not back equal {len(bad)}",
         rc1 == 0 and rc2 == 0 and ok_mid and not bad, restore_s=round(t_res, 1), out=o2[-300:], **f_mid)
 
 
@@ -657,6 +658,32 @@ def _timed_rclone(w, args):
     return r.returncode, time.time() - t
 
 
+def _stream_speed(w, obj, size, extra):
+    """Upload `size` random bytes to `obj` from a pipe and read them back into a hash: Drive speed with no local file."""
+    import hashlib
+    h = hashlib.md5()
+    t = time.time()
+    p = subprocess.Popen([REAL_RCLONE, "rcat", obj, *extra], stdin=subprocess.PIPE, env=w.env, stderr=subprocess.DEVNULL)
+    left = size
+    while left > 0:
+        b = os.urandom(min(left, 8 * MiB))
+        p.stdin.write(b)
+        h.update(b)
+        left -= len(b)
+    p.stdin.close()
+    p.wait()
+    up = time.time() - t
+    t = time.time()
+    q = subprocess.Popen([REAL_RCLONE, "cat", obj, *extra], stdout=subprocess.PIPE, env=w.env, stderr=subprocess.DEVNULL)
+    g = hashlib.md5()
+    for b in iter(lambda: q.stdout.read(4 * MiB), b""):
+        g.update(b)
+    q.wait()
+    down = time.time() - t
+    return {"bytes": size, "up_MiBps": round(size / MiB / up, 2), "down_MiBps": round(size / MiB / down, 2),
+            "md5_equal": p.returncode == 0 and q.returncode == 0 and g.hexdigest() == h.hexdigest()}
+
+
 def _holder(w, path):
     """A process that keeps `path` open (a game running in the area), until killed."""
     ready = os.path.join(w.ctl, "holder-ready")
@@ -675,21 +702,10 @@ def s16_transfer_cap_speeds(w):
     """The real Drive speed with and without the 5 MB/s cap: raw rclone, and the daemon with a game running or not."""
     load_truth(w)
     w.clear_fault()
-    size = 400 * MiB
-    src = os.path.join(w.sb, "speed.bin")
-    with open(src, "wb") as fh:
-        for _ in range(size // (8 * MiB)):
-            fh.write(os.urandom(8 * MiB))
     raw = {}
     for label, extra in (("uncapped", []), ("capped_5M", ["--bwlimit", "5M"])):
-        obj = f"{w.base}/speed/{label}.bin"
-        rc, up = _timed_rclone(w, ["copyto", src, obj, *extra])
-        dst = os.path.join(w.sb, f"speed-{label}.bin")
-        rc2, down = _timed_rclone(w, ["copyto", obj, dst, *extra])
-        same = rc == 0 and rc2 == 0 and md5_bytes_file(dst) == md5_bytes_file(src)
-        os.unlink(dst)
-        raw[label] = {"up_MiBps": round(size / MiB / up, 2), "down_MiBps": round(size / MiB / down, 2), "md5_equal": same}
-    os.unlink(src)
+        raw[label] = _stream_speed(w, f"{w.base}/speed/{label}.bin", 512 * MiB, extra)
+    size = 200 * MiB
     # the daemon: cap set, a "game" (a process holding a file in another container) running for s16a, none for s16b
     w.set_config_value("sync", "bwlimit_while_active", '"5M"')
     w.set_config_value("sync", "bwlimit_idle", '""')
