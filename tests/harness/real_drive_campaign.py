@@ -111,7 +111,8 @@ class World:
                                          offset=self.offset, root=ROOT, uuid=UUID, label=LABEL, mod=mod))
             os.chmod(p, 0o755)
         self.rclone = os.path.join(ROOT, "tests", "harness", "fault_rclone.py")
-        self.write_config()
+        if not os.path.exists(os.path.join(self.home, ".config", "hotswap", "config.toml")):
+            self.write_config()                       # --resume keeps the config go-live wrote
 
     # ---- setup ---------------------------------------------------------------------------------------------------------
     def write_config(self, **over):

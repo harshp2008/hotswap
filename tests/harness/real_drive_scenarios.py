@@ -14,6 +14,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 
 from tests.harness.real_drive_campaign import REAL_RCLONE, md5_bytes_file
@@ -25,7 +26,8 @@ ORDER = ["s02_upload_killed", "s04_kill9_daemon_mid_upload", "s04b_power_cut_mid
          "s14_rate_limit_and_quota", "s12_odd_names", "s08_second_daemon",
          "s01_roundtrip", "s03_download_killed", "s05_kill9_mid_download", "s06b_sleep_mid_download",
          "s07_disk_full", "s08b_write_during_offload", "s09_rename_move_during_offload", "s13_clock_jumps",
-         "s15_drive_copy_changed", "s15b_corrupt_download", "s10_big_file", "s11_many_small_files", "z_final_verify"]
+         "s15_drive_copy_changed", "s15b_corrupt_download", "s10_big_file", "s11_many_small_files", "s16_transfer_cap_speeds",
+         "z_final_verify"]
 
 PREPARED = {
     "s01": {f"d{i % 3}/f{i}.bin": (i + 1) * 512 * 1024 for i in range(10)},
@@ -645,3 +647,92 @@ def z_final_verify(w):
         res[name] = {"verify_rc": vrc, "no_loss": ok, "lost": lost[:5], "state": w.state(name), "verify": vout[-200:]}
     row(w, "z_final_verify", "every container verifies and nothing is lost", json.dumps({k: (v["verify_rc"], v["no_loss"],
         v["state"]) for k, v in res.items()}), all(v["no_loss"] for v in res.values()), details=res)
+
+
+# ---- the transfer cap (B100) -------------------------------------------------------------------------------------------------
+
+def _timed_rclone(w, args):
+    t = time.time()
+    r = subprocess.run([REAL_RCLONE, *args], capture_output=True, text=True, env=w.env)
+    return r.returncode, time.time() - t
+
+
+def _holder(w, path):
+    """A process that keeps `path` open (a game running in the area), until killed."""
+    ready = os.path.join(w.ctl, "holder-ready")
+    if os.path.exists(ready):
+        os.unlink(ready)
+    p = subprocess.Popen([sys.executable, "-c", f"import time\nfh=open({path!r},'rb')\nopen({ready!r},'w').close()\n"
+                          "time.sleep(86400)\n"])
+    for _ in range(200):
+        if os.path.exists(ready):
+            break
+        time.sleep(0.05)
+    return p
+
+
+def s16_transfer_cap_speeds(w):
+    """The real Drive speed with and without the 5 MB/s cap: raw rclone, and the daemon with a game running or not."""
+    load_truth(w)
+    w.clear_fault()
+    size = 400 * MiB
+    src = os.path.join(w.sb, "speed.bin")
+    with open(src, "wb") as fh:
+        for _ in range(size // (8 * MiB)):
+            fh.write(os.urandom(8 * MiB))
+    raw = {}
+    for label, extra in (("uncapped", []), ("capped_5M", ["--bwlimit", "5M"])):
+        obj = f"{w.base}/speed/{label}.bin"
+        rc, up = _timed_rclone(w, ["copyto", src, obj, *extra])
+        dst = os.path.join(w.sb, f"speed-{label}.bin")
+        rc2, down = _timed_rclone(w, ["copyto", obj, dst, *extra])
+        same = rc == 0 and rc2 == 0 and md5_bytes_file(dst) == md5_bytes_file(src)
+        os.unlink(dst)
+        raw[label] = {"up_MiBps": round(size / MiB / up, 2), "down_MiBps": round(size / MiB / down, 2), "md5_equal": same}
+    os.unlink(src)
+    # the daemon: cap set, a "game" (a process holding a file in another container) running for s16a, none for s16b
+    w.set_config_value("sync", "bwlimit_while_active", '"5M"')
+    w.set_config_value("sync", "bwlimit_idle", '""')
+    w.cli("reload")
+    hold_path = w.path("s13", "big.bin")
+    daemon = {}
+    for name, game in (("s16a", True), ("s16b", False)):
+        holder = _holder(w, hold_path) if game else None
+        try:
+            w.truth[name] = w.make(name, {"big.bin": size})
+            t = time.time()
+            register(w, name)
+            files = wait_synced(w, name, timeout=1800)
+            up = time.time() - t
+        finally:
+            if holder:
+                holder.kill()
+                holder.wait()
+        daemon[name] = {"game_running": game, "upload_s_incl_register_and_checks": round(up, 1),
+                        "upload_MiBps_lower_bound": round(size / MiB / up, 2), "files": files}
+    save_truth(w)
+    for name, game in (("s16a", True), ("s16b", False)):
+        wait_quiet(w, name)
+        rc, _o = offload(w, name)
+        holder = _holder(w, hold_path) if game else None
+        try:
+            t = time.time()
+            rc2, o2 = restore(w, name)
+            down = time.time() - t
+        finally:
+            if holder:
+                holder.kill()
+                holder.wait()
+        bad = w.all_local(name, w.truth[name])
+        daemon[name].update({"offload_rc": rc, "restore_rc": rc2, "restore_s": round(down, 1),
+                             "restore_MiBps": round(size / MiB / down, 2), "not_back_equal": bad})
+    log = open(os.path.join(w.ctl, "calls.log")).read()
+    w.set_config_value("sync", "bwlimit_while_active", '""')
+    w.cli("reload")
+    capped_ok = daemon["s16a"]["restore_MiBps"] <= 5.6 and daemon["s16b"]["restore_MiBps"] > 6
+    row(w, "s16_transfer_cap_speeds", "raw rclone: about 5 MiB/s with --bwlimit 5M and the full Drive speed without; the "
+        "daemon (B100 fixed): capped only while a game holds a file in the area, full speed otherwise; same bytes back",
+        json.dumps({"raw": raw, "daemon": {k: {x: v[x] for x in ("game_running", "upload_MiBps_lower_bound",
+                    "restore_MiBps")} for k, v in daemon.items()}}),
+        capped_ok and not daemon["s16a"]["not_back_equal"] and not daemon["s16b"]["not_back_equal"],
+        raw=raw, daemon=daemon, bwlimit_calls=sum(1 for ln in log.splitlines() if "--bwlimit" in ln))

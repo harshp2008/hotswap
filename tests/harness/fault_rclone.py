@@ -99,7 +99,8 @@ def main() -> int:
     if CTL and op in ("copy", "copyto"):
         open(os.path.join(CTL, f"started-{op}-{d}"), "w").close()
     f = take_fault(op, d)
-    log(f"{op} {d} {'FAULT ' + f['action'] if f else ''} {' '.join(args[1:3])}")
+    bw = args[args.index("--bwlimit") + 1] if "--bwlimit" in args[:-1] else ""
+    log(f"{op} {d} {'FAULT ' + f['action'] if f else ''} {' '.join(args[1:3])}{' --bwlimit ' + bw if bw else ''}")
     if f is None:
         os.execv(REAL, [REAL, *args])
     stdin = sys.stdin.buffer.read() if not sys.stdin.isatty() else b""
