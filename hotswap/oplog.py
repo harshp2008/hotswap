@@ -11,8 +11,8 @@ import json
 from .db import Database
 from .util import DAY, Clock
 
-KINDS = ("register_collection", "mark", "unmark", "pin", "unpin", "rename", "move", "offload", "restore",
-         "auto_offload", "quota_offload", "user_delete", "undo", "history_restore", "touch", "rebuild", "resolve", "hook", "unheard")
+# Kinds written to the log: register_collection mark unmark pin unpin rename move offload restore auto_offload
+# quota_offload user_delete undo history_restore touch rebuild resolve hook unheard
 UNDOABLE_OPS = ("rename", "move", "mark", "unmark", "pin", "unpin", "offload", "restore")
 
 
@@ -34,9 +34,6 @@ class OpLog:
 
     def get(self, entry_id: int):
         return self.db.one("SELECT * FROM oplog WHERE id=?", (entry_id,))
-
-    def set_txn(self, entry_id: int, txn_id: int) -> None:
-        self.db.update("oplog", "id", entry_id, txn_id=txn_id)
 
     def to_dict(self, r) -> dict:
         undo = json.loads(r["undo_json"]) if r["undo_json"] else None
