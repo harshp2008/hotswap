@@ -13,7 +13,6 @@ version's age with the corrected clock and removes nothing while the clock guard
 from __future__ import annotations
 
 import json
-import os
 import threading
 from dataclasses import dataclass
 
@@ -318,9 +317,6 @@ class DriveStore:
             out.append(Version(ver, rest, e.size, ts, e.md5))
         out.sort(key=lambda v: (v.version, v.path))
         return out
-
-    def history_usage(self) -> int:
-        return sum(e.size for e in self.lsjson(HISTORY_DIR, recursive=True) if not e.is_dir)
 
     def restore_version(self, path: str, *, version: str | None = None, at: float | None = None,
                         container_id: str | None = None) -> Version:
