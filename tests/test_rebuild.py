@@ -1,10 +1,9 @@
 """`rebuild`: DB lost, area + Drive survive. Markers (local) and manifests on Drive (offloaded) bring the catalog back."""
 import os
 
-import pytest
 
 from hotswap.errors import HotswapError
-from tests.harness.env import MB, Env
+from tests.harness.env import Env
 
 
 def code(fn, *a, **k):
@@ -37,7 +36,7 @@ def test_rebuild_restores_catalog_and_everything_still_works():
     dry = e.svc.handle("rebuild", {"dry": True})
     assert e.svc.handle("list", {})["containers"] == [], "a dry rebuild must not write"
     assert dry["apply"] is False
-    rep = e.svc.handle("rebuild", {})
+    e.svc.handle("rebuild", {})
     names = {c["name"]: c for c in e.svc.handle("list", {})["containers"]}
     assert set(names) == {"local1", "off1", "pinned1"}, names
     assert names["off1"]["state"] == "OFFLOADED" and names["off1"]["locked"]

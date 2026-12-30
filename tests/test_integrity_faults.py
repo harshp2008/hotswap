@@ -443,8 +443,6 @@ def test_a_damaged_transfer_never_gets_the_final_name(damage):
 
 @pytest.mark.parametrize("where", ["link", "stage_mkdir", "stage_write"])
 def test_no_space_during_a_restore_parks_it_and_loses_nothing(monkeypatch, where):
-    import hotswap.restore as rs
-    import hotswap.safepath as sp
     e = new_env()
     c = e.make("Games", "g1", {"a.bin": 30_000, "sub/b.bin": 3000})
     want = tree(e, c)
@@ -719,7 +717,6 @@ def test_b57_files_an_offload_removed_are_not_taken_for_user_deletions_after_the
 
 
 def test_b57_with_drive_down_the_container_is_held_until_drive_answers():
-    from hotswap.errors import Offline
     e = new_env()
     c = e.make("Games", "g1", {"a.bin": 30_000, "b.bin": 3000, "c.bin": 3000})
     want = tree(e, c)

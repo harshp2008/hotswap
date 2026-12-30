@@ -205,7 +205,7 @@ def test_a_process_that_starts_after_the_first_check_stops_the_offload_before_th
             hs = real(root, *a, **k)
             return [] if len(calls) == 1 else hs
         e.svc.ctx.handles_fn = handles
-        res = offload_result(e, c, force=True)
+        offload_result(e, c, force=True)
         e.svc.ctx.handles_fn = real
         assert len(calls) >= 2, "the in-use check runs again after the lock / before the first delete"
         with __import__("hotswap.lock", fromlist=["window"]).window(c["path"]) if is_locked(c["path"]) else _N():

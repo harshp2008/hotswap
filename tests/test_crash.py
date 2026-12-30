@@ -10,7 +10,7 @@ import sys
 import pytest
 
 from tests.conftest import sandbox_root
-from tests.harness.env import MB, Env
+from tests.harness.env import Env
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FILES = {"a.bin": 200_000, "sub/b.bin": 150_000, "sub/c.txt": b"hello hotswap", "z.bin": 90_000}
@@ -107,7 +107,7 @@ def test_kill_during_offload(crash):
     r = child(e, "offload", "g1", {}, crash=crash)
     assert r.returncode == -9, (crash, r.returncode, r.stderr[-500:])
     e.restart()
-    rep = e.svc.start()
+    e.svc.start()
     finish_and_compare(e, c, before)
     assert e.fd.violations == []
 

@@ -8,7 +8,7 @@ import pytest
 from hotswap import faults
 from hotswap.errors import HotswapError
 from hotswap.lock import DaemonLock
-from tests.harness.env import MB, Env
+from tests.harness.env import Env
 
 
 @pytest.fixture
@@ -20,13 +20,9 @@ def e():
     faults.set_hook(None)
 
 
-def plan_rows(e):
-    return e.svc.db.q("SELECT p.rel, p.status, t.id AS tid FROM plan p JOIN txns t ON t.id=p.txn_id WHERE t.kind='EVICT'")
-
-
 def test_inv1_intent_committed_before_any_automatic_delete(e):
     """At every moment just before a local unlink, the plan row (PLANNED) and the readable plan file already exist."""
-    c = e.make("Games", "g1", {"a": 100_000, "b": 100_000, "c": 100_000})
+    e.make("Games", "g1", {"a": 100_000, "b": 100_000, "c": 100_000})
     seen = []
 
     def hook(name):
@@ -55,7 +51,7 @@ def test_inv1b_dry_run_never_deletes_anything():
 
 def test_inv2_delete_only_when_local_md5_equals_live_drive_md5(e):
     """Break it on purpose three ways: Drive object changed, local file changed after the plan, Drive object gone."""
-    c = e.make("Games", "g1", {"a": 100_000, "b": 100_000, "c": 100_000})
+    e.make("Games", "g1", {"a": 100_000, "b": 100_000, "c": 100_000})
     drive = {k.rsplit("/", 1)[1]: k for k in e.fd.all_objects() if "/g1--" in k}
     e.fd.put_raw(drive["a"], b"tampered")          # md5 differs
     e.fd.delete_raw(drive["b"])                    # gone
@@ -88,7 +84,7 @@ def test_inv2b_local_file_changed_after_sync_is_not_deleted(e):
     e.offload("g1")
     faults.set_hook(None)
     assert e.files("g1")["a"] != "EVICTED"
-    r = e.restore("g1") if e.container("g1")["state"] != "LOCAL" else None
+    e.restore("g1") if e.container("g1")["state"] != "LOCAL" else None
     assert open(p, "rb").read().endswith(b"edited-after-plan")
 
 
@@ -121,7 +117,6 @@ def test_inv4_restored_file_appears_under_final_name_only_after_hash_matches(e):
             from hotswap.lock import window
             with window(c["path"]):
                 # the staged file exists but nothing unverified has the final name yet
-                stage = os.path.join(e.area, ".hotswap-stage")
                 seen.append(sorted(os.listdir(c["path"])))
     faults.set_hook(hook)
     e.restore("g1")

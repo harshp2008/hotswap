@@ -111,7 +111,7 @@ def test_cleaner_and_make_room_never_take_a_running_game(world):
     try:
         assert p.stdout.readline().startswith("started")
         world.clock.advance(days=60)
-        r = world.svc.handle("make-room", {"gb": 0.0625 - 0.0001, "wait": 60})   # ask for nearly the whole fake partition
+        world.svc.handle("make-room", {"gb": 0.0625 - 0.0001, "wait": 60})   # ask for nearly the whole fake partition
         assert world.container("g2")["state"] == "OFFLOADED", "the idle neighbour was the one evicted"
         assert world.container("g1")["state"] == "LOCAL", "the container with a running game is never evicted"
         assert os.path.exists(os.path.join(c["path"], "data.bin"))

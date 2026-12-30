@@ -6,7 +6,6 @@ import os
 import threading
 import time
 
-import pytest
 
 from hotswap import restore as restore_module
 from hotswap.rclone import RcloneRemote

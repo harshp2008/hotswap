@@ -160,7 +160,7 @@ def case_killed_before_the_save_is_marked(E):
     """The daemon dies after it kept the save and before it writes that down."""
     from hotswap.service import Service
     from tests.test_fix_b91_b94 import save_at
-    from tests.test_history_restore_overlap import history_world, restore
+    from tests.test_history_restore_overlap import history_world
     import pytest
 
     class Killed(BaseException):

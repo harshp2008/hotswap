@@ -283,7 +283,7 @@ def test_service_sync_offload_restore_roundtrip_on_real_drive(world):
     rec("register+scan", time.time() - t)
     before = e.snapshot_tree(c["path"])
     t = time.time()
-    r = e.sync(c["id"])
+    e.sync(c["id"])
     rec("sync of 4 files + manifest (real Drive)", time.time() - t, files=4)
     assert e.container("g1")["unsynced"] == 0 and all(s in ("SYNCED",) for s in e.files("g1").values()), e.files("g1")
     objs = {x.path: x for x in e.fd.lsjson(f"{e.area_id}/{e.svc.ctx.resolve('g1')['drive_path']}", recursive=True)}
@@ -324,7 +324,7 @@ def test_verified_delete_refuses_when_the_drive_copy_changed_out_of_band(world):
     other = put(d, "other.bin", os.urandom(30_000))
     e.fd.upload(other, f"{e.area_id}/{drive_path}/x.bin")             # somebody edited x.bin on Drive, bypassing the daemon
     t = time.time()
-    res = e.offload("g2")
+    e.offload("g2")
     rec("offload with one tampered Drive object", time.time() - t)
     st = e.files("g2")
     assert st["x.bin"] == "SYNCED" and st["y.bin"] == "EVICTED", st
@@ -386,7 +386,6 @@ def test_duplicate_names_are_seen_and_stop_every_write(world):
     e = world
     c = e.make("Games", "dup", {"d.bin": 5000, "other.bin": 3000}, idle=40, sync=True)
     drive_path = e.svc.ctx.resolve("dup")["drive_path"]
-    full = f"{e.area_id}/{drive_path}/d.bin"
     # make a real duplicate: three uploads of a NEW name at the same moment (Drive then holds two objects called dup2.bin)
     d = tmpdir()
     srcs = [put(d, f"c{i}.bin", f"content {i} ".encode() * (i + 1)) for i in range(3)]

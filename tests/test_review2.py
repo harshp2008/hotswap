@@ -7,7 +7,6 @@ real child processes where a script is executed.
 """
 import os
 import random
-import resource
 import time
 
 import pytest

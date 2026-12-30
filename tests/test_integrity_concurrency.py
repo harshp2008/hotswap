@@ -11,7 +11,6 @@ Covered elsewhere and not repeated here (named in docs/reports/REPORT-integrity-
   revoke during an offload        tests/test_golive.py::test_revoke_during_a_running_offload_stops_the_deletes
   rename while the daemon is down tests/test_review_adversarial.py::test_recovery_follows_a_rename_made_while_...
 """
-import json
 import os
 import shutil
 import signal
@@ -352,7 +351,3 @@ def test_a_daemon_killed_right_after_a_revoke_comes_back_in_dry_run_with_nothing
             pass
         assert start(w)["result"]["mode"] == "live"
         finish_and_check(w)
-
-
-def _dump(x):
-    return json.dumps(x, indent=1, default=str)[:2000]

@@ -9,7 +9,6 @@ import os
 import random
 import tempfile
 import time
-from types import SimpleNamespace
 
 from hotswap import golive
 from hotswap.area import init_area

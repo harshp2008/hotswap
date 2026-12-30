@@ -24,7 +24,6 @@ container is restored and the FULL manifest (bytes, modes, mtimes, symlinks, xat
 HOTSWAP_WS_EVERY=n runs the two lost-fsync variants on every n-th step only (default 1: every step).
 """
 import hashlib
-import json
 import os
 import random
 import subprocess

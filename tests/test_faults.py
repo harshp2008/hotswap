@@ -1,10 +1,8 @@
 """Fault injection on the in-process fake Drive / fake area (kill points are in test_crash.py)."""
 import os
-import time
 
 import pytest
 
-from hotswap import faults
 from hotswap.errors import HotswapError, Offline, RemoteError
 from hotswap.lock import DaemonLock
 from tests.harness.env import MB, Env
@@ -85,10 +83,10 @@ def test_file_changes_during_upload_stays_dirty_then_syncs(e):
 
 # ---- invariant 2: never delete unless the live Drive copy matches ----------------------------------------------------
 def test_drive_copy_corrupted_after_sync_blocks_delete_of_that_file(e):
-    c = e.make("Games", "g1", {"a": 300_000, "b": 200_000})
+    e.make("Games", "g1", {"a": 300_000, "b": 200_000})
     key = [k for k in e.fd.all_objects() if k.endswith("/a")][0]
     e.fd.put_raw(key, b"garbage-not-the-original")
-    r = e.offload("g1")
+    e.offload("g1")
     assert e.files("g1")["a"] == "SYNCED", "a file whose Drive copy no longer matches must stay local"
     d = e.container("g1")
     assert d["attention"] == "drive_changed" and d["base_state"] == "PARTIAL", d     # a loud state, not a silent one
@@ -96,7 +94,7 @@ def test_drive_copy_corrupted_after_sync_blocks_delete_of_that_file(e):
 
 
 def test_drive_copy_missing_after_sync_blocks_delete(e):
-    c = e.make("Games", "g1", {"a": 300_000})
+    e.make("Games", "g1", {"a": 300_000})
     key = [k for k in e.fd.all_objects() if k.endswith("/a")][0]
     e.fd.delete_raw(key)
     e.offload("g1")
@@ -166,7 +164,7 @@ def test_disk_full_during_restore_parks_and_resumes(e):
     before = e.snapshot_tree(c["path"])
     e.offload("g1")
     e.fd.enospc_download_after = 1000
-    r = e.svc.handle("restore", {"container": "g1", "wait": 10})
+    e.svc.handle("restore", {"container": "g1", "wait": 10})
     final_a = os.path.join(c["path"], "a")
     assert not os.path.exists(final_a) or os.path.getsize(final_a) == 400_000
     e.fd.enospc_download_after = None
@@ -327,9 +325,8 @@ def test_synced_file_replaced_by_directory_or_symlink_is_not_lost(e):
     os.symlink("a", pb)
     e.clock.advance(minutes=15)
     e.svc.handle("scan", {})
-    r = None
     try:
-        r = e.offload("g1")
+        e.offload("g1")
     except HotswapError:
         pass
     assert os.path.exists(os.path.join(pa, "inner")) or e.container("g1")["locked"] is False or e.files("g1")
@@ -361,7 +358,7 @@ def test_empty_container_and_empty_files(e):
 
 def test_open_handle_blocks_offload_and_nothing_is_locked(e):
     c = e.make("Games", "g1", {"a": 100_000})
-    h = e.handles.open(os.path.join(c["path"], "a"))
+    e.handles.open(os.path.join(c["path"], "a"))
     assert code(e.offload, "g1") == "in_use"                      # D45: its own code, never overridden by --force
     assert e.container("g1")["state"] == "LOCAL" and not e.container("g1")["locked"]
     e.handles.clear()
@@ -371,7 +368,7 @@ def test_open_handle_blocks_offload_and_nothing_is_locked(e):
 def test_same_container_twice_is_refused(e):
     e.make("Games", "g1", {"a": 100_000})
     e.fd.latency = 0
-    j1 = e.svc.handle("offload", {"container": "g1", "force": True})
+    e.svc.handle("offload", {"container": "g1", "force": True})
     assert code(e.svc.handle, "offload", {"container": "g1", "force": True}) in ("already_queued", "already_offloaded", "bad_state")
     e.svc.run_jobs()
 
