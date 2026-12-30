@@ -1,6 +1,6 @@
 # Cleanup run (work-queue item cleanup-hotswap): run record
 
-- Date: 2026-12-30. Start 13:27 IST. End: see "Final checks".
+- Date: 2026-12-30. Start 13:27 IST. End: 15:00 IST (final suite finished 14:59).
 - Repo `harshp2008/hotswap`, branch `cleanup/2026-12`, worktree `../hotswap-wq-cleanup`.
 - Base `005d9e0` (`origin/fix-b96-docs`). Head of the code: `3eeea1c`; docs and records follow it.
 - Rule: no behaviour changes. Anything that would change behaviour is under NEEDS_DECISION.
@@ -46,6 +46,7 @@
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | baseline | `8358e10` (same code as base) | 2260 | 2241 | 0 | 1 | 18 | `2026-12-30-1353-cleanup-baseline.md` |
 | after dead code | `6c899c0` | 2260 | 2241 | 0 | 1 | 18 | `2026-12-30-1427-cleanup-deadcode.md` |
+| final (splits and comments) | `835bd81` | 2260 | 2241 | 0 | 1 | 18 | `2026-12-30-1459-cleanup-final.md` |
 
 The 1 error is B99: the `real_home_untouched` session check saw the live `hotswapd` write its own `state.db` and `plans/`
 (a restore the owner had asked for; the plan file says `"who": "user"`). Tests run with a sandbox `HOME`. During the second
@@ -59,7 +60,9 @@ modules that call it (`test_sync_overlap.py`); four test imports point at the ne
 
 ## Final checks
 
-(filled after the final suite)
+Final suite against the baseline: the same 2241 passed, 18 skipped, 0 failed, and the same 1 error (B99). The only other
+change the run's before/after listing saw was the modification time of the `~/.local/bin` folder; no entry in it differed.
+Lint and typecheck were measured on the code head `3eeea1c`; later commits are documents only.
 
 | check | base | head |
 | --- | --- | --- |
