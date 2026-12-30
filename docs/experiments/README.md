@@ -43,3 +43,4 @@ collects the full block itself.
 | 2026-12-30 | cleanup | harsh | [cleanup-summary](2026-12-30-1327-cleanup-summary.md) | `2026-12-30-*-cleanup-*.md` | none: the run record is the report |
 | 2026-12-28 | steam-onboard (phase 7 live trial, phase 8) | harsh | [phase7-live-trial-and-steam](2026-12-28-2319-phase7-live-trial-and-steam.md) | `2026-12-28-2344-steam-onboard-final-1.md`, `2026-12-29-0004-steam-onboard-final-2.md` | none: the run record is the report |
 | 2026-12-30 | Pacify restore test, Watch Dogs 2 archive | harsh | [unity-onto-hotswap](2026-12-30-1345-unity-onto-hotswap.md) | none | none |
+| 2026-12-30 | hotswap-trust-check (real-Drive data-loss campaign, live health check, trust report) | harsh | [trust-check](2026-12-30-2030-trust-check.md) | `2026-12-30-*-trust-check-*` | none: the run record is the report |
