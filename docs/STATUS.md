@@ -4,6 +4,10 @@ Last updated 2026-12-24, after run fix-b96-docs. `main` is at `aafbefd` (on GitH
 `pipx --editable` install runs. Branch `fix-b96-docs` (draft PR #2) is **not merged**: B96 reaches your install when you merge it.
 Its final suites, campaign and daemon kills: `docs/reports/REPORT-fix-b96-docs.md`. Revert point: `aafbefd`.
 
+**Code layout (30 December, branch `cleanup/2026-12`, not merged):** dead code removed, `service.py` and `hooks.py` split,
+every module and public function has a purpose comment; no behaviour change. Which file does what:
+[ARCHITECTURE.md](ARCHITECTURE.md). Record: `docs/experiments/2026-12-30-1327-cleanup-summary.md`.
+
 ## Done
 
 | Phase | What | Evidence |
@@ -72,9 +76,11 @@ Its final suites, campaign and daemon kills: `docs/reports/REPORT-fix-b96-docs.m
 
 ## Bugs
 
-See `docs/BUGS.md`: 97 found, 94 fixed (B96 on the branch `fix-b96-docs`), 3 open:
+See `docs/BUGS.md`: 99 found, 94 fixed (B96 on the branch `fix-b96-docs`), 5 open:
 
 - B81: after a daemon was killed, `hotswap verify` can list hotswap's own scratch manifest as `EXTRA` until the next sync
   that is due. No file is affected. Kept as built (owner's D2): **watch after the first real run**.
 - B95: a waiting command is not always next when many jobs are queued. Only costs waiting time; kept as built (owner's choice).
 - B97: a save in the few microseconds between the last look of `history-restore` and its rename is replaced. Kept as built (D86).
+- B98: 7 of the 62 mutation cases no longer match the code (test tooling; stale since before this year's last two runs).
+- B99: with `hotswapd` running, the suite's real-home check reports the daemon's own writes as 1 error.
