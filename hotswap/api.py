@@ -14,7 +14,6 @@ import json
 import os
 import select
 import socket
-import stat
 import threading
 
 from .errors import HotswapError
@@ -233,7 +232,3 @@ class Client:
             return self.events.pop(0)
         line = self.f.readline()
         return json.loads(line) if line else None
-
-
-def socket_mode(path: str) -> int:
-    return stat.S_IMODE(os.stat(path).st_mode)
