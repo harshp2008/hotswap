@@ -42,3 +42,4 @@ collects the full block itself.
 | 2026-12-24 | fix-b96-docs | harsh | [fix-b96-docs-summary](2026-12-24-1745-fix-b96-docs-summary.md) | `2026-12-24-*-fix-b96-docs-final-*.md`, `*-fix-b96-docs-*.txt` | [REPORT-fix-b96-docs](../reports/REPORT-fix-b96-docs.md) |
 | 2026-12-30 | cleanup | harsh | [cleanup-summary](2026-12-30-1327-cleanup-summary.md) | `2026-12-30-*-cleanup-*.md` | none: the run record is the report |
 | 2026-12-30 | merge of PR #2 and PR #3 | harsh | [hotswap-merge-2-3-summary](2026-12-30-1854-hotswap-merge-2-3-summary.md) | counts inside the run record | none: the run record is the report |
+| 2026-12-30 | merge of PR #4 | harsh | [hotswap-merge-pr4-docs-summary](2026-12-30-2355-hotswap-merge-pr4-docs-summary.md) | none: documents only | none: the run record is the report |
