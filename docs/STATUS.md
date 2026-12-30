@@ -79,7 +79,7 @@ function has a purpose comment; no behaviour change. Which file does what: [ARCH
 
 ## Bugs
 
-See `docs/BUGS.md`: 99 found, 94 fixed, 5 open:
+See `docs/BUGS.md`: 100 found, 95 fixed, 5 open (B100, the transfer cap always on, fixed in hotswap-trust-check, D89):
 
 - B81: after a daemon was killed, `hotswap verify` can list hotswap's own scratch manifest as `EXTRA` until the next sync
   that is due. No file is affected. Kept as built (owner's D2): **watch after the first real run**.

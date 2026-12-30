@@ -17,7 +17,7 @@ See [docs/STATUS.md](docs/STATUS.md).
 - Desktop entries and onboarding/offboarding hooks for games and apps that live in the area.
 - `hotswap steam add|remove|list`: moves a game that Steam or Heroic's Steam support installed into the area (checked copy, symlink back), registers, syncs and verifies it; and the reverse.
 
-**Test evidence:** on the code of `main` after PR #2 and PR #3 (30 Dec 2026) the full suite ran 2259 tests: 2241 passed, 0 failed, 18 skipped, plus 1 teardown error when the live daemon writes during the run (B99). A random campaign of 2000 runs x 60 steps had 0 failures and 40 of 40 real daemon kills recovered on 24 Dec, before the cleanup; neither was rerun since. The tests use a fake Drive and a fake area with fault injection; one gated test uses a throwaway folder on the real Drive. 99 bugs found so far, 94 fixed, 5 open ([docs/BUGS.md](docs/BUGS.md)).
+**Test evidence:** on the code of `main` after PR #2 and PR #3 (30 Dec 2026) the full suite ran 2259 tests: 2241 passed, 0 failed, 18 skipped, plus 1 teardown error when the live daemon writes during the run (B99). A random campaign of 2000 runs x 60 steps had 0 failures and 40 of 40 real daemon kills recovered on 24 Dec, before the cleanup; neither was rerun since. The tests use a fake Drive and a fake area with fault injection; one gated test uses a throwaway folder on the real Drive. 100 bugs found so far, 95 fixed, 5 open ([docs/BUGS.md](docs/BUGS.md)). The 5 MB/s transfer cap now holds only while a program runs in the area (B100, on the branch `hotswap-trust-check`).
 
 ## Not built yet
 
