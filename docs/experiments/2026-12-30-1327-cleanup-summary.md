@@ -10,7 +10,7 @@
 - hostname `harsh` (HP Laptop 15-fd1xxx), Intel Core Ultra 7 155H, 16 cores, 22 threads, 22 GiB RAM
 - Ubuntu 24.04.5 LTS, GNOME Shell 46.0, kernel 7.0.0-56-generic
 - Python 3.12.3, pytest 7.4.4, rclone v1.60.1-DEV; ruff, vulture, mypy in a throwaway venv
-- Load during the run: 1-minute average 5 to 9 (a game and other queue runs were busy). No timings are measured here.
+- Load during the run: 1-minute average 5 to 9 (the laptop was busy with other work). No timings are measured here.
 
 ## Base and open branches
 
@@ -50,7 +50,7 @@
 
 The 1 error is B99: the `real_home_untouched` session check saw the live `hotswapd` write its own `state.db` and `plans/`
 (a restore the owner had asked for; the plan file says `"who": "user"`). Tests run with a sandbox `HOME`. During the second
-run `agy` updated itself in `~/.local/bin` and another project wrote a desktop entry; the same check reported those too.
+run, unrelated programs on the laptop also wrote to the watched folders; the same check reported those too.
 
 Mutation cases after the split: a sample of one per new `service_*` module, 5 of 5 caught by real test failures.
 
