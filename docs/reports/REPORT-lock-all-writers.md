@@ -86,7 +86,7 @@ meanwhile does not. The old test for two restores in a row expected both to run;
 
 ## Tests, mutations, campaign
 
-`tests/test_lock_writers.py`, 106 tests. On the unchanged code 69 fail (raw output: `experiments/2026-12-20-lockwriters-before.txt`);
+`tests/test_lock_writers.py`, 106 tests. On the unchanged code 69 fail (raw output: `../experiments/2026-12-20-lockwriters-before.txt`);
 the other 37 check things that were right and have to stay right. Mutations: 21 of 21 caught, one for each of the nine commands, three
 for blocking, four for asking again, one for the command line, four for B90.
 
@@ -95,7 +95,7 @@ file at random during the wait. With the nine fixes switched off 30 of 40 seeds 
 
 ## Stage 4: what was only read last time, now forced beside the daemon
 
-`python3 -m tests.harness.audit_probe_small`; raw output in `experiments/2026-12-20-lockwriters-stage4-probe.txt`.
+`python3 -m tests.harness.audit_probe_small`; raw output in `../experiments/2026-12-20-lockwriters-stage4-probe.txt`.
 
 | command | what happened | |
 |---|---|---|
@@ -115,7 +115,7 @@ Two things about the waiting itself: B94 (Ctrl-C) and B95 (a waiting command is 
 first when jobs were queued without a pause; with an empty queue the command is next.
 
 The ten overlaps of the last audit were run again on the new code: none of them runs beside the daemon any more
-(`experiments/2026-12-20-lockwriters-audit-probe-after.txt`).
+(`../experiments/2026-12-20-lockwriters-audit-probe-after.txt`).
 
 All 32 commands now: 4 only queue a job, 12 take turns, 6 make one small write, 10 only read.
 
@@ -123,9 +123,9 @@ All 32 commands now: 4 only queue a job, 12 take turns, 6 make one small write, 
 
 | | |
 |---|---|
-| run record | `experiments/2026-12-20-lockwriters-summary.md` |
-| suites | `experiments/2026-12-20-0639-lockwriters-stage0-main.md`, `experiments/2026-12-20-0713-lockwriters-final-1.md`, `experiments/2026-12-20-0713-lockwriters-final-2.md` |
-| failures before the fix | `experiments/2026-12-20-lockwriters-before.txt` |
-| mutations, campaign with the fix off | `experiments/2026-12-20-lockwriters-mutations.txt`, `2026-12-20-lockwriters-campaign-fix-off.txt` |
-| Stage 4 | `experiments/2026-12-20-lockwriters-stage4-probe.txt` |
+| run record | `../experiments/2026-12-20-lockwriters-summary.md` |
+| suites | `../experiments/2026-12-20-0639-lockwriters-stage0-main.md`, `../experiments/2026-12-20-0713-lockwriters-final-1.md`, `../experiments/2026-12-20-0713-lockwriters-final-2.md` |
+| failures before the fix | `../experiments/2026-12-20-lockwriters-before.txt` |
+| mutations, campaign with the fix off | `../experiments/2026-12-20-lockwriters-mutations.txt`, `2026-12-20-lockwriters-campaign-fix-off.txt` |
+| Stage 4 | `../experiments/2026-12-20-lockwriters-stage4-probe.txt` |
 | runbook | step 3.3 (`scan` at any time; which commands may wait), step 4.7 (`file_changed`; close the program first) |

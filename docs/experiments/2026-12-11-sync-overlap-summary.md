@@ -33,7 +33,7 @@ same sequence as in earlier campaigns.
 
 ## Bugs and decisions
 
-B82 found and fixed. B83, B84 found, open. B81 partly. Decisions D74 to D76. NEEDS_DECISION: three, in `../REPORT-sync-overlap.md`.
+B82 found and fixed. B83, B84 found, open. B81 partly. Decisions D74 to D76. NEEDS_DECISION: three, in `../reports/REPORT-sync-overlap.md`.
 
 ## Real area and home
 

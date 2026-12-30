@@ -138,6 +138,9 @@ Observations that are not bugs (documented behaviour, listed so they are not mis
 
 ## Decisions still open
 
+**Closed on 2026-12-24 (run fix-b96-docs): all four, in `../DECISIONS.md` D88.** (1) and (3) stay as built, with a backlog item each;
+(2) was done by D74, D78 and D79; (4) no.
+
 1. Should a history-restore interrupted by a crash be finished automatically by recovery (today it can leave a LOST row
    until a manual history-restore)?
 2. Should the daemon take one global lock for every state-changing API command instead of the targeted `busy` checks?

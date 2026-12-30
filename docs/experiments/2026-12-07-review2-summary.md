@@ -4,7 +4,7 @@
 - **Host:** harsh, Linux 7.0.0-44-generic x86_64, Python 3.12.3, rclone v1.60.1
 - **Branch:** `review2` off `phase6b`, not pushed
 - **Revert commit hash (last state before this review):** `0ec409c` (Phase 6b: report, experiment records and status)
-- **Report:** `docs/REPORT-review2.md`
+- **Report:** `docs/reports/REPORT-review2.md`
 - **Mode:** throwaway areas under `/tmp/hotswap-sandbox.*` (marker-checked cleaner), with the fake Drive and a local
   folder through the real rclone binary. Hook tests use a throwaway `XDG_DATA_HOME` and `XDG_RUNTIME_DIR`. One real-Drive
   probe ran in a throwaway folder (below). `/mnt/hotswap`, the real `HotSwap/` folder, `~/.local/share/applications` and

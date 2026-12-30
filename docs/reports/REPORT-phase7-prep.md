@@ -68,4 +68,4 @@ daemon, a local folder as Drive and the mount check faked.
   by about 20 s (calculated). The re-hash and listing at the start of a restore are not interrupted.
 - **The harness guard** does not see a daemon subprocess.
 - **Cosmetic:** `hotswap list` shows a container outside any collection as `None/<name>`.
-- Carried over: see `docs/REPORT-decisions-tuning.md`, except the batch-boundary and adopted-`remove` points.
+- Carried over: see `docs/reports/REPORT-decisions-tuning.md`, except the batch-boundary and adopted-`remove` points.

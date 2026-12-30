@@ -108,7 +108,7 @@ def sign(st: os.stat_result) -> tuple:
 
 
 def place(tmp: str, base: str, rel: str, *, want_md5: str | None, replace: bool = False, keep: str | None = None,
-          expect=ANY):
+          expect=ANY, busy=None):
     """Put the verified file `tmp` (same filesystem) at base/rel. Returns (outcome, stat):
 
     placed    - the file is now at its final name
@@ -123,6 +123,11 @@ def place(tmp: str, base: str, rel: str, *, want_md5: str | None, replace: bool 
 
     `expect` (B91): the `sign()` of the file that may be replaced, None for "no file". It is looked at last of all,
     right before the rename: comparing the contents above can take as long as reading the whole file.
+
+    in_use    - `busy()` said a program holds the file that would be replaced; it is left untouched (tmp discarded)
+
+    `busy` (B96, D85): asked right before that last look, only when a file would be replaced. A program that keeps the
+    old file open would write its next save into a file that is no longer at the name.
     """
     try:
         parts = split_rel(rel)
@@ -151,6 +156,9 @@ def place(tmp: str, base: str, rel: str, *, want_md5: str | None, replace: bool 
                 return "same", cur
             if keep:
                 keep_aside(pfd, name, keep)
+            if busy is not None and busy():
+                _rm(tmp)
+                return "in_use", None
             if expect is not ANY and _sign_at(pfd, name) != expect:
                 _rm(tmp)
                 return "changed", None

@@ -627,6 +627,7 @@ The optional **catalog git repo** sits beside these: the manifests, the state ex
 - This replaces the Drive trash as the first safety net for deletions. The daemon controls it, shows it in the app, and can restore from it with `hotswap history restore <path> --at <time>`. The Drive trash is still used as a second net for anything the history purge finally removes.
 - Retention: `keep_days` (default 30) and `max_gb` (default 200). When either is passed, the oldest versions are purged, never the newest version of a path (the newest by the time in its folder name and the newest by its counter are both kept, D65). Ages are time that passed, and nothing is purged in a clock pause. Purge is a toggle (`auto_purge`, default on for this layer, since without it history would grow forever). With it off, nothing is purged and the app warns as usage climbs.
 - Restoring a version puts it back on Drive. If the container is local, the app asks before replacing the local file. If the container is offloaded, the restored version is simply what the next restore downloads.
+- Replacing a local file (`hotswap history-restore --replace-local`) takes its turn with the daemon (D78) and never replaces a file that is not the one the user confirmed: a file saved or replaced while the command waited stops it (D80), one saved while it works is kept and uploaded by the next sync (D81). A program that holds the file open, mapped or runs from it would write its next save into the old file, so the command refuses and names the program, when it is typed, when its turn comes and right before the rename (D85). Left: a save in the microseconds between the last look and the rename (D86).
 
 **Layer 3: snapshots (off by default)**
 
@@ -1006,7 +1007,7 @@ Everything here is either unverified or a decision for later. Items marked **blo
 
 - **An edit that keeps size and modification time is treated as bit rot** (D55): the Drive copy is the good one, and the local bytes are kept in `.hotswap-kept/`.
 - **An edit inside a locked PARTIAL folder stays local only** until the container is restored (D56).
-- **No quarantine** (D57): an offload deletes a verified file at once. The design is in `REPORT-integrity-campaign.md`, Stage 6. **Build it before the first container that holds irreplaceable data.**
+- **No quarantine** (D57): an offload deletes a verified file at once. The design is in `reports/REPORT-integrity-campaign.md`, Stage 6. **Build it before the first container that holds irreplaceable data.**
 
 **B. Google Drive risks**
 

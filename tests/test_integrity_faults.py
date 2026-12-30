@@ -2,7 +2,7 @@
 
 Each test injects one fault into one phase (sync/upload, verify, offload delete, restore download, restore placement,
 history move, rebuild) and checks that the original bytes survive somewhere verified, or that the state is flagged and
-repairable. Faults already covered elsewhere are listed in docs/REPORT-integrity-campaign.md with their test names.
+repairable. Faults already covered elsewhere are listed in docs/reports/REPORT-integrity-campaign.md with their test names.
 """
 import errno
 import os

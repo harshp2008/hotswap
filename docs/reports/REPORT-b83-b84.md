@@ -88,7 +88,7 @@ lets one tick pass and then insists on the repair.
 | only reads | 10 | `status` 264, `list` 313, `detail` 328, `tree` 331, `preflight` 364, `jobs` 551, `job` 554, `log` 1207, `history-list` 1292, `doctor` 1682 |
 
 The nine, each forced to run beside the daemon (`python3 -m tests.harness.audit_probe`, raw output in
-`experiments/2026-12-20-b83b84-audit-probe-after.txt`):
+`../experiments/2026-12-20-b83b84-audit-probe-after.txt`):
 
 | command | writes | what happened | |
 |---|---|---|---|
@@ -115,8 +115,8 @@ Every command, the reading ones too, may also write down a clock jump or fall ba
 
 | | |
 |---|---|
-| run record | `experiments/2026-12-20-b83b84-summary.md` |
-| raw failures before each fix | `experiments/2026-12-20-b83-before.txt`, `2026-12-20-b84-before.txt` |
-| mutation checks | `experiments/2026-12-20-b83-mutations.txt`, `2026-12-20-b84-mutations.txt`, `2026-12-20-b83b84-campaign-fix-off.txt` |
-| save lost while waiting (B90) | `experiments/2026-12-20-b84-save-while-waiting.txt` |
+| run record | `../experiments/2026-12-20-b83b84-summary.md` |
+| raw failures before each fix | `../experiments/2026-12-20-b83-before.txt`, `2026-12-20-b84-before.txt` |
+| mutation checks | `../experiments/2026-12-20-b83-mutations.txt`, `2026-12-20-b84-mutations.txt`, `2026-12-20-b83b84-campaign-fix-off.txt` |
+| save lost while waiting (B90) | `../experiments/2026-12-20-b84-save-while-waiting.txt` |
 | runbook | step 3.3 (when not to type `scan`), step 4.7 (`history-restore` may wait; do not save meanwhile) |

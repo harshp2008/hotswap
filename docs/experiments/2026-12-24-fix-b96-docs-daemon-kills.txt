@@ -1,0 +1,14 @@
+Daemon kills on d5ea932 (fix-b96-docs head), harsh, from ../hotswap-wq-b96-measure
+command: HOTSWAP_DAEMON_KILL_SEEDS=20 HOTSWAP_DAEMON_KILL_BASE=100 python3 -m pytest tests/test_integrity_daemon_kill.py -p no:cacheprovider -q --junitxml=...
+
+Run 1 (21:57:23 to 22:08:23, 660 s): every seeded kill printed PASSED (pytest -rA); its summary line was cut by my `tail`, so its counts are not exact. Load at the start 14.38 / 22.02 / 19.89 (the campaign had just ended).
+Run 2 (22:08:40 to 22:20:39, 719 s, junit): 40 of 40 seeded kills passed (seeds 100 to 119, offload and restore); junit total 42 entries, 0 failures, 1 error. Load at the start 6.74 / 6.09 / 11.53, at the end 2.71 / 3.81 / 7.62; 18 to 19 claude processes; Gradle builds of another run active.
+
+The error is the session-wide real-home check at teardown (tests/conftest.py real_home_untouched), not a kill:
+  /home/harsh/.local/bin/evdi_helper  mtime 1798092583 (before) -> 1798130365 = 22:09:25 IST (after), size 80416 both
+  The file belongs to uscreen (another project; its helper process runs from it). hotswap has no reference to it (git grep evdi: none in code).
+  It was replaced by a rename (the ~/.local/bin folder mtime is the same instant), while Gradle and other files in ~ changed in the same minute.
+  Earlier runs recorded the same kind of outside change (2026-12-20 lockwriters and b83b84 summaries: uscreen, evdi).
+  Nothing of hotswap's in ~/.local/bin, ~/.local/share/applications or the hotswap folders changed.
+
+No /tmp/hotswap-sandbox.* left after either run; no hotswapd or pytest left running.

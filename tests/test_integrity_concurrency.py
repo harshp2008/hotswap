@@ -4,7 +4,7 @@ Edits while a sync, an offload or a restore runs; a second daemon or a second jo
 killed during a revoke; a container renamed or moved during an offload; the area replaced by another partition in the
 middle of an offload. Throwaway areas only (fake Drive, or the real daemon on a local folder).
 
-Covered elsewhere and not repeated here (named in docs/REPORT-integrity-campaign.md):
+Covered elsewhere and not repeated here (named in docs/reports/REPORT-integrity-campaign.md):
   edits during a sync             tests/test_faults.py::test_file_changes_during_upload_stays_dirty_then_syncs,
                                   tests/test_batching.py::test_a_file_that_changes_during_the_batch_stays_unsynced
   edits while hashed before delete tests/test_integrity_faults.py::test_a_file_that_changes_while_it_is_hashed_...

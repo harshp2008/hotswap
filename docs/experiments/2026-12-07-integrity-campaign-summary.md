@@ -2,7 +2,7 @@
 
 2026-12-07, branch `integrity`. Runner: `python3 -m tests.harness.campaign` (one sandbox per seed under
 `/tmp/hotswap-sandbox.*`, removed on success, kept on failure for replay). Fake Drive, fake clock, real filesystem, real
-kill -9 of child processes. Invariants I1 to I7 checked after every operation (see `docs/REPORT-integrity-campaign.md`).
+kill -9 of child processes. Invariants I1 to I7 checked after every operation (see `docs/reports/REPORT-integrity-campaign.md`).
 
 ## Run 1 (code before B64; B63's first fix landed while it ran)
 

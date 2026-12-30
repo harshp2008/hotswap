@@ -1,0 +1,92 @@
+[
+ {
+  "group": "b96",
+  "file": "hotswap/safepath.py",
+  "tests": [
+   "tests/test_fix_b96.py"
+  ],
+  "old": "            if busy is not None and busy():",
+  "new": "            if False:"
+ },
+ {
+  "group": "b96",
+  "file": "hotswap/service.py",
+  "tests": [
+   "tests/test_fix_b96.py"
+  ],
+  "old": "            self._refuse_if_held(c, rel, \"when it was typed\")",
+  "new": "            pass"
+ },
+ {
+  "group": "b96",
+  "file": "hotswap/service.py",
+  "tests": [
+   "tests/test_fix_b96.py"
+  ],
+  "old": "            self._refuse_if_held(c, rel, \"when its turn came\")",
+  "new": "            pass"
+ },
+ {
+  "group": "b96",
+  "file": "hotswap/service.py",
+  "tests": [
+   "tests/test_fix_b96.py"
+  ],
+  "old": "if h.kind != \"cwd\" and (h.target == real or ino and h.ino == ino)]",
+  "new": "if h.kind != \"cwd\" and h.target == real]"
+ },
+ {
+  "group": "b96",
+  "file": "hotswap/service.py",
+  "tests": [
+   "tests/test_fix_b96.py"
+  ],
+  "old": "if h.kind != \"cwd\" and (h.target == real or ino and h.ino == ino)]",
+  "new": "]"
+ },
+ {
+  "group": "b96",
+  "file": "hotswap/service.py",
+  "tests": [
+   "tests/test_fix_b96.py"
+  ],
+  "old": "        if local_outcome in (\"changed\", \"in_use\"):",
+  "new": "        if local_outcome == \"changed\":"
+ },
+ {
+  "group": "b96",
+  "file": "hotswap/service.py",
+  "tests": [
+   "tests/test_fix_b96.py"
+  ],
+  "old": "**({\"expect\": seen, \"busy\": busy} if replace else {})",
+  "new": "**({\"expect\": seen} if replace else {})"
+ },
+ {
+  "group": "b96",
+  "file": "hotswap/service.py",
+  "tests": [
+   "tests/test_fix_b96.py"
+  ],
+  "old": "            held[:] = self._holders(c, rel)",
+  "new": "            held[:] = []"
+ },
+ {
+  "group": "b96",
+  "file": "hotswap/service.py",
+  "tests": [
+   "tests/test_fix_b96.py"
+  ],
+  "old": "        if outcome in (\"changed\", \"in_use\"):",
+  "new": "        if outcome == \"changed\":"
+ },
+ {
+  "group": "b96",
+  "file": "hotswap/service.py",
+  "tests": [
+   "tests/test_fix_b96.py"
+  ],
+  "old": "        if confirmed and seen is not None:\n",
+  "new": "        if False:\n"
+ }
+]

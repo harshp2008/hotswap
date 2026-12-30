@@ -1,0 +1,46 @@
+Campaign on d5ea932 (fix-b96-docs head), 2026-12-24 21:31 to 21:56 IST, harsh
+command: python3 -m tests.harness.campaign --seeds 2000 --base 0 --steps 60 --jobs 20 (from ../hotswap-wq-b96-measure)
+result: done: 2000 seeds x 60 ops, 0 failed [], 1540 s
+load: 1.63 / 1.94 / 1.97 before, 22.02 / 24.08 / 20.46 at the end (mostly its own 20 workers); 18 claude processes; no other test suite running at the start (not watched during it)
+seeds ok: 2000 of 2000; seconds per seed: min 4.6, max 40.0
+ops run: 131779 in all, by step (with the ones forced at a moment folded in):
+  offload: 8411
+  restore: 7976
+  edit: 6374
+  sync: 6349
+  sigkill_child: 6248
+  overlap-command: 6189
+  fault: 5531
+  restore-held: 4320
+  tick: 4291
+  inuse: 4259
+  add: 4253
+  overlap: 4238
+  rot: 4191
+  client-gone: 4189
+  restore-save: 4185
+  overlap-restore: 4128
+  touch: 4125
+  planned-use: 4105
+  leftover: 2204
+  clock-forward: 2170
+  rename: 2148
+  delete: 2136
+  make-room: 2130
+  clock: 2123
+  ack: 2116
+  reboot: 2114
+  drop: 2084
+  restart: 2082
+  clock-correct: 2074
+  verify: 2073
+  manifest-delete: 2068
+  clock-fault: 2064
+  future-save: 2062
+  second-daemon: 2021
+  unregister/register: 1838
+  keep: 1063
+  unkeep: 1033
+  stale: 527
+  reregister: 287
+The full per-seed JSON (1.2 MB) was not committed, as in the earlier runs.

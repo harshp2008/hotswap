@@ -1,0 +1,22 @@
+# fix-b96-docs, Stage 1: tests/test_fix_b96.py on the unchanged code of main (aafbefd), 2026-12-24 ~18:20 IST
+# 24 run, 20 failed, 4 passed (the 4 check what must stay right)
+FAILED tests/test_fix_b96.py::test_b96_refused_at_once_while_a_program_has_the_file_open[fd-dir]
+FAILED tests/test_fix_b96.py::test_b96_refused_at_once_while_a_program_has_the_file_open[fd-file]
+FAILED tests/test_fix_b96.py::test_b96_refused_at_once_while_a_program_has_the_file_open[map-dir]
+FAILED tests/test_fix_b96.py::test_b96_refused_at_once_while_a_program_has_the_file_open[map-file]
+FAILED tests/test_fix_b96.py::test_b96_refused_at_once_while_a_program_has_the_file_open[exe-dir]
+FAILED tests/test_fix_b96.py::test_b96_refused_at_once_while_a_program_has_the_file_open[exe-file]
+FAILED tests/test_fix_b96.py::test_b96_a_program_seen_through_another_mount_namespace
+FAILED tests/test_fix_b96.py::test_b96_refused_in_dry_run_too - AssertionErro...
+FAILED tests/test_fix_b96.py::test_b96_opened_while_it_waits_for_its_turn[dir]
+FAILED tests/test_fix_b96.py::test_b96_opened_while_it_waits_for_its_turn[file]
+FAILED tests/test_fix_b96.py::test_b96_opened_while_the_restore_works_keeps_the_file[before the download-dir]
+FAILED tests/test_fix_b96.py::test_b96_opened_while_the_restore_works_keeps_the_file[before the download-file]
+FAILED tests/test_fix_b96.py::test_b96_opened_while_the_restore_works_keeps_the_file[during the download-dir]
+FAILED tests/test_fix_b96.py::test_b96_opened_while_the_restore_works_keeps_the_file[during the download-file]
+FAILED tests/test_fix_b96.py::test_b96_opened_while_the_restore_works_keeps_the_file[at the replace step-dir]
+FAILED tests/test_fix_b96.py::test_b96_opened_while_the_restore_works_keeps_the_file[at the replace step-file]
+FAILED tests/test_fix_b96.py::test_b96_the_daemon_alone_uploads_the_kept_file
+FAILED tests/test_fix_b96.py::test_b96_the_last_look_comes_after_the_contents_are_compared
+FAILED tests/test_fix_b96.py::test_b96_a_real_program_that_keeps_the_file_open[dir]
+FAILED tests/test_fix_b96.py::test_b96_a_real_program_that_keeps_the_file_open[file]
