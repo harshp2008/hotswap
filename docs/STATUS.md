@@ -2,6 +2,7 @@
 
 Last updated 2026-12-30. `main` (on GitHub, `harshp2008/hotswap`) has `fix-b96-docs` (PR #2) and `cleanup/2026-12`
 (PR #3), both merged on 30 December on the owner's yes. Last `main` before them: `aafbefd`.
+Merge record, revert steps and how to update the live install: `docs/experiments/2026-12-30-1854-hotswap-merge-2-3-summary.md`.
 
 **Your install does not run `main`.** The `pipx --editable` install runs the main checkout, which is on `steam-onboard`.
 That branch has `hotswap steam add|remove|list` and the records of 28 to 30 December (live trial, `go-live`, systemd unit)
