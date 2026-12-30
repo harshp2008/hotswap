@@ -32,11 +32,13 @@ _load_env()
 
 
 def set_hook(fn) -> None:
+    """Call `fn(name)` at every crash point of this process (tests); None removes it."""
     global _inproc_hook
     _inproc_hook = fn
 
 
 def crashpoint(name: str) -> None:
+    """Mark a step where a test may interrupt or kill the process."""
     if _inproc_hook is not None:
         _inproc_hook(name)
     if _trace_path is None and _target is None:

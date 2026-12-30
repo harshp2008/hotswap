@@ -24,12 +24,14 @@ class AdminCommands:
 
     # ---- rebuild, resolve, notices, reload, doctor -------------------------------------------------------------------------------------------------
     def cmd_rebuild(self, args, who) -> dict:
+        """`rebuild`: recover the database from Drive."""
         if args.get("dry", False):
             return self.rebuilder.rebuild(apply=False, who=who)      # only reads
         with self._turn("nothing was rebuilt"):
             return self.rebuilder.rebuild(apply=True, who=who)
 
     def cmd_resolve(self, args, who) -> dict:
+        """`resolve`: clear an attention state or a clock hold with the chosen action."""
         ctx = self.ctx
         action = args.get("action")
         if action == "clock-ok":                             # D60: about the clock, not about one container
@@ -186,6 +188,7 @@ class AdminCommands:
                 sorted(r["rel"] for r in gone if r["rel"] in live and not same(r)))
 
     def cmd_notices(self, args, who) -> dict:
+        """`notices`: what the user has not been told yet; `ack` marks them as told."""
         rows = self.db.q("SELECT * FROM notices WHERE delivered=0 ORDER BY id")
         out = [dict(r) for r in rows]
         if args.get("ack"):                                  # B93: only what this answer shows. A notice that says something
@@ -215,6 +218,7 @@ class AdminCommands:
 
     # ---- go-live (D33) ---------------------------------------------------------------------------------------------------
     def cmd_go_live(self, args, who) -> dict:
+        """`go-live`: check, switch to live mode, or revoke it."""
         if args.get("revoke"):
             return self._revoke_live(who)
         if self.cfg.mode.mode == "live":
@@ -308,6 +312,7 @@ class AdminCommands:
                 "config_changed": changed, "problem": problem}
 
     def cmd_doctor(self, args, who) -> dict:
+        """`doctor`: area, open transactions, attention and versions in one reply."""
         ctx = self.ctx
         return {"area": ctx.area.check().to_dict(), "unfinished_txns": [dict(t) for t in ctx.journal.unfinished()],
                 "attention": [{"id": r["id"], "name": r["name"], "why": r["attention"]} for r in

@@ -2,6 +2,10 @@
 
 `handle(cmd, args, who)` is what the control socket calls; tests call it directly. Transfers (offload, restore,
 sync, cleaner) run as jobs on one worker, one at a time ("two cleaner runs never overlap").
+
+`Service` is one object written in several files. Here: start, dispatch, the policy's view and the lock every writing
+command takes (`_turn`). Mixed in: `service_containers.py`, `service_jobs.py`, `service_tick.py`,
+`service_history.py` and `service_admin.py`; names they share are in `service_common.py`.
 """
 
 from __future__ import annotations
@@ -38,6 +42,7 @@ SYNC_WAIT_S = 3600                          # B82, B84: how long a typed command
 
 
 class Service(ContainerCommands, JobQueue, PeriodicWork, HistoryCommands, AdminCommands):
+    """The daemon's brain: every command and every state change goes through this object."""
     def __init__(self, cfg, paths, remote, *, clock=None, space_fn=None, handles_fn=None, inhibitor=None,
                  ismount_fn=None, notifier=None, db: Database | None = None, config_path: str | None = None):
         from .util import Clock
@@ -75,13 +80,16 @@ class Service(ContainerCommands, JobQueue, PeriodicWork, HistoryCommands, AdminC
     # ---- shortcuts ---------------------------------------------------------------------------------------------------
     @property
     def cfg(self):
+        """The current config."""
         return self.ctx.cfg
 
     @property
     def events(self):
+        """The event bus."""
         return self.ctx.events
 
     def live_allowed(self, cfg=None) -> bool:
+        """Does the go-live record still cover this config?"""
         return golive.record_allows(self.db.get_meta(golive.RECORD_KEY), cfg or self.cfg, self.ctx.remote)[0]
 
     # ---- start ---------------------------------------------------------------------------------------------------------
@@ -151,6 +159,7 @@ class Service(ContainerCommands, JobQueue, PeriodicWork, HistoryCommands, AdminC
 
     # ---- dispatch -----------------------------------------------------------------------------------------------------------
     def handle(self, cmd: str, args: dict | None = None, who: str = "user") -> dict:
+        """Run one command and return its reply."""
         args = args or {}
         fn = getattr(self, "cmd_" + cmd.replace("-", "_"), None)
         if fn is None:
@@ -203,6 +212,7 @@ class Service(ContainerCommands, JobQueue, PeriodicWork, HistoryCommands, AdminC
         return out
 
     def views(self, exclude: set | None = None) -> list:
+        """The containers as the policy sees them."""
         ctx = self.ctx
         hidx = self.handles_index()
         out = []
@@ -230,6 +240,7 @@ class Service(ContainerCommands, JobQueue, PeriodicWork, HistoryCommands, AdminC
         return out
 
     def params(self) -> Params:
+        """The policy settings from the config."""
         e = self.cfg.eviction
         return Params(idle_days=e.idle_days, max_txn_bytes=gb(e.max_txn_gb),
                       quotas={k: gb(v) for k, v in self.cfg.quotas.items()})
@@ -266,4 +277,5 @@ class Service(ContainerCommands, JobQueue, PeriodicWork, HistoryCommands, AdminC
             self._work.release()
 
     def close(self) -> None:
+        """Close the database."""
         self.db.close()

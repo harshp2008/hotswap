@@ -25,6 +25,7 @@ log = logging.getLogger("hotswapd")
 
 
 def build_remote(cfg, paths):
+    """The rclone remote the config describes."""
     base = os.environ.get("HOTSWAP_REMOTE_BASE") or cfg.area.drive_remote
     return RcloneRemote(base, binary=paths.rclone_binary, config=paths.rclone_config, tpslimit=cfg.sync.tpslimit,
                         transfers=cfg.sync.transfers, checkers=cfg.sync.checkers,
@@ -34,6 +35,7 @@ def build_remote(cfg, paths):
 
 
 def sd_notify(msg: str) -> None:
+    """Send a state message to systemd when it started us (`NOTIFY_SOCKET`)."""
     addr = os.environ.get("NOTIFY_SOCKET")
     if not addr:
         return
@@ -49,6 +51,7 @@ def sd_notify(msg: str) -> None:
 
 
 class Daemon:
+    """The `hotswapd` process: locks, database, service, control socket, worker and ticks."""
     def __init__(self, config_path: str | None = None, *, remote=None, service_kwargs: dict | None = None):
         self.config_path = config_path or default_config_path()
         # live mode is only honoured when the DB carries go_live; the first load is permissive and Service re-checks
@@ -69,6 +72,7 @@ class Daemon:
         self.service_kwargs = service_kwargs or {}
 
     def start(self) -> None:
+        """Take the locks, recover, and start the socket and threads."""
         self.lock.acquire()
         try:
             os.makedirs(os.path.dirname(self.paths.db), exist_ok=True)
@@ -114,6 +118,7 @@ class Daemon:
             self.beater.join(10)
 
     def run(self) -> int:
+        """Run until SIGTERM or SIGINT."""
         self.start()
         signal.signal(signal.SIGTERM, lambda *a: self.stop_ev.set())
         signal.signal(signal.SIGINT, lambda *a: self.stop_ev.set())
@@ -122,6 +127,7 @@ class Daemon:
         return 0
 
     def stop(self) -> None:
+        """Stop the socket and threads and release the locks."""
         self.stop_ev.set()
         if self.api:
             self.api.stop()
@@ -135,6 +141,7 @@ class Daemon:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Entry point of the `hotswapd` command."""
     ap = argparse.ArgumentParser(prog="hotswapd", description="hotswap daemon (default mode: dry-run)")
     ap.add_argument("--config", help="config.toml path (default: $HOTSWAP_CONFIG or ~/.config/hotswap/config.toml)")
     a = ap.parse_args(argv)

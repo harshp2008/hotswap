@@ -28,6 +28,7 @@ HISTORY_DIR = ".history"
 
 @dataclass
 class Version:
+    """One old copy of a file kept on Drive."""
     version: str           # folder name  <datetime>-<seq>
     path: str              # path under the area folder
     size: int
@@ -35,6 +36,7 @@ class Version:
     md5: str | None = None
 
     def to_dict(self) -> dict:
+        """The version as an API reply."""
         return {"version": self.version, "path": self.path, "size": self.size, "ts": self.ts, "md5": self.md5}
 
     @property
@@ -45,6 +47,7 @@ class Version:
 
 
 class DriveStore:
+    """Every Drive read and write for one area; old objects go to history before they are replaced or removed."""
     def __init__(self, remote: Remote, db: Database, cfg, clock: Clock, area_id: str, *, lock=None, open_restores=None,
                  guard=None):
         self.guard = guard                 # the daemon's ClockGuard; None only for a store without a daemon (tests)
@@ -68,10 +71,12 @@ class DriveStore:
 
     # ---- naming ---------------------------------------------------------------------------------------------
     def p(self, rel: str = "") -> str:
+        """A path in the area as a path on the remote."""
         rel = rel.strip("/")
         return f"{self.area_id}/{rel}" if rel else self.area_id
 
     def next_version(self) -> str:
+        """A new history folder name, ordered even across clock jumps."""
         with self.db.tx():
             seq = int(self.db.get_meta("history_seq", "0")) + 1
             self.db.set_meta("history_seq", seq)
@@ -79,18 +84,23 @@ class DriveStore:
 
     # ---- reads ----------------------------------------------------------------------------------------------
     def reachable(self) -> bool:
+        """Can Drive be reached?"""
         return self.remote.reachable()
 
     def stat(self, rel: str) -> RemoteEntry | None:
+        """The object at `rel`, or None."""
         return self.remote.stat(self.p(rel))
 
     def lsjson(self, rel: str = "", recursive: bool = False) -> list[RemoteEntry]:
+        """The listing under `rel`."""
         return self.remote.lsjson(self.p(rel), recursive)
 
     def read_json(self, rel: str):
+        """Read and decode a JSON object."""
         return json.loads(self.remote.read_bytes(self.p(rel)).decode("utf-8"))
 
     def download(self, rel: str, local: str) -> None:
+        """Download one object."""
         self.remote.download(self.p(rel), local)
 
     # ---- the history move ----------------------------------------------------------------------------------
@@ -241,6 +251,7 @@ class DriveStore:
         return out
 
     def download_batch(self, prefix: str, local_root: str, rels: list, *, nbytes: int = 0) -> None:
+        """Download several files of one folder in one rclone run."""
         self.remote.download_many(self.p(prefix), local_root, rels, nbytes=nbytes)
 
     def put_bytes(self, rel: str, data: bytes, *, container_id: str | None = None) -> None:
@@ -290,6 +301,7 @@ class DriveStore:
         return hrel
 
     def remove_tree(self, prefix: str, *, container_id: str | None = None) -> int:
+        """Remove every file under a prefix, each one to history."""
         self._guard(f"removal of {prefix}", destructive=True)
         n = 0
         for e in self.lsjson(prefix, recursive=True):
@@ -300,6 +312,7 @@ class DriveStore:
 
     # ---- history reads / restore ------------------------------------------------------------------------------
     def versions(self, path: str | None = None, prefix: str | None = None) -> list[Version]:
+        """The history versions, of one path or under a prefix."""
         out = []
         for e in self.lsjson(HISTORY_DIR, recursive=True):
             if e.is_dir:

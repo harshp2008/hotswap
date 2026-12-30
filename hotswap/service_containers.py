@@ -71,6 +71,7 @@ class ContainerCommands:
         }
 
     def cmd_list(self, args, who) -> dict:
+        """`list`: the managed containers."""
         ctx = self.ctx
         out = []
         for r in ctx.db.q("SELECT * FROM containers WHERE managed=1 ORDER BY collection_id, name"):
@@ -86,6 +87,7 @@ class ContainerCommands:
         return {"containers": out}
 
     def cmd_detail(self, args, who) -> dict:
+        """`detail`: one container with its signals and journal."""
         return {"container": self.ctx.container_dict(self.ctx.resolve(args.get("container", "")), detail=True)}
 
     def cmd_tree(self, args, who) -> dict:
@@ -122,11 +124,13 @@ class ContainerCommands:
                 "total": len(items), "entries": items[offset:offset + limit]}
 
     def cmd_preflight(self, args, who) -> dict:
+        """`preflight`: check a path before registering it."""
         kind = args.get("kind", "container")
         pf = self.catalog.preflight(args["path"], kind, args.get("mode", "dir"))
         return pf.to_dict()
 
     def cmd_register(self, args, who) -> dict:
+        """`register`: start managing a folder or a collection."""
         self._need_area()
         path = args.get("path")
         if not path:
@@ -137,6 +141,7 @@ class ContainerCommands:
             return self.catalog.register_container(path, who=who, mode=args.get("mode", "dir"))
 
     def cmd_unregister(self, args, who) -> dict:
+        """`unregister`: stop managing a container."""
         self._need_area()
         c = self.ctx.resolve(args.get("container", ""))
         self._refuse_if_queued(c["id"])
@@ -170,6 +175,7 @@ class ContainerCommands:
         return res
 
     def cmd_unkeep(self, args, who) -> dict:
+        """`unkeep`: remove a pin."""
         c = self.ctx.resolve(args.get("container", ""))
         if not c["pinned"]:
             return self.catalog.unkeep(c["id"], who)         # nothing to change
@@ -177,6 +183,7 @@ class ContainerCommands:
             return self.catalog.unkeep(c["id"], who)
 
     def cmd_touch(self, args, who) -> dict:
+        """`touch`: count the container as just used."""
         c = self.ctx.resolve(args.get("container", ""))
         res = self.catalog.touch(c["id"], who)
         self._drop_auto_offload(c["id"])
@@ -190,6 +197,7 @@ class ContainerCommands:
                           and j.state in ("queued", "running", "waiting_network")])
 
     def cmd_launch(self, args, who) -> dict:
+        """`launch`: a program in the container is being started."""
         c = self.ctx.resolve(args.get("container", ""))
         self.db.update("containers", "id", c["id"], last_launch=self.clock.now())
         self._drop_auto_offload(c["id"])
@@ -197,6 +205,7 @@ class ContainerCommands:
 
     # ---- offload ---------------------------------------------------------------------------------------------------------
     def cmd_offload(self, args, who) -> dict:
+        """`offload`: queue an offload, after the checks."""
         ctx = self.ctx
         self._need_area()
         c = ctx.resolve(args.get("container", ""))
@@ -255,6 +264,7 @@ class ContainerCommands:
 
     # ---- restore -----------------------------------------------------------------------------------------------------------
     def cmd_restore(self, args, who) -> dict:
+        """`restore`: queue a restore, after the checks."""
         ctx = self.ctx
         self._need_area()
         c = ctx.resolve(args.get("container", ""))
@@ -305,6 +315,7 @@ class ContainerCommands:
                           code="area_full", data={**n, "candidates": cand})
 
     def cmd_make_room(self, args, who) -> dict:
+        """`make-room`: offload the longest idle containers until enough is free."""
         self._need_area()
         if self.ctx.clock_guard.paused():                    # Q4: it picks by idle time, like the cleaner
             raise Refused(self.ctx.clock_guard.why(), code="clock_hold")
@@ -346,9 +357,11 @@ class ContainerCommands:
         return {"synced": out}
 
     def cmd_scan(self, args, who) -> dict:
+        """`scan`: scan every container now."""
         self._need_area()
         with self._turn("nothing was scanned"):
             return self.scan_all()
 
     def cmd_tick(self, args, who) -> dict:
+        """`tick`: do the periodic work now."""
         return self.tick(force_scan=bool(args.get("force")))

@@ -84,6 +84,7 @@ class PeriodicWork:
             return False
 
     def scan_all(self) -> dict:
+        """Find new and moved containers and scan each one."""
         ctx = self.ctx
         out = {"containers": 0, "new_containers": [], "blocked": [], "moves": []}
         out["moves"] = self.catalog.detect_moves()
@@ -133,6 +134,7 @@ class PeriodicWork:
         return len(hidx)
 
     def cleaner_check(self, online: bool) -> dict:
+        """Queue a cleaner run when free space is low."""
         ctx = self.ctx
         if self.clock_hold:
             return {"skipped": "clock_hold"}
@@ -163,6 +165,7 @@ class PeriodicWork:
         return out
 
     def enforce_quotas_soon(self) -> None:
+        """Queue a quota run if any quota is set."""
         if self.cfg.quotas:
             try:
                 self._submit("quota", None, "auto", {})
@@ -170,6 +173,7 @@ class PeriodicWork:
                 pass
 
     def daily(self) -> dict:
+        """Prune the log, purge Drive history and back up the database."""
         ctx = self.ctx
         out = {"oplog_pruned": ctx.oplog.prune(self.cfg.log.log_keep_days)}
         if ctx.store.reachable():
@@ -178,6 +182,7 @@ class PeriodicWork:
         return out
 
     def purge_history(self) -> dict:
+        """Apply the age and size limits to Drive history."""
         ctx = self.ctx
         self._purge_waiting = False                          # a purge that fails waits for the next day, as before
         rep = ctx.store.purge(dry_run=ctx.dry_run)

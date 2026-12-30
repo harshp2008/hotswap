@@ -17,6 +17,7 @@ MAX_ENTRIES = 20
 
 
 def sha256_bytes(b: bytes) -> str:
+    """SHA-256 of a script, the thing that is approved."""
     return hashlib.sha256(b).hexdigest()
 
 
@@ -42,6 +43,7 @@ def _text_ok(s: str, what: str, limit: int = 100) -> str:
 
 # ---- the form -> script generator ----------------------------------------------------------------------------------------
 def validate_form(form) -> dict:
+    """Check a `form.json` and return it in canonical form."""
     if not isinstance(form, dict):
         raise Refused("the form must be a JSON object", code="bad_request")
     unknown = set(form) - {"version", "desktop_entries", "bin_links"}

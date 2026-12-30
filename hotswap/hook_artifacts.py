@@ -46,6 +46,7 @@ class Artifacts:
 
     def desktop_entry_ensure(self, ref: str, name: str, exec_rel: str, *, icon: str | None = None, categories: str | None = None,
                              on_offload: str = "remove") -> dict:
+        """Create or update a desktop entry for a program in a container."""
         ctx = self.ctx
         c = self._container(ref)
         _text_ok(name, "name")
@@ -93,6 +94,7 @@ class Artifacts:
         return {"path": path, "state": "present", "edited_kept": edited}
 
     def desktop_entry_remove(self, ref: str, name: str | None = None, *, reason: str = "offload", final: bool = False) -> dict:
+        """Remove (or park) the container's desktop entries."""
         c = self._container(ref)
         planned = self._check_write_allowed("removing a desktop entry")
         if planned:
@@ -186,6 +188,7 @@ class Artifacts:
         return {"name": a["name"], "state": "unadopted"}
 
     def bin_link_ensure(self, ref: str, name: str, target_rel: str) -> dict:
+        """Create or update a `~/.local/bin` link to a program in a container."""
         ctx = self.ctx
         c = self._container(ref)
         _text_ok(name, "name")
@@ -214,6 +217,7 @@ class Artifacts:
         return {"path": link, "target": target, "state": "present"}
 
     def bin_link_remove(self, ref: str, name: str | None = None, *, reason: str = "offload") -> dict:
+        """Remove the container's bin links."""
         c = self._container(ref)
         planned = self._check_write_allowed("removing a bin link")
         if planned:
@@ -254,6 +258,7 @@ class Artifacts:
                 self.ctx.notice("hook_failed", "info", f"{c['name']}: could not remove {a['path']}: {e}", container_id=c["id"])
 
     def remove_all_artifacts(self, cid: str) -> None:
+        """Remove everything recorded for a container (live mode only)."""
         c = self.ctx.db.one("SELECT * FROM containers WHERE id=?", (cid,))
         if c is None or not self.live:
             return
@@ -321,9 +326,11 @@ class Artifacts:
         return out
 
     def offers(self) -> list:
+        """Launchers an installer wrote into a container's programs, waiting for a decision."""
         return [dict(r) for r in self.ctx.db.q("SELECT path,container_id,state,first_seen FROM hook_offers ORDER BY first_seen")]
 
     def adopt(self, file: str, *, on_offload: str = "park", who: str = "user") -> dict:
+        """Take over such a launcher: it is parked while the container is offloaded."""
         ctx = self.ctx
         planned = self._check_write_allowed("adopting a launcher")
         if planned:
@@ -364,5 +371,6 @@ class Artifacts:
         return {"container": cont["name"], "name": name, "on_offload": on_offload}
 
     def dismiss(self, file: str) -> dict:
+        """Do not offer this launcher again."""
         self.ctx.db.exec("UPDATE hook_offers SET state='dismissed' WHERE path=?", (os.path.abspath(file),))
         return {"dismissed": os.path.abspath(file)}

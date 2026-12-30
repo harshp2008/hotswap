@@ -43,6 +43,7 @@ REMOVALS = ("the system clock jumped: the Drive history purge and the delete gra
 
 
 class Jump(NamedTuple):
+    """A step of the wall clock seen between two ticks."""
     kind: str            # backwards | forward | unknown
     then: float          # wall clock at the last tick
     now: float
@@ -50,10 +51,12 @@ class Jump(NamedTuple):
 
 
 def stamp(t: float) -> str:
+    """A wall-clock time as local date and time, for messages."""
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(t))
 
 
 class ClockGuard:
+    """Notices when the wall clock jumped, corrects idle times for it and holds automatic offloads when unsure."""
     def __init__(self, ctx):
         self.ctx = ctx
         self.hold = ""               # why the short pause is on: lifted by the next sane tick
@@ -91,10 +94,12 @@ class ClockGuard:
         return None
 
     def pending(self) -> dict | None:
+        """The unclassified jump waiting for `resolve --action clock-ok`, or None."""
         return self.ctx.db.get_json(PENDING) or None
 
     @property
     def held(self) -> bool:
+        """Are automatic offloads held because of the clock?"""
         return bool(self.hold or self.pending())
 
     def paused(self) -> bool:

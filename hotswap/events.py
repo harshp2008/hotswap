@@ -27,6 +27,7 @@ def stop_when(requested):
 
 
 def check_stop() -> None:
+    """Raise `Stopped` if this thread has been asked to stop."""
     requested = getattr(_stop, "requested", None)
     if requested is not None and requested():
         raise Stopped()
@@ -40,6 +41,7 @@ class Asker:
         self.started = False
 
     def gone(self) -> bool:
+        """Did the client leave before its command started?"""
         return not self.started and self._gone is not None and self._gone()
 
 
@@ -63,35 +65,42 @@ def asker() -> Asker:
 
 
 class CancelToken:
+    """A flag that asks a running job to stop."""
     def __init__(self):
         self._e = threading.Event()
 
     def cancel(self) -> None:
+        """Ask the job to stop."""
         self._e.set()
 
     @property
     def cancelled(self) -> bool:
+        """Has a stop been asked for?"""
         return self._e.is_set()
 
 
 class EventBus:
+    """Fans daemon events out to subscribers and keeps the last few."""
     def __init__(self):
         self._subs: list[queue.Queue] = []
         self._lock = threading.Lock()
         self.history: list[dict] = []          # last 200 events, for tests and `log`-style debugging
 
     def subscribe(self, maxsize: int = 2000) -> queue.Queue:
+        """A new queue that receives every later event."""
         q: queue.Queue = queue.Queue(maxsize=maxsize)
         with self._lock:
             self._subs.append(q)
         return q
 
     def unsubscribe(self, q: queue.Queue) -> None:
+        """Stop delivering to a queue."""
         with self._lock:
             if q in self._subs:
                 self._subs.remove(q)
 
     def emit(self, event: str, /, **data) -> dict:
+        """Send one event to every subscriber."""
         ev = {"event": event, "ts": time.time(), **data}
         with self._lock:
             self.history.append(ev)

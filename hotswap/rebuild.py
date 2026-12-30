@@ -26,11 +26,13 @@ def _is_uuid(s: str) -> bool:
 
 
 class Rebuilder:
+    """Rebuilds the database from the manifests on Drive and what is in the area."""
     def __init__(self, ctx, catalog):
         self.ctx = ctx
         self.catalog = catalog
 
     def rebuild(self, *, apply: bool = True, who: str = "user") -> dict:
+        """Compare, and with `apply` record what was found."""
         ctx = self.ctx
         st = ctx.area.check()
         if not st.ok:

@@ -21,6 +21,7 @@ STOPPED_JOB = ("you stopped waiting. The job stays in the queue and runs: `hotsw
 
 
 def socket_path(args) -> str:
+    """The daemon's socket: `--socket`, else `HOTSWAP_SOCKET`, else the config."""
     if args.socket:
         return args.socket
     env = os.environ.get("HOTSWAP_SOCKET")
@@ -368,6 +369,7 @@ def _human_go_live(r: dict) -> str:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Entry point of the `hotswap` command."""
     ap = _parser()
     a = ap.parse_args(argv)
     if a.cmd == "scan-stats":

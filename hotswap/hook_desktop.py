@@ -24,6 +24,7 @@ def _esc(s: str) -> str:
 
 
 def render_desktop(cid: str, name: str, spec: dict, container_path: str, *, lazy: bool = False, hotswap_bin: str = "hotswap") -> str:
+    """The text of a desktop entry hotswap owns; `lazy` entries restore the container before starting."""
     exe = os.path.join(container_path, spec["exec"])
     cmd = _exec_quote(exe)
     if lazy:

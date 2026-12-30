@@ -45,6 +45,7 @@ ALLOWED: dict[str, frozenset[str]] = {
 
 
 def check_transition(old: str, new: str) -> None:
+    """Raise unless the file state machine allows `old` to `new`."""
     if old == new:
         return
     if new not in ALLOWED.get(old, frozenset()):
@@ -70,6 +71,7 @@ def container_state(counts: dict[str, int], *, restoring: bool = False) -> str:
 
 
 class Journal:
+    """The write-ahead journal: transactions, their per-file plans, file states and space reservations."""
     def __init__(self, db: Database, clock: Clock, plans_dir: str):
         self.db = db
         self.clock = clock
@@ -77,6 +79,7 @@ class Journal:
 
     # ---- file states ----------------------------------------------------------------------------------------
     def set_file_state(self, file_id: int, new: str, **cols) -> None:
+        """Change a file's state, checked against the state machine."""
         row = self.db.one("SELECT state FROM files WHERE id=?", (file_id,))
         if row is None:
             raise KeyError(file_id)
@@ -84,6 +87,7 @@ class Journal:
         self.db.update("files", "id", file_id, state=new, **cols)
 
     def file_counts(self, container_id: str) -> dict[str, int]:
+        """How many files of a container are in each state."""
         return {r["state"]: r["n"] for r in
                 self.db.q("SELECT state, COUNT(*) n FROM files WHERE container_id=? GROUP BY state", (container_id,))}
 
@@ -96,6 +100,7 @@ class Journal:
             "AND NOT (c.kind='dir' AND f.rel IN ('.hotswap-id','.hotswap-keep')) GROUP BY f.state", (container_id,))}
 
     def recompute_container_state(self, container_id: str) -> str:
+        """Derive the container's state from its files and store it."""
         c = self.db.one("SELECT state FROM containers WHERE id=?", (container_id,))
         restoring = c["state"] == "RESTORING" and bool(self.db.one(
             "SELECT 1 FROM txns WHERE container_id=? AND kind='RESTORE' AND status='PLANNED'", (container_id,)))
@@ -143,20 +148,24 @@ class Journal:
                 [(self.clock.now(), txn_id, r) for r in rels])
 
     def cancel_rows(self, txn_id: int, rels: list[str], note: str) -> None:
+        """Mark planned rows as cancelled, with the reason."""
         with self.db.tx():
             self.db.conn.executemany(
                 "UPDATE plan SET status='CANCELLED', note=? WHERE txn_id=? AND rel=? AND status='PLANNED'",
                 [(note, txn_id, r) for r in rels])
 
     def pending_rows(self, txn_id: int) -> list:
+        """The rows of a transaction still to be done."""
         return self.db.q("SELECT * FROM plan WHERE txn_id=? AND status='PLANNED' ORDER BY id", (txn_id,))
 
     def finish(self, txn_id: int, status: str, summary: str) -> None:
+        """Close a transaction and drop its reservation."""
         assert status in ("DONE", "CANCELLED", "FAILED")
         self.db.update("txns", "id", txn_id, status=status, finished_at=self.clock.now(), summary=summary)
         self.db.exec("DELETE FROM reservations WHERE txn_id=?", (txn_id,))
 
     def unfinished(self, kind: str | None = None) -> list:
+        """Transactions left open, for recovery."""
         q = "SELECT * FROM txns WHERE status='PLANNED'"
         a: tuple = ()
         if kind:
@@ -165,7 +174,9 @@ class Journal:
         return self.db.q(q + " ORDER BY id", a)
 
     def reserve(self, txn_id: int, nbytes: int) -> None:
+        """Hold space in the area for a transaction."""
         self.db.exec("INSERT OR REPLACE INTO reservations(txn_id,bytes) VALUES(?,?)", (txn_id, nbytes))
 
     def reserved_bytes(self) -> int:
+        """Space held by all open transactions."""
         return int(self.db.scalar("SELECT COALESCE(SUM(bytes),0) FROM reservations", default=0))

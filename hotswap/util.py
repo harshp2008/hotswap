@@ -16,6 +16,7 @@ def gb(n: float) -> int:
 
 
 def human(n: float) -> str:
+    """A byte count for people."""
     n = float(n)
     for unit in ("B", "KiB", "MiB", "GiB", "TiB"):
         if abs(n) < 1024 or unit == "TiB":
@@ -25,6 +26,7 @@ def human(n: float) -> str:
 
 
 def md5_file(path: str, bufsize: int = 1 << 20) -> str:
+    """MD5 of a file."""
     h = hashlib.md5(usedforsecurity=False)
     with open(path, "rb") as fh:
         while True:
@@ -36,10 +38,12 @@ def md5_file(path: str, bufsize: int = 1 << 20) -> str:
 
 
 def md5_bytes(data: bytes) -> str:
+    """MD5 of bytes."""
     return hashlib.md5(data, usedforsecurity=False).hexdigest()
 
 
 def fsync_dir(path: str) -> None:
+    """fsync a folder, so that names created or removed in it survive a crash."""
     fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.fsync(fd)
@@ -72,6 +76,7 @@ class Clock:
     one."""
 
     def now(self) -> float:
+        """Wall-clock time."""
         return time.time()
 
     def boottime(self) -> float | None:
@@ -106,26 +111,33 @@ class FakeClock(Clock):
         self.boot = int(boot)
 
     def now(self) -> float:
+        """The pretend wall clock."""
         return self.t
 
     def boottime(self) -> float | None:
+        """Seconds since the pretend boot."""
         return self.up
 
     def boot_id(self) -> str:
+        """Changes at every pretend reboot."""
         return f"fake-boot-{self.boot}"
 
     def advance(self, seconds: float = 0, *, days: float = 0, minutes: float = 0) -> None:
+        """Let time pass."""
         d = seconds + days * DAY + minutes * 60
         self.t += d
         self.up += max(0.0, d)
 
     def step(self, seconds: float = 0, *, days: float = 0) -> None:
+        """Jump the wall clock only, as a clock change does."""
         self.t += seconds + days * DAY
 
     def set(self, t: float) -> None:
+        """Set the wall clock."""
         self.t = float(t)
 
     def reboot(self, off_seconds: float = 0) -> None:
+        """Pretend the machine was off and came back."""
         self.t += off_seconds
         self.up = 30.0
         self.boot += 1
@@ -137,6 +149,7 @@ def ts_name(t: float, seq: int) -> str:
 
 
 def parse_ts_name(name: str) -> float | None:
+    """The time inside a history folder name, or None."""
     try:
         stamp, _seq = name.rsplit("-", 1)
         return float(calendar.timegm(time.strptime(stamp, "%Y%m%d-%H%M%S")))
@@ -145,6 +158,7 @@ def parse_ts_name(name: str) -> float | None:
 
 
 def real_space(mount: str) -> tuple[int, int]:
+    """(size, free) of a mounted filesystem."""
     st = os.statvfs(mount)
     return st.f_blocks * st.f_frsize, st.f_bavail * st.f_frsize
 
@@ -205,6 +219,7 @@ def apply_xattrs(path, attrs: dict | None) -> list:
 
 
 def is_sparse(st: os.stat_result) -> bool:
+    """Does the file have holes?"""
     return st.st_blocks * 512 < st.st_size
 
 

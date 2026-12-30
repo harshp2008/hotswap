@@ -22,6 +22,7 @@ OBSERVE_REFUSED = ("register", "unregister", "keep", "unkeep", "resolve", "undo"
 
 @dataclass
 class Job:
+    """One unit of work for the worker."""
     id: int
     kind: str                       # offload | restore | sync | cleaner | quota
     container_id: str | None
@@ -39,6 +40,7 @@ class Job:
     wake_at: float = 0.0
 
     def to_dict(self) -> dict:
+        """The job as an API reply."""
         return {"id": self.id, "kind": self.kind, "container": self.container_id, "who": self.who, "state": self.state,
                 "created": self.created, "started": self.started, "finished": self.finished, "result": self.result,
                 "error": self.error, "progress": self.progress}
@@ -58,11 +60,13 @@ class _UnlessUsed:
 
     @property
     def used(self) -> bool:
+        """Was the container used since the plan was made?"""
         r = self._db.one("SELECT last_touch, last_launch FROM containers WHERE id=?", (self._a.container_id,))
         return self._a.used is not None and r is not None and _used(r) != self._a.used
 
     @property
     def cancelled(self) -> bool:
+        """Cancelled, or used meanwhile?"""
         return self._cancel.cancelled or self.used
 
 

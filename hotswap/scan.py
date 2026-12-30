@@ -26,6 +26,7 @@ REQ_FILES = ("pyproject.toml", "uv.lock", "poetry.lock")
 
 @dataclass
 class LocalCfg:
+    """A container's own `.hotswap.toml` settings."""
     keep: bool = False
     skip: list = field(default_factory=list)
     disposable: list = field(default_factory=list)
@@ -34,6 +35,7 @@ class LocalCfg:
 
 
 def read_local_cfg(root: str, global_idle_days: float = 30) -> LocalCfg:
+    """Read them; problems become warnings."""
     lc = LocalCfg()
     p = os.path.join(root, LOCAL_CFG)
     try:
@@ -83,6 +85,7 @@ def disposable_kind(name: str, siblings: set) -> tuple[bool, str]:
 
 @dataclass
 class Entry:
+    """One file or symlink found by a walk."""
     rel: str
     type: str                # file | symlink
     size: int
@@ -97,6 +100,7 @@ class Entry:
 
 @dataclass
 class Walk:
+    """Everything a walk of a container found."""
     files: list = field(default_factory=list)
     dirs: list = field(default_factory=list)            # (rel, mode, mtime_ns, xattrs JSON or None)
     disposables: list = field(default_factory=list)     # (rel, bytes)
@@ -109,6 +113,7 @@ class Walk:
     unseen: list = field(default_factory=list)          # rels whose content could not be read (B36): not "deleted"
 
     def problem(self, kind: str, detail: str) -> None:
+        """Record something that stops files from being handled."""
         self.problems.setdefault(kind, []).append(detail)
 
 
@@ -175,6 +180,7 @@ def _xattrs_of(w: "Walk", rel: str, path: str) -> str | None:
 
 
 def walk_container(root: str, lc: LocalCfg | None = None, *, count_problems: bool = True) -> Walk:
+    """List a container's files, folders and disposables without following symlinks."""
     w = Walk()
     lc = lc or read_local_cfg(root)
     root_dev = os.lstat(root).st_dev
@@ -347,6 +353,7 @@ def nesting_errors(db, mount: str, path: str, kind: str, *, ignore_id: str | Non
 
 @dataclass
 class Preflight:
+    """Why a path can or cannot be registered."""
     path: str
     kind: str
     errors: list = field(default_factory=list)
@@ -358,9 +365,11 @@ class Preflight:
 
     @property
     def ok(self) -> bool:
+        """No errors?"""
         return not self.errors
 
     def to_dict(self) -> dict:
+        """The result as an API reply."""
         return {"path": self.path, "kind": self.kind, "ok": self.ok, "errors": self.errors, "warnings": self.warnings,
                 "size_bytes": self.size_bytes, "file_count": self.file_count, "symlinks": len(self.symlinks),
                 "details": self.details}
@@ -472,6 +481,7 @@ def discover_children(col_path: str, mode: str) -> tuple[list, list]:
 
 @dataclass
 class ScanResult:
+    """What a scan changed in the database."""
     new: int = 0
     changed: int = 0
     vanished: int = 0
@@ -484,9 +494,11 @@ class ScanResult:
 
     @property
     def changes(self) -> int:
+        """How many files changed in any way."""
         return self.new + self.changed + self.vanished + self.reappeared
 
     def to_dict(self) -> dict:
+        """The result as an API reply."""
         return {k: getattr(self, k) for k in ("new", "changed", "vanished", "reappeared", "mass_delete",
                                               "root_missing", "problems", "skipped_locked", "git_locked")}
 

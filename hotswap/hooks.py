@@ -16,6 +16,10 @@ hooks", the December 7 final design).
   hooks are enabled. `on_offload`: remove (default) | park | restore_on_launch.
 * Automatic runs happen only in `live` mode. dry-run and observe only log what would run (D28); `hotswap hook run` can
   preview a script with HOTSWAP_DRY_RUN=1.
+
+Here: `HookManager` (state, approval, running, events, reconciler, the Drive backup, the API). The form and script
+generator are in `hook_form.py`, desktop entry text in `hook_desktop.py`, and the files created outside a container
+(with adoption) in `hook_artifacts.py`.
 """
 
 from __future__ import annotations
@@ -101,6 +105,7 @@ def _collect(p: subprocess.Popen, limit: float) -> tuple[bytes, bool]:
 
 
 class HookManager(Artifacts):
+    """The hooks of every container: their scripts and approval, running them, and keeping launchers in step."""
     def __init__(self, ctx):
         self.ctx = ctx
         self._dry_logged: set[str] = set()
@@ -109,23 +114,29 @@ class HookManager(Artifacts):
     # ---- places ----------------------------------------------------------------------------------------------
     @property
     def paths(self):
+        """The daemon's install paths."""
         return self.ctx.paths
 
     def dir_for(self, cid: str) -> str:
+        """A container's hook folder."""
         return os.path.join(self.paths.hooks_dir, cid)
 
     def script_path(self, cid: str, event: str) -> str:
+        """The script of one event."""
         return os.path.join(self.dir_for(cid), SCRIPTS[event])
 
     def form_path(self, cid: str) -> str:
+        """The container's `form.json`."""
         return os.path.join(self.dir_for(cid), FORM)
 
     @property
     def cfg(self):
+        """The `[hooks]` section of the config."""
         return self.ctx.cfg.hooks
 
     @property
     def live(self) -> bool:
+        """May hooks run and write by themselves (not observe or dry-run)?"""
         return not self.ctx.dry_run
 
     def _row(self, cid: str):
@@ -151,6 +162,7 @@ class HookManager(Artifacts):
 
     # ---- state of one container's hooks ---------------------------------------------------------------------------
     def read_form(self, cid: str) -> dict | None:
+        """The container's valid form, or None."""
         raw = self._read(self.form_path(cid))
         if raw is None:
             return None
@@ -178,6 +190,7 @@ class HookManager(Artifacts):
         return sha256_bytes(data) == self._row(cid)[f"approved_{event}"]
 
     def summary(self, cid: str) -> dict:
+        """Hook state of a container as the API reports it."""
         r = self._row(cid) if os.path.isdir(self.dir_for(cid)) else self.ctx.db.one("SELECT * FROM hooks WHERE container_id=?", (cid,))
         out = {"mode": self.mode(cid), "enabled": bool(r["enabled"]) if r else True, "applied": r["applied"] if r else None,
                "scripts": {}, "dir": self.dir_for(cid), "last_error": r["last_error"] if r else None,
@@ -196,6 +209,7 @@ class HookManager(Artifacts):
         os.chmod(self.script_path(cid, event), 0o700)
 
     def form_save(self, cid: str, form, who: str = "user") -> dict:
+        """Save a form, generate its scripts and approve them."""
         form = validate_form(form)
         check_new_form(form)
         scripts = generate_scripts(form)
@@ -212,12 +226,14 @@ class HookManager(Artifacts):
         return self.summary(cid)
 
     def form_reset(self, cid: str, who: str = "user") -> dict:
+        """Regenerate the scripts from the saved form."""
         form = self.read_form(cid)
         if form is None:
             raise Refused("there is no valid form.json to regenerate the scripts from", code="no_form")
         return self.form_save(cid, form, who)
 
     def approve(self, cid: str, who: str = "user") -> dict:
+        """Approve the scripts as they are now."""
         got = {}
         for ev in EVENTS:
             data = self._read(self.script_path(cid, ev))
@@ -233,6 +249,7 @@ class HookManager(Artifacts):
         return self.summary(cid)
 
     def set_enabled(self, cid: str, on: bool, who: str = "user") -> dict:
+        """Turn a container's hooks on or off."""
         self._set(cid, enabled=int(on), next_retry_at=None, fail_count=0)
         self.ctx.oplog.record(who, "hook", f"hooks {'enabled' if on else 'disabled'} for {self._name(cid)}", container_id=cid)
         return self.summary(cid)
@@ -415,9 +432,11 @@ class HookManager(Artifacts):
                 self.ctx.db.update("hook_artifacts", "id", a["id"], state="present", parked_path=None)
 
     def onboard(self, cid: str, reason: str) -> dict:
+        """Run the onboard hook."""
         return self.fire(cid, "onboard", reason)
 
     def offboard(self, cid: str, reason: str) -> dict:
+        """Run the offboard hook."""
         return self.fire(cid, "offboard", reason)
 
     def on_unregister(self, c) -> dict:
@@ -430,6 +449,7 @@ class HookManager(Artifacts):
 
     # ---- the reconciler ------------------------------------------------------------------------------------------------
     def want_state(self, c) -> str | None:
+        """Which hook should last have run for this container, or None while restoring."""
         if c["state"] == "RESTORING":
             return None
         return "onboard" if (c["state"] == "LOCAL" and not c["locked"]) else "offboard"
@@ -486,6 +506,7 @@ class HookManager(Artifacts):
 
     # ---- the Drive copy under .meta/<container-id>/ -----------------------------------------------------------------------
     def upload_meta(self, cid: str) -> dict:
+        """Back up the scripts and form under `.meta/` on Drive."""
         ctx = self.ctx
         if ctx.observe or not ctx.area_id:
             return {"uploaded": [], "skipped": "observe"}
@@ -504,6 +525,7 @@ class HookManager(Artifacts):
         return {"uploaded": done}
 
     def upload_dirty(self) -> int:
+        """Upload every backup that is still pending."""
         n = 0
         for r in self.ctx.db.q("SELECT container_id FROM hooks WHERE meta_dirty=1"):
             if os.path.isdir(self.dir_for(r["container_id"])):
@@ -551,6 +573,7 @@ class HookManager(Artifacts):
     READ_OPS = ("status", "log", "offers", "show")
 
     def api(self, args: dict, who: str) -> dict:
+        """The `hook` command of the control socket."""
         op = args.get("op")
         if self.ctx.observe and op not in self.READ_OPS:
             raise Refused(f"observe mode is read-only: 'hook {op}' would write outside the database", code="observe_mode")

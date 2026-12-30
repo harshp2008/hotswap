@@ -22,6 +22,7 @@ class HistoryCommands:
 
     # ---- log, undo -----------------------------------------------------------------------------------------------------------------------
     def cmd_log(self, args, who) -> dict:
+        """`log`: the operation log, optionally with transactions."""
         ctx = self.ctx
         since = args.get("since")
         if isinstance(since, str):
@@ -35,6 +36,7 @@ class HistoryCommands:
         return out
 
     def cmd_undo(self, args, who) -> dict:
+        """`undo`: take back one log entry."""
         ctx = self.ctx
         e = ctx.oplog.get(int(args["id"]))
         if e is None:
@@ -119,6 +121,7 @@ class HistoryCommands:
 
     # ---- Drive history ------------------------------------------------------------------------------------------------------------------------
     def cmd_history_list(self, args, who) -> dict:
+        """`history-list`: the old versions Drive still has."""
         ctx = self.ctx
         self._need_area()
         prefix = path = None

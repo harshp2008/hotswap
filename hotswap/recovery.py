@@ -26,12 +26,14 @@ from .util import gb
 
 
 class Recovery:
+    """Brings the journal, the files and Drive back into agreement after a stop at any point."""
     def __init__(self, ctx, catalog, sync=None):
         self.ctx = ctx
         self.catalog = catalog
         self.sync = sync
 
     def run(self) -> dict:
+        """Recover everything left open; returns what was done."""
         ctx = self.ctx
         rep = {"area_ok": True, "evict_done": 0, "evict_cancelled": 0, "evict_dirty": 0, "evict_deferred": 0,
                "resume_evict": [], "resume_restore": [], "stage_cleaned": 0, "relocked": [], "unlocked": [],

@@ -35,6 +35,7 @@ def _xjson(x) -> str | None:
 
 
 class Prep:
+    """What a restore will fetch and what it cannot."""
     def __init__(self):
         self.manifest: dict = {}
         self.download: list = []          # manifest entries to fetch (dicts with path,size,md5,mode,type...)
@@ -45,6 +46,7 @@ class Prep:
         self.kept_dirty: list = []        # present, changed after the sync: your edit wins, never overwritten
 
     def to_dict(self) -> dict:
+        """The summary as an API reply."""
         return {"needed_bytes": self.needed_bytes, "files": len(self.download), "symlinks": len(self.symlinks),
                 "lost": self.lost, "corrupt": self.corrupt, "kept_dirty": self.kept_dirty}
 
@@ -96,12 +98,14 @@ def _kept_any(keep: str) -> bool:
 
 
 class RestoreEngine:
+    """Restore a container: fetch to a stage folder, verify, then move each file into place."""
     def __init__(self, ctx, sync):
         self.ctx = ctx
         self.sync = sync
 
     # ---- step 1 ---------------------------------------------------------------------------------------------------
     def prepare(self, cid: str, *, include_user_deleted: bool = False) -> Prep:
+        """Read the manifest and the local files and decide what to fetch."""
         ctx = self.ctx
         c = ctx.row(cid)
         p = Prep()
@@ -212,6 +216,7 @@ class RestoreEngine:
     # ---- steps 3-5 ---------------------------------------------------------------------------------------------------
     def run(self, cid: str, prep: Prep, *, who: str, reason: str, cancel: CancelToken | None = None,
             oplog_kind: str = "restore") -> dict:
+        """Carry out a prepared restore."""
         ctx = self.ctx
         cancel = cancel or CancelToken()
         c = ctx.row(cid)

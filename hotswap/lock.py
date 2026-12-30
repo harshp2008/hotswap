@@ -17,6 +17,7 @@ from .errors import Refused
 
 @dataclass(frozen=True)
 class Handle:
+    """One way a process is using a path (open file, mapping, program or working folder)."""
     pid: int
     kind: str       # cwd | exe | fd | map
     target: str
@@ -179,6 +180,7 @@ def unlock_dir(path: str, mode: int | None) -> None:
 
 
 def is_locked(path: str) -> bool:
+    """Is this folder closed (mode 0000) because it is offloaded?"""
     try:
         return stat.S_IMODE(os.lstat(path).st_mode) == 0
     except FileNotFoundError:
@@ -209,6 +211,7 @@ class DaemonLock:
         self.fd: int | None = None
 
     def acquire(self) -> None:
+        """Take the lock file; raises if another daemon holds it."""
         os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
         fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
         try:
@@ -221,6 +224,7 @@ class DaemonLock:
         self.fd = fd
 
     def release(self) -> None:
+        """Give the lock back."""
         if self.fd is not None:
             try:
                 fcntl.flock(self.fd, fcntl.LOCK_UN)

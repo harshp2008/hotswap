@@ -4,8 +4,7 @@ Request  : {"id": 1, "cmd": "status", "args": {...}, "who": "user"|"app"}
 Response : {"id": 1, "ok": true, "result": {...}}  or  {"id": 1, "ok": false, "error": {"code","message","data"}}
 Events   : after {"cmd": "subscribe"} the server also pushes {"event": "progress"|"state"|"notice"|"job", ...}
 
-Commands: status list tree register unregister keep unkeep offload restore cancel preflight log undo
-history-list history-restore rebuild (+ touch resolve make-room sync scan jobs job detail notices reload doctor launch verify).
+Commands: `COMMANDS` below, plus `subscribe`.
 Clients never write the database, touch Drive or change locks: they only send these requests.
 """
 from __future__ import annotations
@@ -36,6 +35,7 @@ def hung_up(conn: socket.socket) -> bool:
 
 
 class ApiServer:
+    """The daemon's end of the control socket: one JSON request per line, answered by `Service.handle`."""
     def __init__(self, service, path: str):
         self.svc = service
         self.path = path
@@ -46,6 +46,7 @@ class ApiServer:
 
     # ---- lifecycle ----------------------------------------------------------------------------------------------
     def start(self) -> None:
+        """Bind the socket (mode 0600, replacing a dead daemon's) and accept clients on a thread."""
         d = os.path.dirname(self.path)
         os.makedirs(d, exist_ok=True)
         if os.path.exists(self.path):
@@ -72,6 +73,7 @@ class ApiServer:
         self._thread.start()
 
     def stop(self) -> None:
+        """Stop accepting and remove the socket."""
         self._stop.set()
         if self.sock:
             try:
@@ -193,6 +195,7 @@ class Client:
         self.events: list[dict] = []
 
     def close(self) -> None:
+        """Close the connection."""
         try:
             self.f.close()
             self.s.close()
@@ -222,12 +225,14 @@ class Client:
                 return msg
 
     def call(self, cmd: str, args: dict | None = None, who: str = "user"):
+        """Send one command and return its result; a failed one raises `HotswapError`."""
         r = self.request(cmd, args, who)
         if not r["ok"]:
             raise HotswapError(r["error"]["message"], code=r["error"]["code"], data=r["error"].get("data"))
         return r["result"]
 
     def next_event(self) -> dict | None:
+        """The next event of a subscription, or None when the daemon closed the connection."""
         if self.events:
             return self.events.pop(0)
         line = self.f.readline()

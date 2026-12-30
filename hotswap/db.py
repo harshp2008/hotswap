@@ -194,6 +194,7 @@ CREATE TABLE IF NOT EXISTS notices(
 
 
 class Database:
+    """The one SQLite database (WAL, synchronous=FULL), shared by all threads behind a lock."""
     def __init__(self, path: str):
         self.path = path
         if path != ":memory:":
@@ -269,22 +270,27 @@ class Database:
                     self.conn.execute("COMMIT")
 
     def exec(self, sql: str, args=()) -> sqlite3.Cursor:
+        """Run one statement."""
         with self.lock:
             return self.conn.execute(sql, args)
 
     def q(self, sql: str, args=()) -> list[sqlite3.Row]:
+        """All rows of a query."""
         with self.lock:
             return self.conn.execute(sql, args).fetchall()
 
     def one(self, sql: str, args=()):
+        """The first row of a query, or None."""
         with self.lock:
             return self.conn.execute(sql, args).fetchone()
 
     def scalar(self, sql: str, args=(), default=None):
+        """The first column of the first row, or `default` when there is none or it is NULL."""
         r = self.one(sql, args)
         return default if r is None or r[0] is None else r[0]
 
     def close(self) -> None:
+        """Close the connection."""
         with self.lock:
             try:
                 self.conn.close()
@@ -293,21 +299,26 @@ class Database:
 
     # ---- meta ------------------------------------------------------------------------------------------------
     def get_meta(self, key: str, default=None):
+        """A value from the `meta` key/value table."""
         r = self.one("SELECT value FROM meta WHERE key=?", (key,))
         return default if r is None else r[0]
 
     def set_meta(self, key: str, value) -> None:
+        """Write a value to the `meta` table."""
         self.exec("INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                   (key, None if value is None else str(value)))
 
     def get_json(self, key: str, default=None):
+        """A `meta` value decoded from JSON."""
         v = self.get_meta(key)
         return default if v is None else json.loads(v)
 
     def set_json(self, key: str, value) -> None:
+        """Write a `meta` value as JSON."""
         self.set_meta(key, json.dumps(value))
 
     def update(self, table: str, where_col: str, where_val, **cols) -> None:
+        """Set columns on the rows where one column equals a value."""
         if not cols:
             return
         sets = ", ".join(f"{k}=?" for k in cols)

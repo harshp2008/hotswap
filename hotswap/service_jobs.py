@@ -25,6 +25,7 @@ class JobQueue:
 
     # ---- cancel / jobs --------------------------------------------------------------------------------------------------------
     def cmd_cancel(self, args, who) -> dict:
+        """`cancel`: stop the jobs of a container, or one job."""
         with self._jl:
             targets = [j for j in self.jobs if j.state in ("queued", "running", "waiting_network") and
                        ((args.get("job") is not None and j.id == int(args["job"])) or
@@ -49,9 +50,11 @@ class JobQueue:
         return out
 
     def cmd_jobs(self, args, who) -> dict:
+        """`jobs`: the latest jobs."""
         return {"jobs": [j.to_dict() for j in self.jobs[-int(args.get("limit", 50)):]]}
 
     def cmd_job(self, args, who) -> dict:
+        """`job`: one job, optionally waiting for it."""
         j = self._job(int(args["job"]))
         if args.get("wait"):
             self.wait_job(j.id, float(args["wait"]))

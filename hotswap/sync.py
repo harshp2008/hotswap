@@ -21,11 +21,13 @@ MAX_BACKOFF_S = 30 * 60
 
 
 def manifest_rel(drive_path: str) -> str:
+    """Where a container's manifest lives on Drive."""
     return f"{drive_path}/{MANIFEST}"
 
 
 @dataclass
 class SyncResult:
+    """What one sync did."""
     uploaded: int = 0
     bytes: int = 0
     deferred: str | None = None
@@ -35,15 +37,18 @@ class SyncResult:
     changed_during_upload: int = 0
 
     def to_dict(self) -> dict:
+        """The result as an API reply."""
         return dict(self.__dict__)
 
 
 class SyncEngine:
+    """Uploads new and changed files and writes each container's manifest."""
     def __init__(self, ctx):
         self.ctx = ctx
 
     # ---- manifest ----------------------------------------------------------------------------------------------
     def build_manifest(self, c) -> dict:
+        """The manifest the database says Drive should have."""
         ctx = self.ctx
         rows = ctx.db.q("SELECT * FROM files WHERE container_id=? AND state IN "
                         "('SYNCED','EVICTING','EVICTED','RESTORING','USER_DELETED','LOST','UNVERIFIED') ORDER BY rel",
@@ -106,6 +111,7 @@ class SyncEngine:
             ctx.flag_unverified(cid, rels["UNVERIFIED"], "still not repaired")
 
     def live_manifest(self, c) -> dict | None:
+        """The manifest now on Drive, or None."""
         try:
             return self.ctx.store.read_json(manifest_rel(c["drive_path"]))
         except (RemoteError, ValueError):
@@ -139,6 +145,7 @@ class SyncEngine:
 
     # ---- the sync of one container -------------------------------------------------------------------------------
     def sync_container(self, cid: str, *, force: bool = False) -> SyncResult:
+        """Bring one local container's Drive copy up to date."""
         ctx = self.ctx
         res = SyncResult()
         c = ctx.row(cid)
@@ -367,6 +374,7 @@ class SyncEngine:
 
     # ---- user deletions: after the grace period the Drive copy goes to history --------------------------------------
     def propagate_user_deletes(self) -> list:
+        """Move files the user deleted to history, after the grace time."""
         ctx = self.ctx
         guard = ctx.clock_guard
         grace = ctx.cfg.sync.delete_grace_hours * 3600

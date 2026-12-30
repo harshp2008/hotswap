@@ -76,6 +76,7 @@ def _shown(v) -> str:
 
 
 def versions(db, remote) -> dict:
+    """Versions of hotswap, Python and rclone, recorded with a go-live."""
     try:
         rclone = remote.version()
     except Exception:
@@ -85,11 +86,13 @@ def versions(db, remote) -> dict:
 
 
 def make_record(cfg, at: float, vers: dict | None = None, **extra) -> dict:
+    """The go-live record: what was checked and the settings it is bound to."""
     return {"at": at, "config_hash": config_hash(cfg), "identity": identity(cfg), "safety": safety(cfg),
             "versions": vers or {}, **extra}
 
 
 class Verdict(NamedTuple):
+    """Whether a go-live record still allows live mode, and why not."""
     ok: bool
     why: str = ""
     safety: bool = False          # refused because of the bound settings: only a new go-live lifts it
@@ -123,6 +126,7 @@ def judge(raw: str | None, cfg, remote=None) -> Verdict:
 
 
 def record_allows(raw: str | None, cfg, remote=None) -> tuple[bool, str]:
+    """(allowed, reason) for a stored go-live record."""
     v = judge(raw, cfg, remote)
     return v.ok, v.why
 
@@ -189,11 +193,13 @@ def rewrite_mode(path: str, mode: str) -> bool:
 # ---- the pre-flight --------------------------------------------------------------------------------------------------
 @dataclass
 class Check:
+    """One line of the go-live checklist."""
     name: str
     ok: bool
     detail: str
 
     def to_dict(self) -> dict:
+        """The line as an API reply."""
         return dict(self.__dict__)
 
 
