@@ -36,10 +36,6 @@ def set_hook(fn) -> None:
     _inproc_hook = fn
 
 
-def reset() -> None:
-    _counts.clear()
-
-
 def crashpoint(name: str) -> None:
     if _inproc_hook is not None:
         _inproc_hook(name)
