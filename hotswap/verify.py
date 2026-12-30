@@ -22,7 +22,6 @@ from .sync import MANIFEST, manifest_rel
 
 WRONG = ("MISMATCH", "MISSING", "EXTRA", "UNREADABLE")
 SCRATCH = MANIFEST + SCRATCH_SUFFIX       # the manifest's reserved scratch name, at the root of the container's folder
-LOCAL_STATES = ("SYNCED", "EVICTING", "UNVERIFIED", "NEW", "DIRTY")
 
 
 class _Null:

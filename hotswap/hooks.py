@@ -35,7 +35,7 @@ from .safepath import UnsafePath, split_rel
 from .util import atomic_write, md5_file
 
 EVENTS = ("onboard", "offboard")
-REASONS = ("register", "restore", "offload", "unregister", "reconcile")
+# why a hook runs (its `reason`): register, restore, offload, unregister, reconcile
 SCRIPTS = {"onboard": "onboard.sh", "offboard": "offboard.sh"}
 FORM = "form.json"
 ON_OFFLOAD = ("remove", "park", "restore_on_launch")

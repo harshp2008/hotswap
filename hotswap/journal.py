@@ -43,8 +43,6 @@ ALLOWED: dict[str, frozenset[str]] = {
 }
 # self transitions are no-ops and always allowed (NEW->NEW after a content change, DIRTY->DIRTY ...)
 
-LOCAL_PRESENT = frozenset({NEW, DIRTY, SYNCED, EVICTING, RESTORING, UNVERIFIED})  # a local file is expected on disk
-
 
 def check_transition(old: str, new: str) -> None:
     if old == new:
