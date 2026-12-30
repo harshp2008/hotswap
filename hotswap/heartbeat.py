@@ -31,12 +31,14 @@ log = logging.getLogger("hotswapd")
 
 
 class Heartbeat:
+    """A file in the area that tells a second daemon with another database that the area is in use."""
     def __init__(self, ctx):
         self.ctx = ctx
         self._lock = threading.Lock()          # the tick and the daemon's heartbeat thread
 
     @property
     def path(self) -> str:
+        """The heartbeat file."""
         return os.path.join(self.ctx.mount, NAME)
 
     def _db(self) -> str:
@@ -87,6 +89,7 @@ class Heartbeat:
         return abs(clock.now() - ts)           # far in the future counts as old: it cannot block for ever
 
     def describe(self, other: dict) -> str:
+        """Who holds the area, for a message."""
         if "problem" in other:
             return f"{self.path}: {other['problem']}"
         return (f"database {other['db']}, pid {other['pid']} on {other['host']}, heartbeat "

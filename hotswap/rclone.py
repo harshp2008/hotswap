@@ -25,6 +25,7 @@ SCRATCH_SUFFIX = ".hotswap-tmp"      # our own scratch objects on Drive; exempt 
 
 @dataclass
 class RemoteEntry:
+    """One object in a remote listing."""
     path: str
     size: int = 0
     md5: str | None = None
@@ -33,30 +34,55 @@ class RemoteEntry:
 
 
 class Remote(ABC):
+    """What hotswap needs from a cloud drive; paths are relative to the remote's base folder."""
     @abstractmethod
-    def reachable(self) -> bool: ...
+    def reachable(self) -> bool:
+        """Can the remote be reached now?"""
+        ...
     @abstractmethod
-    def lsjson(self, path: str = "", recursive: bool = False) -> list[RemoteEntry]: ...
+    def lsjson(self, path: str = "", recursive: bool = False) -> list[RemoteEntry]:
+        """List a folder."""
+        ...
     @abstractmethod
-    def stat(self, path: str) -> RemoteEntry | None: ...
+    def stat(self, path: str) -> RemoteEntry | None:
+        """One object, or None."""
+        ...
     @abstractmethod
-    def upload(self, local: str, path: str) -> None: ...
+    def upload(self, local: str, path: str) -> None:
+        """Upload one file."""
+        ...
     @abstractmethod
-    def download(self, path: str, local: str) -> None: ...
+    def download(self, path: str, local: str) -> None:
+        """Download one file."""
+        ...
     @abstractmethod
-    def moveto(self, src: str, dst: str) -> None: ...
+    def moveto(self, src: str, dst: str) -> None:
+        """Move an object on the remote."""
+        ...
     @abstractmethod
-    def copyto(self, src: str, dst: str) -> None: ...
+    def copyto(self, src: str, dst: str) -> None:
+        """Copy an object on the remote."""
+        ...
     @abstractmethod
-    def trash(self, path: str) -> None: ...
+    def trash(self, path: str) -> None:
+        """Move an object to the Drive trash."""
+        ...
     @abstractmethod
-    def read_bytes(self, path: str) -> bytes: ...
+    def read_bytes(self, path: str) -> bytes:
+        """The content of a small object."""
+        ...
     @abstractmethod
-    def write_bytes(self, path: str, data: bytes) -> None: ...
+    def write_bytes(self, path: str, data: bytes) -> None:
+        """Write a small object."""
+        ...
     @abstractmethod
-    def mkdir(self, path: str) -> None: ...
+    def mkdir(self, path: str) -> None:
+        """Create a folder."""
+        ...
     @abstractmethod
-    def about(self) -> dict | None: ...
+    def about(self) -> dict | None:
+        """Quota figures of the drive, or None."""
+        ...
 
     # ---- batches (D29): implementations may do these in one call; per-file results come from a listing afterwards ----
     def upload_many(self, local_root: str, prefix: str, rels: list[str], *, nbytes: int = 0) -> None:
@@ -65,6 +91,7 @@ class Remote(ABC):
             self.upload(os.path.join(local_root, rel), f"{prefix.strip('/')}/{rel}")
 
     def download_many(self, prefix: str, local_root: str, rels: list[str], *, nbytes: int = 0) -> None:
+        """Download several files of one folder."""
         for rel in rels:
             local = os.path.join(local_root, rel)
             os.makedirs(os.path.dirname(local), exist_ok=True)
@@ -97,6 +124,7 @@ def _classify(stderr: str, rc: int) -> RemoteError | Offline:
 
 
 class RcloneRemote(Remote):
+    """`Remote` over the rclone binary, with time limits, rate limits and error classification."""
     def __init__(self, base: str, *, binary: str = "rclone", config: str = "", tpslimit: float = 4,
                  transfers: int = 4, checkers: int = 8, bwlimit: str = "", timeout_s: float = 3600,
                  probe_timeout_s: float = 10, contimeout_s: float = 5, io_timeout_s: float = 60, retries: int = 2,
@@ -119,10 +147,12 @@ class RcloneRemote(Remote):
 
     # ---- plumbing --------------------------------------------------------------------------------------------
     def full(self, path: str) -> str:
+        """A path as rclone takes it."""
         path = path.strip("/")
         return self.base if not path else f"{self.base}/{path}"
 
     def version(self) -> str:
+        """The first line of `rclone version`."""
         r = subprocess.run([self.binary, "version"], capture_output=True, text=True, timeout=15)
         return (r.stdout.splitlines() or ["unknown"])[0].strip()
 
@@ -203,6 +233,7 @@ class RcloneRemote(Remote):
                            mtime=float(mt), is_dir=bool(j.get("IsDir")))
 
     def lsjson(self, path: str = "", recursive: bool = False) -> list[RemoteEntry]:
+        """List a folder with checksums."""
         args = ["lsjson", self.full(path), "--hash"] + (["-R"] if recursive else [])
         r = self._run(args, ok_codes=(0, 3))
         if r.returncode == 3:        # directory not found
@@ -225,6 +256,7 @@ class RcloneRemote(Remote):
         return self._entry(files[0]) if files else None
 
     def upload(self, local: str, path: str) -> None:
+        """Upload one file."""
         a = ["copyto", local, self.full(path), "--checksum", "--transfers", "1", "--drive-chunk-size", "64M",
              "--drive-stop-on-upload-limit"]
         if self.bwlimit:
@@ -232,6 +264,7 @@ class RcloneRemote(Remote):
         self._run(a)
 
     def download(self, path: str, local: str) -> None:
+        """Download one file."""
         a = ["copyto", self.full(path), local, "--transfers", "1"]
         if self.bwlimit:
             a += ["--bwlimit", self.bwlimit]
@@ -251,11 +284,13 @@ class RcloneRemote(Remote):
         self._run(a, stdin=listing, timeout=max(self.timeout_s, 120 + 15 * len(rels) + nbytes / (100 * 1024)))
 
     def upload_many(self, local_root: str, prefix: str, rels: list[str], *, nbytes: int = 0) -> None:
+        """Upload several new files in one run; an existing object is never overwritten."""
         # --immutable: a batch can never overwrite an existing object, whatever happened since the listing
         self._copy_many(local_root, self.full(prefix), rels, nbytes,
                         ["--checksum", "--immutable", "--drive-chunk-size", "64M", "--drive-stop-on-upload-limit"])
 
     def download_many(self, prefix: str, local_root: str, rels: list[str], *, nbytes: int = 0) -> None:
+        """Download several files in one run."""
         try:
             self._copy_many(self.full(prefix), local_root, rels, nbytes, [])
         except RemoteError as e:
@@ -264,9 +299,11 @@ class RcloneRemote(Remote):
             raise
 
     def moveto(self, src: str, dst: str) -> None:
+        """Move an object on the remote."""
         self._run(["moveto", self.full(src), self.full(dst)])
 
     def copyto(self, src: str, dst: str) -> None:
+        """Copy an object on the remote."""
         self._run(["copyto", self.full(src), self.full(dst)])
 
     def trash(self, path: str) -> None:
@@ -274,15 +311,19 @@ class RcloneRemote(Remote):
         self._run(["deletefile", self.full(path), "--drive-use-trash"])
 
     def read_bytes(self, path: str) -> bytes:
+        """The content of a small object."""
         return self._run(["cat", self.full(path)]).stdout
 
     def write_bytes(self, path: str, data: bytes) -> None:
+        """Write a small object."""
         self._run(["rcat", self.full(path)], stdin=data)
 
     def mkdir(self, path: str) -> None:
+        """Create a folder."""
         self._run(["mkdir", self.full(path)])
 
     def about(self) -> dict | None:
+        """Quota figures of the drive, or None."""
         remote_root = self.base.split(":", 1)[0] + ":" if ":" in self.base else None
         if not remote_root:
             return None

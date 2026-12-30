@@ -13,6 +13,7 @@ import sys
 
 
 def main(argv: list[str]) -> int:
+    """Remove one `HotSwap-TEST-*` folder from the real Drive."""
     if len(argv) != 1 or not re.fullmatch(r"[A-Za-z0-9_.-]+:HotSwap-TEST-\d{8}-\d{6}", argv[0]):
         print("usage: real_drive_cleanup.py <remote>:HotSwap-TEST-YYYYMMDD-HHMMSS", file=sys.stderr)
         return 2

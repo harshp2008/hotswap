@@ -9,6 +9,7 @@ MARK = "expects_dry_run"
 
 
 def install(ctx_class) -> None:
+    """Record every time the go-live gate holds a test back to dry-run."""
     if getattr(ctx_class.held_back, "_recorded", False):
         return
     real = ctx_class.held_back
@@ -22,5 +23,6 @@ def install(ctx_class) -> None:
 
 
 def complaint(drops: list) -> str:
+    """The failure message for a test that did not run live without saying so."""
     return ("the go-live gate held this test back to dry-run, so it did not run live: " + "; ".join(sorted(set(drops)))
             + f"\nIf the test expects that, mark it @pytest.mark.{MARK}")

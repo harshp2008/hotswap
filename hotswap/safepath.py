@@ -24,6 +24,7 @@ class UnsafePath(OSError):
 
 
 def split_rel(rel: str) -> list[str]:
+    """The parts of a relative path, refusing `..`, empty parts and absolute paths."""
     parts = rel.split("/")
     if not rel or rel.startswith("/") or any(p in ("", ".", "..") for p in parts):
         raise UnsafePath(errno.EINVAL, f"not a plain relative path: {rel!r}")
@@ -72,6 +73,7 @@ def open_dir(base: str, parts: list[str], *, create: bool = False, mode: int = 0
 
 
 def lstat_at(dfd: int, name: str) -> os.stat_result:
+    """`lstat` of a name inside an open folder."""
     return os.stat(name, dir_fd=dfd, follow_symlinks=False)
 
 
@@ -92,6 +94,7 @@ def md5_at(dfd: int, name: str, bufsize: int = 1 << 20) -> tuple[str, os.stat_re
 
 
 def fsync_at(dfd: int) -> None:
+    """fsync an open folder."""
     fd = os.open(".", os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC, dir_fd=dfd)
     try:
         os.fsync(fd)

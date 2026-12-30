@@ -25,6 +25,7 @@ SAVE = b"the save of the game " * 40
 
 
 def ask(what):
+    """Call it and return its result, or the error it raised."""
     try:
         return what()
     except Exception as x:                                   # noqa: BLE001 - what the user would see
@@ -32,17 +33,20 @@ def ask(what):
 
 
 def holds(path):
+    """Which of the known contents the file at `path` now has."""
     from tests.test_history_restore_overlap import V0
     data = open(path, "rb").read() if os.path.exists(path) else None
     return "nothing" if data is None else "the save" if data == SAVE else "the old version" if data == V0 else "something else"
 
 
 def on_drive(e, data):
+    """Is this content anywhere on the fake Drive?"""
     from hotswap.util import md5_bytes
     return md5_bytes(data) in set(e.fd.all_objects().values())
 
 
 def save(path):
+    """Write the pretend user's save."""
     with open(path, "wb") as fh:
         fh.write(SAVE)
 
@@ -160,7 +164,7 @@ def case_killed_before_the_save_is_marked(E):
     """The daemon dies after it kept the save and before it writes that down."""
     from hotswap.service import Service
     from tests.test_fix_b91_b94 import save_at
-    from tests.test_history_restore_overlap import history_world, restore
+    from tests.test_history_restore_overlap import history_world
     import pytest
 
     class Killed(BaseException):
@@ -351,6 +355,7 @@ CASES = [case_save_between_look_and_rename, case_program_keeps_the_file_open, ca
 
 
 def main() -> int:
+    """Run the named probes (all by default) and print what each saw."""
     from tests.harness import audit_probe
     only = sys.argv[1:]
     audit_probe.CASES = [c for c in CASES if not only or c.__name__[5:] in only]

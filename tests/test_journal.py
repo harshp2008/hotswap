@@ -1,5 +1,4 @@
 """Phase 1: schema, state machine (every transition), container state rule, write-ahead journal."""
-import itertools
 import json
 import os
 import sqlite3

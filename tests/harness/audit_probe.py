@@ -48,14 +48,17 @@ def overlap(first, point, second, patience=3.0):
 
 
 def short(x) -> str:
+    """A result or an error cut to one short line."""
     return (repr(x) if isinstance(x, Exception) else str(x))[:230]
 
 
 def tick_of(e):
+    """A callable that does one forced tick."""
     return lambda: e.svc.tick(force_scan=True)
 
 
 def problems(e, cid) -> str:
+    """What `verify` finds wrong in a container."""
     rep = e.svc.handle("verify", {"container": cid, "wait": 60})["result"]
     bad = [(f["path"], f["status"], f.get("detail") or f.get("why")) for c in rep["containers"] for f in c["files"] if f["status"] != "OK"]
     return f"verify ok={rep['ok']} {bad[:3]}"
@@ -281,6 +284,7 @@ CASES = [case_scan_scan, case_scan_sync, case_register_tick, case_rebuild_tick, 
 
 
 def main() -> int:
+    """Run the named probes (all by default) and print what each saw."""
     from tests.harness import sandbox as _sb
     sb = _sb.create()
     os.environ["HOTSWAP_SANDBOX"] = sb

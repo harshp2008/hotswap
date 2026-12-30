@@ -21,7 +21,7 @@ import os
 import shutil
 import stat
 
-from .errors import AreaUnmounted, Cancelled, HotswapError, Offline, RemoteError, Refused
+from .errors import AreaUnmounted, HotswapError, Offline, Refused
 from .events import CancelToken
 from .faults import crashpoint
 from .journal import MISSING_ON_DRIVE
@@ -46,11 +46,13 @@ def _unsyncable(problems: dict) -> list[str]:
 
 
 def remove_empty_dirs(root: str, dirs: list) -> None:
+    """Remove the listed folders that are empty, deepest first, without following symlinks."""
     for rel in sorted((d for d in dirs), key=lambda d: -d.count("/")):
         rmdir_at(root, rel)                      # never through a symlinked component (B8)
 
 
 class OffloadEngine:
+    """Offload a container: upload what is missing, prove Drive holds it, and only then delete locally."""
     batch_files = 50
 
     def __init__(self, ctx, sync):
@@ -60,6 +62,7 @@ class OffloadEngine:
     # ---- entry point ---------------------------------------------------------------------------------------
     def offload(self, cid: str, files=None, *, who: str, reason: str, rules: str,
                 cancel: CancelToken | None = None, oplog_kind: str = "offload") -> dict:
+        """Offload one container, or only the named files of it."""
         ctx = self.ctx
         cancel = cancel or CancelToken()
         c = ctx.row(cid)

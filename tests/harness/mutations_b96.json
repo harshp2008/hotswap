@@ -10,7 +10,7 @@
  },
  {
   "group": "b96",
-  "file": "hotswap/service.py",
+  "file": "hotswap/service_history.py",
   "tests": [
    "tests/test_fix_b96.py"
   ],
@@ -19,7 +19,7 @@
  },
  {
   "group": "b96",
-  "file": "hotswap/service.py",
+  "file": "hotswap/service_history.py",
   "tests": [
    "tests/test_fix_b96.py"
   ],
@@ -28,7 +28,7 @@
  },
  {
   "group": "b96",
-  "file": "hotswap/service.py",
+  "file": "hotswap/service_history.py",
   "tests": [
    "tests/test_fix_b96.py"
   ],
@@ -37,7 +37,7 @@
  },
  {
   "group": "b96",
-  "file": "hotswap/service.py",
+  "file": "hotswap/service_history.py",
   "tests": [
    "tests/test_fix_b96.py"
   ],
@@ -46,7 +46,7 @@
  },
  {
   "group": "b96",
-  "file": "hotswap/service.py",
+  "file": "hotswap/service_history.py",
   "tests": [
    "tests/test_fix_b96.py"
   ],
@@ -55,7 +55,7 @@
  },
  {
   "group": "b96",
-  "file": "hotswap/service.py",
+  "file": "hotswap/service_history.py",
   "tests": [
    "tests/test_fix_b96.py"
   ],
@@ -64,7 +64,7 @@
  },
  {
   "group": "b96",
-  "file": "hotswap/service.py",
+  "file": "hotswap/service_history.py",
   "tests": [
    "tests/test_fix_b96.py"
   ],
@@ -73,7 +73,7 @@
  },
  {
   "group": "b96",
-  "file": "hotswap/service.py",
+  "file": "hotswap/service_history.py",
   "tests": [
    "tests/test_fix_b96.py"
   ],
@@ -82,7 +82,7 @@
  },
  {
   "group": "b96",
-  "file": "hotswap/service.py",
+  "file": "hotswap/service_history.py",
   "tests": [
    "tests/test_fix_b96.py"
   ],

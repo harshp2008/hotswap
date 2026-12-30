@@ -19,6 +19,7 @@ from .clockguard import stamp
 
 @dataclass(frozen=True)
 class CView:
+    """What the policy knows about one container."""
     id: str
     name: str
     collection: str
@@ -38,11 +39,13 @@ class CView:
 
     @property
     def evictable_bytes(self) -> int:
+        """Bytes that could be freed by evicting it."""
         return sum(s for _r, s in self.evictable)
 
 
 @dataclass(frozen=True)
 class Params:
+    """The eviction settings the policy uses."""
     idle_days: float = 30
     max_txn_bytes: int = 25 << 30
     quotas: dict = field(default_factory=dict)   # collection -> quota bytes
@@ -50,6 +53,7 @@ class Params:
 
 @dataclass
 class Action:
+    """One thing a plan does to one container."""
     kind: str                        # "disposable" | "evict"
     container_id: str
     bytes: int
@@ -62,6 +66,7 @@ class Action:
 
 @dataclass
 class Notice:
+    """Something the user should be told about a plan."""
     kind: str    # nothing_idle | area_full_pinned | no_candidate | shortfall | confirm_large | quota_unsatisfied
     message: str
     data: dict = field(default_factory=dict)
@@ -69,6 +74,7 @@ class Notice:
 
 @dataclass
 class Plan:
+    """What to delete or evict to free space, with notices."""
     need_bytes: int = 0
     actions: list = field(default_factory=list)
     notices: list = field(default_factory=list)
@@ -79,9 +85,11 @@ class Plan:
 
     @property
     def evict_actions(self):
+        """The actions that evict (not just delete disposables)."""
         return [a for a in self.actions if a.kind == "evict"]
 
     def container_ids(self) -> list:
+        """The containers the plan touches, in order."""
         seen: list = []
         for a in self.actions:
             if a.container_id not in seen:
@@ -90,6 +98,7 @@ class Plan:
 
 
 def threshold(c: CView, p: Params) -> float:
+    """Days a container must be idle before it may be evicted."""
     return max(float(p.idle_days), float(c.min_idle_days or 0))
 
 
@@ -262,6 +271,7 @@ def plan_quota(containers, p: Params) -> Plan:
 
 
 def pinned_warning(containers, area_bytes: int, warn_pct: float) -> Notice | None:
+    """A notice when pinned containers take too much of the area."""
     pinned = sum(c.local_bytes for c in containers if c.pinned)
     if area_bytes > 0 and pinned * 100.0 / area_bytes > warn_pct:
         return Notice("pinned_warn", f"pinned containers use {pinned * 100.0 / area_bytes:.0f}% of the area "

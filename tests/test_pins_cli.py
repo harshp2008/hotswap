@@ -7,7 +7,6 @@ import pytest
 from hotswap import cli
 from hotswap.api import ApiServer
 from hotswap.errors import HotswapError
-from hotswap.lock import window
 from tests.harness.env import MB, Env
 
 
@@ -63,7 +62,7 @@ def test_pin_from_keep_paths_cannot_be_removed_by_unkeep_and_goes_away_with_the_
 
 
 def test_keep_true_in_the_container_toml_pins_and_unkeep_points_at_the_file(e):
-    c = e.make("Games", "g1", {"a": 1 * MB, ".hotswap.toml": b"keep = true\n"})
+    e.make("Games", "g1", {"a": 1 * MB, ".hotswap.toml": b"keep = true\n"})
     e.svc.handle("scan", {})
     d = e.container("g1")
     assert d["pinned"] and d["pin_source"] == "toml"

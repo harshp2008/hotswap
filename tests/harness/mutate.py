@@ -16,6 +16,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 
 
 def one(base: str, n: int, case: dict) -> tuple[bool, str]:
+    """Apply one mutation to a copy of the repo and see whether its tests catch it."""
     dst = os.path.join(base, f"copy{n}")
     os.mkdir(dst)
     for d in ("hotswap", "tests", "packaging", "scripts"):
@@ -37,6 +38,7 @@ def one(base: str, n: int, case: dict) -> tuple[bool, str]:
 
 
 def main() -> int:
+    """Run every mutation of a cases file, optionally one group."""
     base, cases, *group = sys.argv[1:]
     todo = [c for c in json.load(open(cases)) if not group or c["group"] == group[0]]
     with ThreadPoolExecutor(len(todo)) as pool:

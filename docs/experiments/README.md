@@ -40,3 +40,4 @@ collects the full block itself.
 | 2026-12-20 | lock-writers | harsh | [lockwriters-summary](2026-12-20-lockwriters-summary.md) | `2026-12-20-0639-*`, `-0713-*`, `*-lockwriters-*.txt` | [REPORT-lock-all-writers](../reports/REPORT-lock-all-writers.md) |
 | 2026-12-20 | fix-b91-b94 | harsh | [fix-b91-b94-summary](2026-12-20-fix-b91-b94-summary.md) | `2026-12-20-0821-*`, `-0904-*`, `-0956-*`, `*-fix-b91-b94-*.txt` | [REPORT-fix-b91-b94](../reports/REPORT-fix-b91-b94.md) |
 | 2026-12-24 | fix-b96-docs | harsh | [fix-b96-docs-summary](2026-12-24-1745-fix-b96-docs-summary.md) | `2026-12-24-*-fix-b96-docs-final-*.md`, `*-fix-b96-docs-*.txt` | [REPORT-fix-b96-docs](../reports/REPORT-fix-b96-docs.md) |
+| 2026-12-30 | cleanup | harsh | [cleanup-summary](2026-12-30-1327-cleanup-summary.md) | `2026-12-30-*-cleanup-*.md` | none: the run record is the report |

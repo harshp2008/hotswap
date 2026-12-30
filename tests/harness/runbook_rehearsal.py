@@ -84,6 +84,7 @@ def blocks(text: str):
 
 
 class Rehearsal:
+    """Runs the runbook's commands against a throwaway installation."""
     def __init__(self, sb: str, log, owner_state: bool = False):
         self.sb, self.log, self.owner_state = sb, log, owner_state
         self.home, self.area, self.drive = (os.path.join(sb, n) for n in ("home", "area", "drive"))
@@ -128,14 +129,17 @@ class Rehearsal:
                 fh.write("x" * (n % 500))
 
     def sub(self, cmd: str) -> str:
+        """A runbook command with real paths and remotes replaced by sandbox ones."""
         cmd = cmd.replace('~/"Documents/GITHUB PROJECTS/hotswap"', shlex.quote(ROOT))
         cmd = cmd.replace("gdrive:HotSwap", os.path.join(self.drive, "HotSwap"))
         return cmd.replace("/mnt/hotswap", os.path.realpath(self.area))
 
     def say(self, text=""):
+        """Write a line to the transcript."""
         print(text, file=self.log, flush=True)
 
     def run(self, cmd: str, *, stdin: str | None = None, timeout: int = 180) -> str:
+        """Run one shell command in the sandbox and return its output."""
         r = subprocess.run(["bash", "-c", cmd], cwd=self.home, env=self.env, input=stdin, capture_output=True, text=True,
                            timeout=timeout)
         out = (r.stdout + r.stderr).rstrip()
@@ -146,6 +150,7 @@ class Rehearsal:
 
     # ---- the daemon in "terminal A" ---------------------------------------------------------------------------------------------
     def start_daemon(self, cmd: str):
+        """Start the daemon of "terminal A"."""
         if self.daemon and self.daemon.poll() is None:      # never two: the one before would be left behind
             self.say("   [a daemon still ran in terminal A: Ctrl+C first]")
             self.ctrl_c()
@@ -159,6 +164,7 @@ class Rehearsal:
         self.say(f"   [started in terminal A, pid {self.daemon.pid}]")
 
     def ctrl_c(self):
+        """Stop it as Ctrl+C would."""
         if self.daemon and self.daemon.poll() is None:
             os.killpg(self.daemon.pid, signal.SIGINT)
             try:
@@ -171,6 +177,7 @@ class Rehearsal:
 
     # ---- one runbook block ------------------------------------------------------------------------------------------------------
     def block(self, head: str, cmd: str, expect: str):
+        """Run one runbook step and record what was expected and seen."""
         self.say(f"$ {cmd}")
         why = next((w for k, w in NOT_RUN if k in cmd), None)
         if cmd.startswith("sudo umount"):
@@ -242,6 +249,7 @@ class Rehearsal:
         self.say()
 
     def go(self):
+        """Rehearse the whole runbook."""
         text = open(RUNBOOK, encoding="utf-8").read()
         try:
             for head, cmd, expect in blocks(text):
@@ -257,6 +265,7 @@ class Rehearsal:
 
 
 def main() -> int:
+    """Command line: rehearse and write the transcript."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="-")
     ap.add_argument("--owner-state", action="store_true")

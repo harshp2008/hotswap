@@ -393,7 +393,7 @@ def test_b21_recovery_keeps_a_present_symlink_synced():
     e.add_collection("Games")
     outside = os.path.join(e.root, "elsewhere")
     os.makedirs(outside)
-    c = e.make("Games", "g1", {"a.bin": 3000, "b.bin": 2000, "link": ("link", outside)})
+    e.make("Games", "g1", {"a.bin": 3000, "b.bin": 2000, "link": ("link", outside)})
     e.save_meta()
     r = child(e, "offload", "g1", {}, crash="evict.after_evicting_marks#1")
     assert r.returncode == -9, r.stderr[-800:]

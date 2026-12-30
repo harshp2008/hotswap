@@ -11,7 +11,7 @@ import uuid
 
 from .errors import Refused
 from .lock import is_locked, window
-from .scan import (ID_MARKER, KEEP_MARKER, discover_children, identity_ok, name_problem, nesting_errors, preflight,
+from .scan import (ID_MARKER, KEEP_MARKER, discover_children, identity_ok, name_problem, preflight,
                    read_local_cfg, scan_container)
 from .util import atomic_write
 
@@ -24,11 +24,13 @@ def _name(path: str) -> str:
 
 
 class Catalog:
+    """What hotswap manages: registering collections and containers, unregistering, pinning and touching."""
     def __init__(self, ctx):
         self.ctx = ctx
 
     # ---- preflight -----------------------------------------------------------------------------------------
     def drive_dupes(self, drive_path: str):
+        """A check that lists names which occur twice under `drive_path` on Drive."""
         def check():
             try:
                 es = self.ctx.store.lsjson(drive_path, recursive=True)
@@ -45,10 +47,12 @@ class Catalog:
         return check
 
     def preflight(self, path: str, kind: str = "container", mode: str = "dir"):
+        """Would this path be accepted? Changes nothing."""
         return preflight(path, kind, self.ctx.cfg, self.ctx.db, mode=mode)
 
     # ---- collections -----------------------------------------------------------------------------------------
     def register_collection(self, path: str, *, mode: str = "dir", who: str = "user") -> dict:
+        """Manage a folder whose children each become a container."""
         ctx = self.ctx
         if mode not in ("dir", "file"):
             raise Refused("collection mode must be 'dir' or 'file'", code="bad_request")
@@ -85,11 +89,13 @@ class Catalog:
         return {"created": created, "blocked": blocked, "loose_files": [_name(x) for x in loose]}
 
     def collection_for(self, path: str):
+        """The active collection a path is a direct child of, or None."""
         parent = os.path.dirname(os.path.realpath(path))
         return self.ctx.db.one("SELECT * FROM collections WHERE path=? AND active=1", (parent,))
 
     # ---- register / unregister -----------------------------------------------------------------------------------
     def register_container(self, path: str, *, who: str = "user", mode: str = "dir", collection=None, log: bool = True) -> dict:
+        """Start managing one folder or file: check it, mark it, record it and scan it."""
         ctx = self.ctx
         real = os.path.realpath(path)
         col = collection or self.collection_for(real)
@@ -149,6 +155,7 @@ class Catalog:
                 self.ctx.journal.finish(t["id"], "CANCELLED", "container marked again before the grace period ended")
 
     def unregister(self, ref: str, *, who: str = "user", delete_from_drive: bool = False, log: bool = True) -> dict:
+        """Stop managing a container, keeping the local files."""
         ctx = self.ctx
         c = ctx.resolve(ref)
         if c["id"] in ctx.busy:
@@ -189,6 +196,7 @@ class Catalog:
         return {"unmarked": c["name"], "delete_from_drive": delete_from_drive, "remote_delete_txn": pending}
 
     def remanage(self, cid: str, who: str, log: bool = True) -> dict:
+        """Register again a container that was unregistered."""
         r = self.ctx.row(cid) if self.ctx.db.one("SELECT 1 FROM containers WHERE id=?", (cid,)) else None
         if r is None:
             raise Refused("unknown container", code="not_found")
@@ -278,6 +286,7 @@ class Catalog:
         return pinned
 
     def keep(self, ref: str, who: str = "user", log: bool = True) -> dict:
+        """Pin a container: it is never offloaded."""
         ctx = self.ctx
         c = ctx.resolve(ref)
         if c["pinned"]:
@@ -291,6 +300,7 @@ class Catalog:
         return {"pinned": True, "container": c["name"]}
 
     def unkeep(self, ref: str, who: str = "user", log: bool = True) -> dict:
+        """Remove a pin set through the API; a pin from the config stays."""
         ctx = self.ctx
         c = ctx.resolve(ref)
         if not c["pinned"]:
@@ -315,6 +325,7 @@ class Catalog:
         return {"pinned": False, "container": c["name"]}
 
     def touch(self, ref: str, who: str = "user") -> dict:
+        """Reset a container's idle clock."""
         c = self.ctx.resolve(ref)
         self.ctx.db.update("containers", "id", c["id"], last_touch=self.ctx.clock.now())
         self.ctx.oplog.record(who, "touch", f"touched {c['name']} (idle clock reset)", container_id=c["id"])

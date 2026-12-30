@@ -5,8 +5,6 @@ daemon process on a local folder).
 """
 import json
 import os
-import shutil
-import signal
 import socket
 import subprocess
 import sys

@@ -18,7 +18,7 @@ import pytest
 
 from hotswap.api import ApiServer
 from hotswap.errors import HotswapError
-from hotswap.hooks import generate_scripts, validate_form
+from hotswap.hook_form import generate_scripts, validate_form
 from tests.conftest import sandbox_root
 from tests.harness.env import Env
 

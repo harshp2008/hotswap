@@ -21,12 +21,14 @@ STAGE_DIR = ".hotswap-stage"
 
 @dataclass
 class AreaStatus:
+    """Whether the storage area is there and is the one hotswap set up, and if not, why."""
     ok: bool
     reason: str = ""          # not_mounted | missing | no_marker | id_mismatch | uuid_mismatch | label_mismatch | ""
     detail: str = ""
     area_id: str = ""
 
     def to_dict(self) -> dict:
+        """The status as an API reply."""
         return {"ok": self.ok, "reason": self.reason, "detail": self.detail, "area_id": self.area_id}
 
 
@@ -39,14 +41,17 @@ def _findmnt(column: str, path: str) -> str:
 
 
 def fs_uuid(path: str) -> str:
+    """UUID of the filesystem at `path`."""
     return _findmnt("UUID", path)
 
 
 def fs_label(path: str) -> str:
+    """Label of the filesystem at `path`."""
     return _findmnt("LABEL", path)
 
 
 class AreaGuard:
+    """Says whether it is safe to work in the area: mounted, marked and the expected filesystem."""
     def __init__(self, cfg, db, *, ismount_fn=os.path.ismount, uuid_fn=fs_uuid, label_fn=fs_label):
         self.cfg = cfg
         self.db = db
@@ -56,9 +61,11 @@ class AreaGuard:
 
     @property
     def mount(self) -> str:
+        """The area's mount point, from the config."""
         return self.cfg.area.mount
 
     def check(self) -> AreaStatus:
+        """Look at the area now."""
         m = self.mount
         if not os.path.isdir(m):
             return AreaStatus(False, "missing", f"{m} does not exist")
@@ -111,6 +118,7 @@ SETUP_COLLECTIONS = (("Games", "dir"), ("Projects", "dir"), ("Files", "file"))
 
 
 class SetupRefused(Exception):
+    """`setup-area` will not adopt this folder or partition."""
     pass
 
 

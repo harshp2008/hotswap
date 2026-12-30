@@ -82,6 +82,7 @@ def _shown(name: str) -> str:
 
 
 def report(stats: dict) -> str:
+    """The `scan-stats` numbers as text."""
     lines = [f"{_shown(stats['path'])}",
              f"files             {stats['files']}",
              f"total size        {human(stats['total_bytes'])}",

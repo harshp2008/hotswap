@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 
 
 def git(*a: str) -> str:
+    """The output of one git command."""
     r = subprocess.run(["git", *a], capture_output=True, text=True)
     return r.stdout.strip()
 
@@ -56,6 +57,7 @@ def machine() -> list[str]:
 
 
 def main() -> int:
+    """Write the record of one suite run."""
     ap = argparse.ArgumentParser()
     ap.add_argument("--name", required=True)
     ap.add_argument("--junit", required=True)

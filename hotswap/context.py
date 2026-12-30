@@ -19,7 +19,7 @@ from .journal import Journal
 from .lock import open_handles
 from .oplog import OpLog
 from .rclone import Remote
-from .util import DAY, Clock, gb, real_space
+from .util import DAY, Clock, real_space
 
 SET_BACK_NOTED = "clock_set_back_noted"      # meta (D75): {notice kind: [[container id, until], ...]} already named to the user
 
@@ -32,14 +32,17 @@ class NullInhibitor:
         self.taken = 0
 
     def take(self, why: str = "") -> None:
+        """Count one holder."""
         self.held += 1
         self.taken += 1
 
     def release(self) -> None:
+        """Drop one holder."""
         self.held = max(0, self.held - 1)
 
 
 class Ctx:
+    """The daemon's shared objects (config, database, journal, Drive store, clock guard) and helpers over them."""
     def __init__(self, cfg, paths, db: Database, clock: Clock, remote: Remote, *, space_fn=None, handles_fn=None,
                  inhibitor=None, ismount_fn=None, notifier=None):
         self.cfg = cfg
@@ -69,6 +72,7 @@ class Ctx:
 
     # ---- config-derived ---------------------------------------------------------------------------------------
     def set_config(self, cfg) -> None:
+        """Switch to a reloaded config."""
         self.cfg = cfg
         self.area.cfg = cfg
         self._store = None
@@ -109,18 +113,22 @@ class Ctx:
 
     @property
     def mount(self) -> str:
+        """The area's mount point."""
         return self.cfg.area.mount
 
     @property
     def stage_dir(self) -> str:
+        """Where restored files are built before they are moved into place."""
         return os.path.join(self.mount, STAGE_DIR)
 
     @property
     def area_id(self) -> str:
+        """The id of this area, which is also its folder name on Drive."""
         return self.db.get_meta("area_id") or ""
 
     @property
     def store(self) -> DriveStore:
+        """The Drive store for this area, rebuilt when the config or the area changes."""
         self.check_live()                            # D34: the Drive write guard reads the mode of the store's config
         key = (self.area_id, id(self.cfg))
         if self._store is None or self._store_key != key:
@@ -132,6 +140,7 @@ class Ctx:
 
     # ---- space ------------------------------------------------------------------------------------------------
     def space(self) -> tuple[int, int]:
+        """(size, free) of the area in bytes."""
         size, free = self.space_fn(self.mount)
         return size, free
 
@@ -141,6 +150,7 @@ class Ctx:
 
     # ---- containers ---------------------------------------------------------------------------------------------
     def row(self, cid: str):
+        """A container's database row; raises for an unknown id."""
         r = self.db.one("SELECT * FROM containers WHERE id=?", (cid,))
         if r is None:
             raise Refused(f"unknown container {cid}", code="not_found")
@@ -176,6 +186,7 @@ class Ctx:
 
     @staticmethod
     def effective_state(r) -> str:
+        """The state shown to the user: ATTENTION overrides the recorded one."""
         return "ATTENTION" if r["attention"] else r["state"]
 
     def idle_days(self, r) -> float:
@@ -191,6 +202,7 @@ class Ctx:
         return max(0.0, youngest / DAY)
 
     def settle_s(self) -> float:
+        """How long a file must stay unchanged before it is uploaded."""
         return self.cfg.activity.settle_minutes * 60
 
     def proc_handles(self, root: str):
@@ -213,6 +225,7 @@ class Ctx:
         return open_handles(root, known=(dev, frozenset(inos)) if inos else None)
 
     def container_of_inode(self, ino: int):
+        """The managed container that holds this inode, or None."""
         r = self.db.one("SELECT c.id FROM files f JOIN containers c ON c.id=f.container_id WHERE c.managed=1 AND "
                         "f.inode=? AND f.state NOT IN ('EVICTED','USER_DELETED','LOST') LIMIT 1", (ino,))
         if r is None:
@@ -220,9 +233,11 @@ class Ctx:
         return r["id"] if r else None
 
     def recent_change_s(self) -> float:
+        """How long after a change a container counts as recently used."""
         return self.cfg.activity.recent_change_minutes * 60
 
     def changed_recently(self, r) -> bool:
+        """Was the container changed within `recent_change_s`?"""
         return bool(r["last_change_seen"]) and self.clock_guard.age(r["last_change_seen"]) < self.recent_change_s()
 
     def set_back_until(self, r) -> float | None:
@@ -238,6 +253,7 @@ class Ctx:
         return None
 
     def set_back_noted(self, cid: str, until: float, kind: str | None = None) -> bool:
+        """Was the user already told that this container cannot be offloaded until `until`?"""
         noted = self.db.get_json(SET_BACK_NOTED) or {}
         return any([cid, int(until)] in seen for k, seen in noted.items() if kind in (None, k))
 
@@ -258,12 +274,14 @@ class Ctx:
         return bool(h)
 
     def file_rows(self, cid: str, states: tuple | None = None):
+        """The file rows of a container, optionally only those in `states`."""
         if states:
             ph = ",".join("?" * len(states))
             return self.db.q(f"SELECT * FROM files WHERE container_id=? AND state IN ({ph}) ORDER BY rel", (cid, *states))
         return self.db.q("SELECT * FROM files WHERE container_id=? ORDER BY rel", (cid,))
 
     def container_dict(self, r, *, detail: bool = False) -> dict:
+        """A container as the API reports it."""
         counts = self.journal.file_counts(r["id"])
         size = int(self.db.scalar("SELECT COALESCE(SUM(size),0) FROM files WHERE container_id=?", (r["id"],), 0))
         local = int(self.db.scalar("SELECT COALESCE(SUM(size),0) FROM files WHERE container_id=? AND state IN "
@@ -348,9 +366,11 @@ class Ctx:
             self.state_changed(cid)
 
     def clear_notice(self, kind: str, container_id: str | None = None) -> None:
+        """Mark the notices of one kind about one container as delivered."""
         self.db.exec("UPDATE notices SET delivered=1 WHERE kind=? AND COALESCE(container_id,'')=?", (kind, container_id or ""))
 
     def state_changed(self, cid: str) -> None:
+        """Tell subscribers the container's state."""
         r = self.db.one("SELECT * FROM containers WHERE id=?", (cid,))
         if r:
             self.events.emit("state", container=cid, name=r["name"], state=self.effective_state(r))

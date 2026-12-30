@@ -13,7 +13,6 @@ import hashlib
 import os
 import stat
 
-from hotswap.lock import is_locked
 
 FIELDS = ("type", "mode", "size", "sha256", "mtime_ns", "target", "xattrs", "nlink", "sparse")
 IGNORED_XATTRS = ("security.selinux",)
@@ -31,6 +30,7 @@ def _sha256(path: str) -> str:
 
 
 def xattrs(path: str) -> dict:
+    """The extended attributes of a path."""
     try:
         names = os.listxattr(path, follow_symlinks=False)
     except OSError as e:
@@ -49,6 +49,7 @@ def xattrs(path: str) -> dict:
 
 
 def is_sparse(st) -> bool:
+    """Does the file have holes?"""
     return stat.S_ISREG(st.st_mode) and st.st_blocks * 512 < st.st_size
 
 
@@ -100,6 +101,7 @@ def _dir_xattrs(full: str, mode: int) -> dict:
 
 
 def compare(before: dict, after: dict, *, fields=FIELDS, ignore=()) -> list:
+    """The differences between two tree snapshots."""
     diffs = []
     for rel in sorted(set(before) | set(after)):
         if rel in ignore:
@@ -198,14 +200,3 @@ def nasty_tree(root: str, rnd, *, big_bytes: int = 0, xattr_ok: bool = True, spa
     os.utime(os.path.join(root, "times"), ns=(PAST, PAST))
     os.utime(os.path.join(root, "a/b/c"), ns=(FUTURE, FUTURE) if future else (PAST, PAST))
     return made
-
-
-def readonly_dir_tree(root: str, rnd) -> None:
-    """A folder the owner cannot write (0555) with a file inside: an unlink there fails with EACCES."""
-    _write(os.path.join(root, "ro/inside.bin"), rnd.randbytes(2000))
-    _write(os.path.join(root, "rw.bin"), rnd.randbytes(2000))
-    os.chmod(os.path.join(root, "ro"), 0o555)
-
-
-def locked(path: str) -> bool:
-    return is_locked(path)

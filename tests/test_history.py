@@ -1,14 +1,11 @@
 """Drive history (layer 2): every overwrite/removal moves the old copy to .history first; retention; restore; crash recovery."""
 import os
-import subprocess
-import sys
 
 import pytest
 
 from hotswap.errors import HotswapError
-from tests.conftest import sandbox_root
-from tests.harness.env import MB, Env
-from tests.test_crash import ROOT, child
+from tests.harness.env import Env
+from tests.test_crash import child
 
 
 def code(fn, *a, **k):

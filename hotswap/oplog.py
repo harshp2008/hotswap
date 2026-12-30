@@ -11,12 +11,13 @@ import json
 from .db import Database
 from .util import DAY, Clock
 
-KINDS = ("register_collection", "mark", "unmark", "pin", "unpin", "rename", "move", "offload", "restore",
-         "auto_offload", "quota_offload", "user_delete", "undo", "history_restore", "touch", "rebuild", "resolve", "hook", "unheard")
+# Kinds written to the log: register_collection mark unmark pin unpin rename move offload restore auto_offload
+# quota_offload user_delete undo history_restore touch rebuild resolve hook unheard
 UNDOABLE_OPS = ("rename", "move", "mark", "unmark", "pin", "unpin", "offload", "restore")
 
 
 class OpLog:
+    """The readable log of who did what, with the recipe to undo it."""
     def __init__(self, db: Database, clock: Clock):
         self.db = db
         self.clock = clock
@@ -24,6 +25,7 @@ class OpLog:
     def record(self, who: str, kind: str, summary: str, *, container_id: str | None = None, subject: str | None = None,
                before=None, after=None, undo: dict | None = None, undoes: int | None = None,
                txn_id: int | None = None) -> int:
+        """Add an entry and return its id."""
         cur = self.db.exec(
             "INSERT INTO oplog(ts,who,kind,container_id,subject,summary,before_json,after_json,undo_json,undoes,txn_id)"
             " VALUES(?,?,?,?,?,?,?,?,?,?,?)",
@@ -33,12 +35,11 @@ class OpLog:
         return cur.lastrowid
 
     def get(self, entry_id: int):
+        """The row of one entry, or None."""
         return self.db.one("SELECT * FROM oplog WHERE id=?", (entry_id,))
 
-    def set_txn(self, entry_id: int, txn_id: int) -> None:
-        self.db.update("oplog", "id", entry_id, txn_id=txn_id)
-
     def to_dict(self, r) -> dict:
+        """An entry as the API reports it."""
         undo = json.loads(r["undo_json"]) if r["undo_json"] else None
         return {"id": r["id"], "ts": r["ts"], "who": r["who"], "kind": r["kind"], "container_id": r["container_id"],
                 "subject": r["subject"], "summary": r["summary"],
@@ -49,6 +50,7 @@ class OpLog:
 
     def list(self, *, since: float | None = None, container_id: str | None = None, kind: str | None = None,
              who: str | None = None, limit: int = 200) -> list[dict]:
+        """Entries, newest first, filtered by age, container, kind and who."""
         q, a = "SELECT * FROM oplog WHERE 1=1", []
         if since is not None:
             q += " AND ts>=?"
@@ -67,5 +69,6 @@ class OpLog:
         return [self.to_dict(r) for r in self.db.q(q, tuple(a))]
 
     def prune(self, keep_days: float) -> int:
+        """Forget entries older than `keep_days`."""
         cur = self.db.exec("DELETE FROM oplog WHERE ts < ?", (self.clock.now() - keep_days * DAY,))
         return cur.rowcount

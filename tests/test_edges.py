@@ -7,7 +7,6 @@ import pytest
 
 from hotswap import faults
 from hotswap.errors import HotswapError
-from hotswap.lock import window
 from tests.harness.env import MB, Env
 
 
@@ -120,7 +119,7 @@ def test_restore_with_area_full_makes_room_by_evicting_idle_containers(e):
     e.make("Games", "other", {"a": 6 * MB}, idle=50)
     e.offload("big")
     e.space.extra = 55 * MB                                 # 'other' 6 MB + 55 MB elsewhere: 3 MB free, 6 MB needed
-    r = e.svc.handle("restore", {"container": "big", "wait": 60})
+    e.svc.handle("restore", {"container": "big", "wait": 60})
     e.svc.run_jobs()
     assert e.container("big")["state"] == "LOCAL"
     assert e.container("other")["state"] != "LOCAL", "an idle container had to make room"
@@ -170,7 +169,7 @@ def test_mass_delete_guard_enters_attention_and_blocks_offload(e):
     assert e.fd.violations == []
     assert not any(ev[0] in ("moveto", "trash") for ev in e.fd.events if "/f" in str(ev[1])), "nothing removed on Drive while in Attention"
     # the user chooses: bring the files back
-    r = e.svc.handle("resolve", {"container": "g1", "action": "restore", "wait": 60})
+    e.svc.handle("resolve", {"container": "g1", "action": "restore", "wait": 60})
     e.svc.run_jobs()
     assert e.container("g1")["attention"] is None
     assert len(os.listdir(c["path"])) >= 10
@@ -209,7 +208,6 @@ def test_lost_file_on_a_locked_container_is_attention(e):
     c = e.make("Games", "g1", {"a": 50_000, "b": 50_000})
     e.offload("g1")
     # someone chmod'ed the container open and removed the folder content behind our back
-    d = e.container("g1")
     os.chmod(c["path"], 0o700)
     for f in os.listdir(c["path"]):
         os.unlink(os.path.join(c["path"], f))
@@ -252,7 +250,7 @@ def test_new_and_changed_files_wait_for_settle_time(e):
 
 
 def test_disposable_folders_are_ignored_by_sync_and_counted(e):
-    c = e.make("Games", "g1", {"a": 1000, "cache/x.bin": 5000, "node_modules/m/i.js": 800, "__pycache__/p.pyc": 300}, sync=False)
+    e.make("Games", "g1", {"a": 1000, "cache/x.bin": 5000, "node_modules/m/i.js": 800, "__pycache__/p.pyc": 300}, sync=False)
     e.svc.handle("scan", {})
     e.sync("g1")
     st = e.files("g1")
@@ -264,7 +262,7 @@ def test_disposable_folders_are_ignored_by_sync_and_counted(e):
 
 def test_rate_limit_halves_tps_and_defers_without_losing_files(e):
     from hotswap.errors import RateLimited
-    c = e.make("Games", "g1", {f"f{i}": 5000 for i in range(5)}, sync=False)
+    e.make("Games", "g1", {f"f{i}": 5000 for i in range(5)}, sync=False)
     e.fd.fail_next("upload", RateLimited("429"), count=3)
     e.sync("g1")
     e.sync("g1")

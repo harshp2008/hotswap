@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "hotswap"
 version = "0.1.0"
-description = "Cloud hot-swap storage daemon (phases 0-4: core, no GUI)"
+description = "Cloud hot-swap storage daemon and command line (no GUI yet)"
 requires-python = ">=3.12"
 license = {text = "MIT"}
 dependencies = []

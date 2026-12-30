@@ -16,7 +16,7 @@ import time
 
 import pytest
 
-from hotswap import faults, service
+from hotswap import faults, service, service_containers, service_jobs, service_tick
 from hotswap.errors import AreaUnmounted, Refused
 from tests.harness.env import Env
 from tests.test_crash import child
@@ -304,7 +304,8 @@ def test_the_area_is_checked_again_after_the_wait(monkeypatch):
         t, out = beside(typed_sync(e, cid))
         assert t.is_alive() and out == [], out
         scans = []
-        monkeypatch.setattr(service, "scan_container", lambda *a, **k: scans.append(a))
+        for module in (service_containers, service_jobs, service_tick):      # every part of the service that scans
+            monkeypatch.setattr(module, "scan_container", lambda *a, **k: scans.append(a))
         marker = os.path.join(e.svc.ctx.mount, ".hotswap-area-id")
         os.rename(marker, marker + ".away")
         h.release()

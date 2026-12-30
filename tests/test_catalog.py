@@ -3,7 +3,7 @@ import os
 
 import pytest
 
-from hotswap.errors import HotswapError, Refused
+from hotswap.errors import HotswapError
 from tests.harness.env import MB, Env
 
 
@@ -96,7 +96,7 @@ def test_oplog_records_who_and_undo_pin(e):
     e.svc.handle("keep", {"container": "g1"}, "app")
     ents = e.svc.handle("log", {"kind": "pin"})["entries"]
     assert ents[0]["who"] == "app"
-    r = e.svc.handle("undo", {"id": ents[0]["id"]})
+    e.svc.handle("undo", {"id": ents[0]["id"]})
     assert not e.container("g1")["pinned"]
     # undo itself is logged and undoable
     log = e.svc.handle("log", {})["entries"]
@@ -148,7 +148,7 @@ def test_dry_run_default_changes_nothing():
     d.add_collection("Games")
     c = d.make("Games", "g1", {"a": 1 * MB})
     before = d.snapshot_tree(c["path"])
-    r = d.svc.handle("offload", {"container": "g1", "force": True, "wait": 30})
+    d.svc.handle("offload", {"container": "g1", "force": True, "wait": 30})
     assert d.container("g1")["state"] == "LOCAL"
     assert d.snapshot_tree(c["path"]) == before
     assert not d.fd.all_objects() or all(not k.endswith(".bin") for k in d.fd.all_objects()), "dry-run must not upload"

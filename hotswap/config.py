@@ -175,6 +175,7 @@ class Config(SimpleNamespace):
     """Attribute access: cfg.eviction.idle_days. `quotas` is a dict name -> GB."""
 
     def to_dict(self) -> dict:
+        """The whole config as plain dicts and lists."""
         def conv(v):
             if isinstance(v, SimpleNamespace):
                 return {k: conv(x) for k, x in v.__dict__.items()}
@@ -235,6 +236,7 @@ def _find_line(text: str | None, section: str, key: str | None) -> int | None:
 
 
 def build(raw: dict, *, live_allowed: bool = False, text: str | None = None) -> Config:
+    """A validated `Config` from parsed TOML; unknown sections, keys and bad values are refused."""
     cfg = Config()
     for sec in raw:
         if sec not in SCHEMA and sec not in FREEFORM and not (sec == "snapshots"):
@@ -308,10 +310,12 @@ def _cross_validate(cfg: Config, text: str | None) -> None:
 
 
 def default_config() -> Config:
+    """The config with every default."""
     return build({}, live_allowed=False)
 
 
 def load_config(path: str | None, *, live_allowed: bool = False) -> Config:
+    """Read and validate the config file; a missing file gives the defaults."""
     if path is None or not os.path.exists(path):
         return default_config()
     with open(path, "rb") as fh:
@@ -332,6 +336,7 @@ def _x(p: str) -> str:
 
 
 def resolve_paths(cfg: Config) -> SimpleNamespace:
+    """Where the database, socket, state folders and rclone files are (XDG defaults unless set)."""
     p = cfg.paths
     home = os.path.expanduser("~")
     data = os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share")
@@ -357,6 +362,7 @@ def resolve_paths(cfg: Config) -> SimpleNamespace:
 
 
 def default_config_path() -> str:
+    """The config file used when none is named."""
     env = os.environ.get("HOTSWAP_CONFIG")
     if env:
         return _x(env)
