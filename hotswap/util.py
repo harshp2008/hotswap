@@ -5,7 +5,6 @@ import calendar
 import hashlib
 import os
 import time
-from typing import Callable
 
 GIB = 1 << 30
 DAY = 86400.0
@@ -132,10 +131,6 @@ class FakeClock(Clock):
         self.boot += 1
 
 
-def stat_sig(st: os.stat_result) -> tuple[int, int, int]:
-    return (st.st_size, st.st_mtime_ns, st.st_ino)
-
-
 def ts_name(t: float, seq: int) -> str:
     """Sortable history folder name: time plus a monotonic counter (clock jumps keep ordering)."""
     return time.strftime("%Y%m%d-%H%M%S", time.gmtime(t)) + f"-{seq:06d}"
@@ -147,9 +142,6 @@ def parse_ts_name(name: str) -> float | None:
         return float(calendar.timegm(time.strptime(stamp, "%Y%m%d-%H%M%S")))
     except Exception:
         return None
-
-
-SpaceFn = Callable[[str], tuple[int, int]]  # mount -> (size_bytes, free_bytes)
 
 
 def real_space(mount: str) -> tuple[int, int]:
