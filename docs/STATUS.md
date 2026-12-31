@@ -1,10 +1,14 @@
 # Status
 
-Last updated 2026-12-30 (run hotswap-trust-check). This branch, `hotswap-trust-check`, is `main` (PR #2 and PR #3,
+Last updated 2026-12-31 (run hotswap-trust-check). This branch, `hotswap-trust-check`, is `main` (PR #2 and PR #3,
 merged 30 December) with `steam-onboard` merged in, so it holds both: the B96 fix and the cleanup from `main`, and
 `hotswap steam add|remove|list` plus the live records of 28 to 30 December from `steam-onboard`.
 Merge record of PR #2 and PR #3, revert steps and how to update the live install:
 `docs/experiments/2026-12-30-1854-hotswap-merge-2-3-summary.md` (PR #4, merged 30 December 23:56).
+
+**Trust report (31 Dec):** `docs/experiments/2026-12-30-2030-trust-check.md`, at the top: what hotswap is safe for today,
+what not yet, what to do before restoring the Windows archive, and the measured Drive speeds. 21 data-loss cases on the
+real Drive, none lost data.
 
 **Your install still runs `steam-onboard`** (the `pipx --editable` install runs the main checkout, which is on that
 branch). Live since 28 December on `/mnt/hotswap` and `gdrive:HotSwap`, mode `live`, `hotswapd` as a systemd user unit
@@ -81,7 +85,9 @@ function has a purpose comment; no behaviour change. Which file does what: [ARCH
 
 ## Bugs
 
-See `docs/BUGS.md`: 100 found, 95 fixed, 5 open (B100, the transfer cap always on, fixed in hotswap-trust-check, D89):
+See `docs/BUGS.md`: 101 found, 96 fixed, 5 open. Fixed in hotswap-trust-check, **still open in the live install until it
+is brought up to `main`**: B100 (the 5 MB/s cap on every transfer, D89) and B101 (a container of more than about 340
+files never gets its manifest and cannot be offloaded). Open:
 
 - B81: after a daemon was killed, `hotswap verify` can list hotswap's own scratch manifest as `EXTRA` until the next sync
   that is due. No file is affected. Kept as built (owner's D2): **watch after the first real run**.
