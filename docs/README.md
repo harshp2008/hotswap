@@ -12,6 +12,8 @@ Read in this order: [STATUS.md](STATUS.md) (where things stand and what's next),
 | [DECISIONS.md](DECISIONS.md) | Every ambiguous point and the choice made (D1, D2, ...); reports and records cite these ids |
 | [BUGS.md](BUGS.md) | Every bug found (B1, B2, ...), its fix and its test |
 | [PHASE7-RUNBOOK.md](PHASE7-RUNBOOK.md) | The first real run on the real partition, step by step, with expected outputs |
+| [HOW-TO-PLAY-NEW-GAME.md](HOW-TO-PLAY-NEW-GAME.md) | Install a new game and move it into hotswap (`hotswap steam add`) |
+| [BACKLOG.md](BACKLOG.md) | Ideas noted by the owner, not yet decided or built |
 
 ## Reports, one per work run (oldest first, in `reports/`)
 

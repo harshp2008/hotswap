@@ -13,6 +13,7 @@ import json
 import os
 import re
 import subprocess
+import threading
 import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
@@ -123,6 +124,21 @@ def _classify(stderr: str, rc: int) -> RemoteError | Offline:
     return RemoteError(f"rclone exited {rc}: {stderr.strip()[-400:]}")
 
 
+def _feed(pipe, data: bytes) -> None:
+    """Write all of `data` to rclone's stdin, then close it (B101). `communicate()` with a time limit cannot be used for
+    this: after its first timeout CPython never writes the rest of the input. A rclone that exits or is killed before
+    it has read everything ends the write with a broken pipe, which is not an error here (rclone's exit code is)."""
+    try:
+        pipe.write(data)
+    except (BrokenPipeError, ValueError, OSError):
+        pass
+    finally:
+        try:
+            pipe.close()
+        except (BrokenPipeError, OSError):
+            pass
+
+
 class RcloneRemote(Remote):
     """`Remote` over the rclone binary, with time limits, rate limits and error classification."""
     def __init__(self, base: str, *, binary: str = "rclone", config: str = "", tpslimit: float = 4,
@@ -172,7 +188,10 @@ class RcloneRemote(Remote):
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except FileNotFoundError as e:
             raise RemoteError(f"rclone binary not found: {self.binary}") from e
-        r = self._wait(p, args, stdin, timeout or self.timeout_s, watch)
+        if stdin is not None:                              # B101: a thread hands over the input, then closes stdin
+            pipe, p.stdin = p.stdin, None                  # so the wait loop below only reads
+            threading.Thread(target=_feed, args=(pipe, stdin), name="rclone-stdin", daemon=True).start()
+        r = self._wait(p, args, None, timeout or self.timeout_s, watch)
         if r.returncode not in ok_codes:
             raise _classify(r.stderr.decode("utf-8", "replace"), r.returncode)
         return r
@@ -196,7 +215,6 @@ class RcloneRemote(Remote):
                     out, err = p.communicate(stdin, timeout=left)
                     return subprocess.CompletedProcess(p.args, p.returncode, out, err)
                 except subprocess.TimeoutExpired:
-                    stdin = None                           # already handed over
                     now = time.monotonic()
                     if watch and probe_at <= now < end:
                         if not self.reachable() and not self.reachable():
@@ -255,19 +273,33 @@ class RcloneRemote(Remote):
             raise DuplicateName(f"duplicate object names on Drive: {path}")
         return self._entry(files[0]) if files else None
 
+    def _bwlimit(self) -> str:
+        """The --bwlimit of the next transfer. `bwlimit` is a fixed value, or a callable asked before every transfer
+        (hotswapd: `Service.transfer_bwlimit`, the cap only while a program runs in the area, B100). A failing callable
+        means no cap: the rate never decides whether a transfer happens."""
+        b = self.bwlimit
+        if callable(b):
+            try:
+                b = b()
+            except Exception:
+                b = ""
+        return b or ""
+
     def upload(self, local: str, path: str) -> None:
         """Upload one file."""
         a = ["copyto", local, self.full(path), "--checksum", "--transfers", "1", "--drive-chunk-size", "64M",
              "--drive-stop-on-upload-limit"]
-        if self.bwlimit:
-            a += ["--bwlimit", self.bwlimit]
+        bw = self._bwlimit()
+        if bw:
+            a += ["--bwlimit", bw]
         self._run(a)
 
     def download(self, path: str, local: str) -> None:
         """Download one file."""
         a = ["copyto", self.full(path), local, "--transfers", "1"]
-        if self.bwlimit:
-            a += ["--bwlimit", self.bwlimit]
+        bw = self._bwlimit()
+        if bw:
+            a += ["--bwlimit", bw]
         self._run(a)
 
     def _copy_many(self, src: str, dst: str, rels: list[str], nbytes: int, extra: list[str]) -> None:
@@ -277,8 +309,9 @@ class RcloneRemote(Remote):
             raise RemoteError("a file name with a line break cannot be put in a transfer list")
         # --files-from-raw: plain --files-from trims spaces and skips lines starting with # or ;, which are legal names
         a = ["copy", src, dst, "--files-from-raw", "-", "--transfers", str(self.transfers), "--checkers", str(self.checkers), *extra]
-        if self.bwlimit:
-            a += ["--bwlimit", self.bwlimit]
+        bw = self._bwlimit()
+        if bw:
+            a += ["--bwlimit", bw]
         listing = ("\n".join(rels) + "\n").encode("utf-8", "surrogateescape")
         # the time limit grows with the batch; it only guards against a hung rclone
         self._run(a, stdin=listing, timeout=max(self.timeout_s, 120 + 15 * len(rels) + nbytes / (100 * 1024)))

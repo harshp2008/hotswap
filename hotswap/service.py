@@ -189,6 +189,14 @@ class Service(ContainerCommands, JobQueue, PeriodicWork, HistoryCommands, AdminC
                 raise Refused(f"a {j.kind} job (#{j.id}) is queued or running for this container", code="busy",
                               data={"job": j.id})
 
+    def transfer_bwlimit(self) -> str:
+        """B100 (DESIGN "Staying out of the way"): the rclone --bwlimit for the next transfer: `bwlimit_while_active`
+        while a program has a file open in a managed container (a game or an editor runs), `bwlimit_idle` otherwise."""
+        s = self.cfg.sync
+        if s.bwlimit_while_active == s.bwlimit_idle:
+            return s.bwlimit_idle
+        return s.bwlimit_while_active if self.handles_index() else s.bwlimit_idle
+
     # ---- views for the policy -----------------------------------------------------------------------------------------------
     def handles_index(self) -> dict:
         """One /proc scan for the whole area, assigned to containers."""

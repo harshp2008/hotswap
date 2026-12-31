@@ -34,6 +34,13 @@ def build_remote(cfg, paths):
                         low_level_retries=cfg.sync.low_level_retries, watch_after_s=cfg.sync.watch_after_s)
 
 
+def wire_bwlimit(remote, svc) -> None:
+    """B100: the rclone remote asks the service for the cap before every transfer (`Service.transfer_bwlimit`), so the
+    cap holds only while a program runs in the area. Any other remote (the tests' fake Drive) is left as it is."""
+    if isinstance(remote, RcloneRemote):
+        remote.bwlimit = svc.transfer_bwlimit
+
+
 def sd_notify(msg: str) -> None:
     """Send a state message to systemd when it started us (`NOTIFY_SOCKET`)."""
     addr = os.environ.get("NOTIFY_SOCKET")
@@ -84,6 +91,7 @@ class Daemon:
             os.makedirs(os.path.dirname(self.paths.db), exist_ok=True)
             os.makedirs(self.paths.state_dir, exist_ok=True)
             self.svc = Service(self.cfg, self.paths, self.remote, config_path=self.config_path, **self.service_kwargs)
+            wire_bwlimit(self.remote, self.svc)
             # D11/D33/D34: live without a fitting go-live record falls back to the safe default, and says so
             why = self.svc.ctx.check_live()
             if why:

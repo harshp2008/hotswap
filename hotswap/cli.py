@@ -53,6 +53,19 @@ def _parser() -> argparse.ArgumentParser:
     def flag(name, **kw):
         return lambda p: p.add_argument(name, **kw)
 
+    st = sub.add_parser("steam", help="move a Steam/Heroic-Steam game into the area and manage it (add|remove|list)")
+    sts = st.add_subparsers(dest="steam_op", required=True)
+    sa = sts.add_parser("add", help="move <library>/steamapps/common/<game> into Games/, leave a symlink, register, sync, verify")
+    sa.add_argument("appid")
+    sa.add_argument("--delete-original", action="store_true",
+                    help="delete the original copy in Steam's folder once every file was checked and verify passed")
+    sr = sts.add_parser("remove", help="the reverse: restore if needed, unregister, move the game back into Steam's folder")
+    sr.add_argument("appid")
+    sr.add_argument("--delete-area-copy", action="store_true", help="delete the copy in Games/ after the checked move back")
+    sl = sts.add_parser("list", help="Steam games and where each one is")
+    for p in (sa, sr, sl):
+        p.add_argument("--steam-root", help="Steam folder (default ~/.steam/steam)")
+
     add("status", "daemon, area and notices")
     add("list", "managed containers", flag("--state"), flag("--collection"))
     add("detail", "one container with its signals and journal", pos("container"))
@@ -368,6 +381,52 @@ def _human_go_live(r: dict) -> str:
     return "\n".join(lines)
 
 
+def steam_cmd(cl, a) -> int:
+    from . import steam
+    from .errors import HotswapError
+
+    def api(cmd, args):
+        r = cl.request(cmd, args, a.who)
+        if not r["ok"]:
+            e = r["error"]
+            raise HotswapError(e["message"], code=e["code"], data=e.get("data"))
+        return r["result"]
+
+    def say(msg):
+        print(f"hotswap steam: {msg}", file=sys.stderr, flush=True)
+
+    root = a.steam_root or steam.default_steam_root()
+    try:
+        mount = ((api("status", {}) or {}).get("area") or {}).get("mount") or "/mnt/hotswap"
+        games = os.path.join(mount, "Games")
+        if a.steam_op == "list":
+            rows = steam.list_apps(root, games)
+            if a.json:
+                print(json.dumps(rows, indent=2))
+            for r in rows:
+                print(f"{r['appid']:>9}  {r['where']:<8}  {r['name']}  ({r['common']})")
+            return 0
+        if a.steam_op == "add":
+            try:
+                max_gb = load_config(default_config_path(), live_allowed=True).eviction.max_container_gb
+            except ConfigError:
+                max_gb = default_config().eviction.max_container_gb
+            res = steam.add(api, a.appid, games_dir=games, steam_root=root, delete_original=a.delete_original,
+                            max_bytes=int(max_gb * (1 << 30)), say=say)
+        else:
+            res = steam.remove(api, a.appid, games_dir=games, steam_root=root, delete_area_copy=a.delete_area_copy, say=say)
+    except HotswapError as e:
+        print(f"hotswap steam: {e.message}  [{e.code}]", file=sys.stderr)
+        return 1
+    except KeyboardInterrupt:
+        print("\nhotswap steam: stopped. Run the same command again: it goes on from where it was.", file=sys.stderr)
+        return 130
+    print(json.dumps(res, indent=2, default=str))
+    if a.steam_op == "add" and not res.get("verified"):
+        return 4
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point of the `hotswap` command."""
     ap = _parser()
@@ -390,6 +449,8 @@ def main(argv: list[str] | None = None) -> int:
             print('hotswap: to make sure it starts in dry-run, set mode = "dry-run" under [mode] in the config.', file=sys.stderr)
         return 3
     with cl:
+        if a.cmd == "steam":
+            return steam_cmd(cl, a)
         if a.cmd == "run":
             from .launch import desktop_notifier, run_wrapper
             argv = [x for x in a.command]

@@ -1,14 +1,19 @@
 # Status
 
-Last updated 2026-12-30. `main` (on GitHub, `harshp2008/hotswap`) has `fix-b96-docs` (PR #2) and `cleanup/2026-12`
-(PR #3), both merged on 30 December on the owner's yes. Last `main` before them: `aafbefd`.
-Merge record, revert steps and how to update the live install: `docs/experiments/2026-12-30-1854-hotswap-merge-2-3-summary.md`.
+Last updated 2026-12-31 (run hotswap-trust-check). This branch, `hotswap-trust-check`, is `main` (PR #2 and PR #3,
+merged 30 December) with `steam-onboard` merged in, so it holds both: the B96 fix and the cleanup from `main`, and
+`hotswap steam add|remove|list` plus the live records of 28 to 30 December from `steam-onboard`.
+Merge record of PR #2 and PR #3, revert steps and how to update the live install:
+`docs/experiments/2026-12-30-1854-hotswap-merge-2-3-summary.md` (PR #4, merged 30 December 23:56).
 
-**Your install does not run `main`.** The `pipx --editable` install runs the main checkout, which is on `steam-onboard`.
-That branch has `hotswap steam add|remove|list` and the records of 28 to 30 December (live trial, `go-live`, systemd unit)
-that `main` lacks. It lacks the B96 fix (in the live install, `history-restore --replace-local` still replaces a file that a
-program holds open) and the cleanup. Merging `main` into it conflicts in `README.md` and `docs/STATUS.md` only; the code
-merges by itself. Stop `hotswapd` first: the merge changes the checkout it runs from.
+**Trust report (31 Dec):** `docs/experiments/2026-12-30-2030-trust-check.md`, at the top: what hotswap is safe for today,
+what not yet, what to do before restoring the Windows archive, and the measured Drive speeds. 21 data-loss cases on the
+real Drive, none lost data.
+
+**Your install still runs `steam-onboard`** (the `pipx --editable` install runs the main checkout, which is on that
+branch). Live since 28 December on `/mnt/hotswap` and `gdrive:HotSwap`, mode `live`, `hotswapd` as a systemd user unit
+since 29 December. Records: `docs/experiments/2026-12-28-2319-phase7-live-trial-and-steam.md`,
+`docs/experiments/2026-12-29-0004-steam-onboard-final-2.md`, `docs/experiments/2026-12-30-1345-unity-onto-hotswap.md`.
 
 **Code layout (30 December, PR #3):** dead code removed, `service.py` and `hooks.py` split, every module and public
 function has a purpose comment; no behaviour change. Which file does what: [ARCHITECTURE.md](ARCHITECTURE.md). Record:
@@ -42,6 +47,7 @@ function has a purpose comment; no behaviour change. Which file does what: [ARCH
 | lock-writers | The nine commands that still ran beside the daemon take turns with it (B85 to B89, D79); `history-restore` stops when the file changed while it waited (B90, D80); the small writes and the other actions of `resolve`, `undo` and `hook` forced beside the daemon: B91 to B95 found, open; campaign step `overlap-command` | `docs/reports/REPORT-lock-all-writers.md`, `tests/test_lock_writers.py`, `tests/harness/audit_probe_small.py`, `mutations_lock_writers.json`, `docs/experiments/2026-12-20-lockwriters-summary.md` |
 | fix-b91-b94 | `history-restore` keeps a file that was saved while it worked (B91, D81); `touch` and `hotswap run` cancel a planned automatic offload (B92, D82); `notices --ack` marks only what it showed (B93, D83); a command whose client went away before its turn does nothing (B94, D84); B96, B97 found, open; campaign steps `restore-save`, `planned-use`, `ack`, `client-gone` | `docs/reports/REPORT-fix-b91-b94.md`, `tests/test_fix_b91_b94.py`, `tests/harness/audit_probe_fixes.py`, `mutations_b91_b94.json`, `docs/experiments/2026-12-20-fix-b91-b94-summary.md` |
 | fix-b96-docs | `history-restore --replace-local` refuses while a program holds the file and names it (B96, D85); B97 and Ctrl-C on job-queue commands kept as built (D86, D87); the old open questions closed (D88); runbook rehearsed again with a kept driver and corrected (pin the two other games before go-live); reports in `docs/reports/`, experiments index, machine specs in every record; campaign step `restore-held` | `docs/reports/REPORT-fix-b96-docs.md`, `tests/test_fix_b96.py`, `mutations_b96.json`, `tests/harness/runbook_rehearsal.py`, `docs/experiments/2026-12-24-1745-fix-b96-docs-summary.md` |
+| steam-onboard | Phase 7 live trial on `/mnt/hotswap` and the real Drive (the throwaway container only); `hotswap steam add/remove/list`: checked copy of a Steam/Heroic-Steam game into `Games/`, symlink back, register, sync, verify, and the reverse; saves in `compatdata` shown unchanged through offload and restore (sandbox); systemd user unit with linger (phase 8); real Pacify offload and restore checked by checksum (30 Dec) | `docs/experiments/2026-12-28-2319-phase7-live-trial-and-steam.md`, `tests/test_steam.py`, `docs/HOW-TO-PLAY-NEW-GAME.md`, `docs/experiments/2026-12-30-1345-unity-onto-hotswap.md` |
 
 ## Not built on purpose
 
@@ -49,7 +55,7 @@ function has a purpose comment; no behaviour change. Which file does what: [ARCH
 - Packed mode for trees of many small files: only measured.
 - The systemd unit, `loginctl enable-linger` (sudo) and `hotswap setup-area` are the owner's own steps (done by 29 December).
   Nothing in any test run writes to `/mnt/hotswap`, `~/.local/share/applications` or `~/.local/bin` (checked before and after).
-- Your Wine game setup in `/mnt/hotswap/_unmanaged` is outside hotswap; Heroic's four open behaviours with hotswap stay unverified.
+- Your Wine game setup in `/mnt/hotswap/_unmanaged` is outside hotswap. Heroic: it cannot restore an offloaded game on launch (its file checks run before launch options, see the steam-onboard record): restore by hand. Updates, verify and uninstall of a symlinked Steam game are not yet seen on a real game.
 
 ## To do next
 
@@ -79,7 +85,9 @@ function has a purpose comment; no behaviour change. Which file does what: [ARCH
 
 ## Bugs
 
-See `docs/BUGS.md`: 99 found, 94 fixed, 5 open:
+See `docs/BUGS.md`: 101 found, 96 fixed, 5 open. Fixed in hotswap-trust-check, **still open in the live install until it
+is brought up to `main`**: B100 (the 5 MB/s cap on every transfer, D89) and B101 (a container of more than about 340
+files never gets its manifest and cannot be offloaded). Open:
 
 - B81: after a daemon was killed, `hotswap verify` can list hotswap's own scratch manifest as `EXTRA` until the next sync
   that is due. No file is affected. Kept as built (owner's D2): **watch after the first real run**.
