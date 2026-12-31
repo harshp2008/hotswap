@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import contextlib
 import json
 import os
 import re
@@ -366,6 +367,26 @@ rclone_binary = "{self.rclone}"
             raise RuntimeError(f"listing failed: {r.stderr[-300:]}")
         return {j["Path"]: (j.get("Hashes") or {}).get("md5") for j in json.loads(r.stdout or "[]")}
 
+    @contextlib.contextmanager
+    def opened(self, name: str):
+        """Give the owner read access to a locked container root for a moment (campaign 4 counted a file kept in a locked
+        container as lost), then put its mode back. Only inside this sandbox."""
+        root = self.path(name, "")
+        assert os.path.realpath(root).startswith(os.path.realpath(self.sb) + os.sep), root
+        try:
+            mode = os.stat(root).st_mode & 0o7777
+        except OSError:
+            yield
+            return
+        changed = not os.access(root, os.R_OK | os.X_OK)
+        if changed:
+            os.chmod(root, 0o700)
+        try:
+            yield
+        finally:
+            if changed:
+                os.chmod(root, mode)
+
     def no_loss(self, name: str, truth: dict[str, str]) -> tuple[bool, list[str], dict]:
         """Is every file's newest content still somewhere: locally or as the live Drive object at its place?"""
         d = self.detail(name)
@@ -373,11 +394,13 @@ rclone_binary = "{self.rclone}"
         dp = c.get("drive_path") or ""
         listing = self.drive_md5s()
         lost, where = [], {"local": 0, "drive": 0, "both": 0}
+        with self.opened(name):                       # a locked container (chmod 000) is looked into, as `verify` does
+            local_ok = {}
+            for rel, md5 in truth.items():
+                p = self.path(name, rel)
+                local_ok[rel] = os.path.isfile(p) and not os.path.islink(p) and os.access(p, os.R_OK) and md5_bytes_file(p) == md5
         for rel, md5 in truth.items():
-            p = self.path(name, rel)
-            local = os.path.isfile(p) and not os.path.islink(p) and os.access(p, os.R_OK) and md5_bytes_file(p) == md5
-            if not os.access(p, os.R_OK) and os.path.exists(p):
-                local = False                         # a locked container: chmod 000; judged by Drive alone
+            local = local_ok[rel]
             drive = listing.get(f"trustcheck1/{dp}/{rel}") == md5
             if local and drive:
                 where["both"] += 1

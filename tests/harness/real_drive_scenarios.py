@@ -10,8 +10,10 @@ that their first upload is the transfer under test.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -446,14 +448,21 @@ def s08b_write_during_offload(w):
     """A program saves into the container while its offload runs (two writers: the user and hotswap)."""
     load_truth(w)
     w.clear_fault()
+    if w.state("s08b").split()[0] != "LOCAL":            # a rerun (--resume): bring it back first
+        rc, out = w.cli("restore", "s08b", timeout=1800)
+        assert rc == 0, out[-400:]
+        w.wait_state("s08b", ("LOCAL",))
     wait_quiet(w, "s08b")
+    path = w.path("s08b", "save.dat")
+    payload = b"NEW SAVE " * 1000
+    with open(path, "rb") as fh:                         # the expected new content, known before the race starts
+        new_md5 = hashlib.md5(fh.read() + payload).hexdigest()   # (campaign 4 hashed after the offload: wrong truth)
     p = w.cli_bg("offload", "s08b", "--force")
     time.sleep(1.0)
-    path = w.path("s08b", "save.dat")
     wrote, err = False, ""
     try:
         with open(path, "ab") as fh:
-            fh.write(b"NEW SAVE " * 1000)
+            fh.write(payload)
         wrote = True
     except OSError as e:
         err = repr(e)
@@ -461,7 +470,7 @@ def s08b_write_during_offload(w):
     st = w.state("s08b")
     truth = dict(w.truth["s08b"])
     if wrote:
-        truth["save.dat"] = md5_bytes_file(path) if os.access(path, os.R_OK) else truth["save.dat"]
+        truth["save.dat"] = new_md5
         w.truth["s08b"] = truth
     save_truth(w)
     ok, f = loss_check(w, "s08b", truth)
@@ -699,6 +708,14 @@ def _holder(w, path):
     return p
 
 
+def cap_flags_ok(log: str) -> bool:
+    """Every transfer of s16a (a game running) went with --bwlimit 5M, and no transfer of s16b (none running) had a cap."""
+    tr = [ln for ln in log.splitlines() if re.search(r" (copy|copyto|sync) +(up|down) ", ln)]
+    a = [ln for ln in tr if "/s16a" in ln]
+    b = [ln for ln in tr if "/s16b" in ln]
+    return bool(a) and bool(b) and all("--bwlimit 5M" in ln for ln in a) and not any("--bwlimit" in ln for ln in b)
+
+
 def s16_transfer_cap_speeds(w):
     """The real Drive speed with and without the 5 MB/s cap: raw rclone, and the daemon with a game running or not."""
     load_truth(w)
@@ -746,7 +763,9 @@ def s16_transfer_cap_speeds(w):
     log = open(os.path.join(w.ctl, "calls.log")).read()
     w.set_config_value("sync", "bwlimit_while_active", '""')
     w.cli("reload")
-    capped_ok = daemon["s16a"]["restore_MiBps"] <= 5.6 and daemon["s16b"]["restore_MiBps"] > 6
+    # judged by the flag rclone got, not by MB/s: on 200 MiB a job's own steps (listings, MD5 checks, staging) take most of
+    # its time, so its speed says little (campaign 4: s16b restored at 2.85 MiB/s uncapped; s10's 3 GiB at 13.6 MiB/s)
+    capped_ok = cap_flags_ok(log)
     row(w, "s16_transfer_cap_speeds", "raw rclone: about 5 MiB/s with --bwlimit 5M and the full Drive speed without; the "
         "daemon (B100 fixed): capped only while a game holds a file in the area, full speed otherwise; same bytes back",
         json.dumps({"raw": raw, "daemon": {k: {x: v[x] for x in ("game_running", "upload_MiBps_lower_bound",
